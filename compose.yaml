@@ -1,0 +1,73 @@
+# Agentopolis. Phase 1: db + web. Start with: docker compose up -d --build
+# Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
+name: city
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  db:
+    <<: *hardened
+    image: postgres:18
+    user: "999:0"                  # the image's postgres user; group 0 reads the secret file
+    tmpfs: [/tmp, "/var/run/postgresql:mode=1777"]
+    environment:
+      POSTGRES_DB: city
+      POSTGRES_USER: city
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes: [pgdata:/var/lib/postgresql]     # PostgreSQL 18 images mount here
+    secrets: [db_password]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "city", "-d", "city"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 512m
+    shm_size: 128m
+
+  web:
+    <<: *hardened
+    build: .
+    image: city-app:latest
+    command: ["city", "web", "--port", "3032"]
+    # The only published port, on 127.0.0.1 only: nginx with SSL is the one way in.
+    ports: ["127.0.0.1:${CITY_PORT:-3032}:3032"]
+    environment:
+      CITY_SETTINGS: /srv/city/settings.toml
+    volumes:
+      - type: bind
+        source: /srv/city/settings.toml
+        target: /srv/city/settings.toml
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on: {db: {condition: service_healthy}}
+    secrets: [db_password, session_key]
+    networks: [internal, front]
+    healthcheck:
+      test: ["CMD", "city", "health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    mem_limit: 384m
+
+networks:
+  internal: {internal: true}   # no internet: db lives only here
+  front: {}
+
+volumes:
+  pgdata: {}
+
+secrets:
+  db_password: {file: /srv/city/secrets/db_password}
+  session_key: {file: /srv/city/secrets/session_key}

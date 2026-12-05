@@ -1,0 +1,242 @@
+"""city web | city health | city migrate | city admin create|list|reset-password|delete
+
+The admin commands are the only way to create or change an admin.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import logging
+import re
+import sys
+from datetime import UTC, datetime
+
+from city.auth import passwords
+from city.config import ConfigError, Settings, load_settings
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
+
+
+class CliError(Exception):
+    pass
+
+
+# ---- storage wiring (tests replace open_store) ----
+
+async def open_store(settings: Settings):
+    from city.db import PgStore, make_pool, migrate
+
+    pool = make_pool(settings.dsn(), min_size=1, max_size=2)
+    await pool.open(wait=True, timeout=30)
+    async with pool.connection() as conn:
+        await migrate(conn)
+    return PgStore(pool), pool.close
+
+
+# ---- admin commands ----
+
+def ask_password(name: str) -> str:
+    """Ask twice, re-asking until the password meets the rule and both match."""
+    if not sys.stdin.isatty():
+        raise CliError("no terminal: run with a TTY (docker compose exec allocates one), or use --generate")
+    print(f"Password for {name}: at least {passwords.MIN_LENGTH} characters, with letters, digits and symbols.")
+    for _ in range(3):
+        first = getpass.getpass("Password: ")
+        bad = passwords.problems(first)
+        if bad:
+            print("Refused. The password needs: " + "; ".join(bad) + ".", file=sys.stderr)
+            continue
+        if getpass.getpass("Again: ") != first:
+            print("Refused. The two passwords differ.", file=sys.stderr)
+            continue
+        return first
+    raise CliError("no valid password after 3 tries")
+
+
+def check_name(name: str) -> str:
+    if not NAME_RE.match(name):
+        raise CliError("invalid name: use 1 to 32 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit")
+    return name
+
+
+def choose_password(args, password_input) -> tuple[str, bool]:
+    if args.generate:
+        return passwords.generate_password(), True
+    return password_input(args.name), False
+
+
+async def admin_create(store, args, password_input=ask_password) -> int:
+    name = check_name(args.name)
+    if await store.admin_get(name):
+        raise CliError(f"admin {name!r} already exists")
+    pw, generated = choose_password(args, password_input)
+    if passwords.problems(pw):  # defence in depth: the rule holds whatever the input path
+        raise CliError("password refused: " + "; ".join(passwords.problems(pw)))
+    if not await store.admin_create(name, passwords.hash_password(pw), datetime.now(UTC)):
+        raise CliError(f"admin {name!r} already exists")
+    print(f"Admin {name!r} created.")
+    if generated:
+        print_generated(pw)
+    return 0
+
+
+async def admin_reset(store, args, password_input=ask_password) -> int:
+    name = check_name(args.name)
+    if not await store.admin_get(name):
+        raise CliError(f"no admin named {name!r}")
+    pw, generated = choose_password(args, password_input)
+    if passwords.problems(pw):
+        raise CliError("password refused: " + "; ".join(passwords.problems(pw)))
+    await store.admin_set_password(name, passwords.hash_password(pw), datetime.now(UTC))
+    print(f"Password of {name!r} changed. Their open sessions were closed.")
+    if generated:
+        print_generated(pw)
+    return 0
+
+
+async def admin_list(store, args) -> int:
+    admins = await store.admin_list()
+    if not admins:
+        print("No admins yet. Create one with: city admin create <name>")
+    for a in admins:
+        print(f"{a.name}\tcreated {a.created_at:%Y-%m-%d %H:%M} UTC")
+    return 0
+
+
+async def admin_delete(store, args, confirm_input=input) -> int:
+    name = check_name(args.name)
+    if not await store.admin_get(name):
+        raise CliError(f"no admin named {name!r}")
+    if not args.yes:
+        if confirm_input(f"Type the name {name!r} to delete this admin: ").strip() != name:
+            raise CliError("not confirmed, nothing deleted")
+    await store.admin_delete(name)
+    print(f"Admin {name!r} deleted.")
+    return 0
+
+
+def print_generated(pw: str) -> None:
+    print("Generated password (shown once, store it in your password manager):")
+    print(pw)
+
+
+# ---- web ----
+
+def run_web(settings: Settings) -> int:
+    import uvicorn
+
+    from city.db import PgStore, make_pool, migrate
+    from city.web.app import create_app
+
+    session_key = settings.secret("session_key")
+    pool = make_pool(settings.dsn(), min_size=1, max_size=10)
+    store = PgStore(pool)
+
+    async def startup():
+        await pool.open(wait=True, timeout=60)
+        async with pool.connection() as conn:
+            applied = await migrate(conn)
+        if applied:
+            logging.getLogger("city").info("migrations applied: %s", ", ".join(applied))
+
+    app = create_app(settings, store, session_key, on_startup=startup, on_shutdown=pool.close)
+    # 0.0.0.0 inside the container only: compose publishes it on 127.0.0.1 alone.
+    uvicorn.run(app, host="0.0.0.0", port=settings.port, proxy_headers=False, server_header=False,
+                access_log=True, log_level="info")
+    return 0
+
+
+# ---- health check (used by Docker) ----
+
+def run_health(settings: Settings) -> int:
+    import json
+    import urllib.request
+
+    url = f"http://127.0.0.1:{settings.port}{settings.base_path}/health"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            body = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        print(f"unhealthy: {exc}", file=sys.stderr)
+        return 1
+    print(body)
+    return 0 if body.get("status") == "ok" else 1
+
+
+# ---- entry point ----
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="city", description="Agentopolis command line")
+    p.add_argument("--settings", help="path to settings.toml (default: $CITY_SETTINGS or /srv/city/settings.toml)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    web = sub.add_parser("web", help="run the website")
+    web.add_argument("--port", type=int)
+    web.add_argument("--base-path")
+
+    sub.add_parser("migrate", help="apply database migrations")
+    sub.add_parser("health", help="exit 0 if the website and its database answer")
+
+    admin = sub.add_parser("admin", help="manage admins")
+    asub = admin.add_subparsers(dest="admin_command", required=True)
+    c = asub.add_parser("create", help="create an admin")
+    c.add_argument("name")
+    c.add_argument("--generate", action="store_true", help="print a random 32-character password once")
+    asub.add_parser("list", help="list admins")
+    r = asub.add_parser("reset-password", help="set a new password and close the admin's sessions")
+    r.add_argument("name")
+    r.add_argument("--generate", action="store_true")
+    d = asub.add_parser("delete", help="delete an admin")
+    d.add_argument("name")
+    d.add_argument("--yes", action="store_true", help="skip the typed confirmation")
+    return p
+
+
+ADMIN_COMMANDS = {
+    "create": admin_create,
+    "list": admin_list,
+    "reset-password": admin_reset,
+    "delete": admin_delete,
+}
+
+
+async def run_admin(settings: Settings, args) -> int:
+    store, close = await open_store(settings)
+    try:
+        return await ADMIN_COMMANDS[args.admin_command](store, args)
+    finally:
+        await close()
+
+
+async def run_migrate(settings: Settings) -> int:
+    _, close = await open_store(settings)
+    await close()
+    print("Database is up to date.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("psycopg.pool").setLevel(logging.WARNING)
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "web":
+            settings = load_settings(args.settings, port=args.port, base_path=args.base_path)
+            return run_web(settings)
+        settings = load_settings(args.settings)
+        if args.command == "health":
+            return run_health(settings)
+        if args.command == "migrate":
+            return asyncio.run(run_migrate(settings))
+        return asyncio.run(run_admin(settings, args))
+    except (CliError, ConfigError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

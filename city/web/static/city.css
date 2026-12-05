@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; --fg: #1d2330; --bg: #f5f6f8; --card: #fff; --muted: #687085; --accent: #2f6fde; --err: #c0392b; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6e8ee; --bg: #12151c; --card: #1c212b; --muted: #9aa3b5; --accent: #6d9cf0; --err: #ef6b5b; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+main { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
+.card { width: 100%; max-width: 24rem; background: var(--card); padding: 2rem; border-radius: 12px; box-shadow: 0 2px 12px rgb(0 0 0 / .08); }
+h1 { margin: 0 0 .25rem; font-size: 1.5rem; }
+.muted { color: var(--muted); font-size: .9rem; }
+.error { color: var(--err); font-weight: 600; }
+label { display: block; margin-top: 1rem; font-weight: 600; }
+input { width: 100%; padding: .6rem; margin-top: .25rem; border: 1px solid var(--muted); border-radius: 6px; font: inherit; background: transparent; color: inherit; }
+button { margin-top: 1.5rem; width: 100%; padding: .7rem; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }

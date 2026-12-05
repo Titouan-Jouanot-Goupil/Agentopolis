@@ -1,0 +1,16 @@
+# Instance files never go in this public repo
+.env
+settings.toml
+secrets/
+*.key
+*.pem
+id_*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/

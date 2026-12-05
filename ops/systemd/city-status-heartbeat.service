@@ -1,0 +1,14 @@
+# Installed by ops/install-host.sh. Started by city-status-heartbeat.timer.
+[Unit]
+Description=Agentopolis status heartbeat
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=city
+Group=city
+Environment=HOME=/srv/city/home XDG_RUNTIME_DIR=/run/user/@UID@ DOCKER_HOST=unix:///run/user/@UID@/docker.sock
+WorkingDirectory=/srv/city/app
+ExecStart=/usr/bin/python3 /srv/city/app/ops/status.py heartbeat
+TimeoutStartSec=300

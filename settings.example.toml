@@ -1,0 +1,24 @@
+# Copy to /srv/city/settings.toml (ops/make-secrets.sh does it once) and edit there.
+# That file is instance-specific and never committed.
+
+# Every page, route, asset and cookie lives under this path.
+base_path = "/city"
+
+# Admin sessions end after this many hours without activity.
+session_idle_hours = 12
+
+# Wrong passwords before an account and an IP address are locked, and for how long.
+login_max_failures = 5
+login_lock_minutes = 15
+
+# Paid workers stay locked unless this is true AND confirmed by typing PAID on the website.
+allow_paid_workers = false
+
+# Upper bound of job containers running at once (phase 2+).
+max_running = 4
+
+# Hosts the city may clone from (phase 2+).
+git_hosts = ["github.com", "gitlab.com"]
+
+# Other public ports on this VM, so the tester's health check does not report them (phase 8).
+expected_ports = []

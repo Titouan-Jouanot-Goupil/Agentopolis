@@ -1,0 +1,22 @@
+# Installed by ops/install-host.sh (@UID@ is replaced by the city user's uid).
+# A status report when the VM starts, and another before it stops.
+[Unit]
+Description=Agentopolis status report at boot and shutdown
+Wants=network-online.target
+After=network-online.target user@@UID@.service
+# Stopped before the network and the city's rootless Docker go down.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=city
+Group=city
+Environment=HOME=/srv/city/home XDG_RUNTIME_DIR=/run/user/@UID@ DOCKER_HOST=unix:///run/user/@UID@/docker.sock
+WorkingDirectory=/srv/city/app
+ExecStart=/usr/bin/python3 /srv/city/app/ops/status.py boot --wait 180
+ExecStop=/usr/bin/python3 /srv/city/app/ops/status.py shutdown
+TimeoutStartSec=420
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# Installed by ops/install-host.sh: a heartbeat every 6 hours.
+[Unit]
+Description=Agentopolis status heartbeat every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

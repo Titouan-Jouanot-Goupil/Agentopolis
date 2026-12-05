@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""Status reporter: pushes the city's state to its own private GitHub repo.
+
+Standard library and git only, run as the city user on the VM, outside
+Docker, so it still reports when Docker or the database is broken.
+
+  ops/status.py init <git-url>      deploy key + local clone in /srv/city/status
+  ops/status.py test                push a first report
+  ops/status.py heartbeat           every 6 hours (systemd timer)
+  ops/status.py boot [--wait 180]   at VM start (systemd), once the city answers
+  ops/status.py shutdown            before the VM stops (systemd)
+  ops/status.py report <kind> [-m MESSAGE] [--rollback PLAN] [--wait-push SECONDS]
+  ops/status.py push                send queued reports
+  ops/status.py show                local state and queue
+
+Reports queue as local commits when GitHub cannot be reached, and go out with
+the next push. --wait-push makes the command exit 3 if the report could not be
+pushed in time, so a risky action can be postponed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from secretscan import redact  # noqa: E402
+
+ROOT = Path(os.environ.get("CITY_ROOT", "/srv/city"))
+APP = ROOT / "app"
+STATUS = ROOT / "status"
+KEY = ROOT / "secrets" / "status_deploy_key"
+LOG_LINES = 100
+BRANCH = "main"
+
+DEFAULT_MESSAGES = {
+    "boot": "The VM has started and the city is coming back.",
+    "shutdown": "The VM is shutting down or rebooting.",
+    "heartbeat": "Routine heartbeat.",
+    "test": "Test report from ops/status.py test.",
+}
+
+
+class StatusError(Exception):
+    pass
+
+
+# ---------- helpers ----------
+
+def run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 30, env: dict | None = None) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, f"{cmd[0]}: not found"
+    except subprocess.TimeoutExpired:
+        return 124, f"{' '.join(cmd[:3])}: timed out after {timeout}s"
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def git_env() -> dict:
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if KEY.exists():
+        env["GIT_SSH_COMMAND"] = (
+            f"ssh -i {KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            " -o BatchMode=yes -o ConnectTimeout=15"
+        )
+    return env
+
+
+def git(*args: str, timeout: int = 60) -> tuple[int, str]:
+    return run(["git", *args], cwd=STATUS, timeout=timeout, env=git_env())
+
+
+def docker_env() -> dict:
+    """Always the city user's rootless daemon, never the root one."""
+    env = dict(os.environ)
+    if not env.get("DOCKER_HOST"):
+        runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        env["DOCKER_HOST"] = f"unix://{runtime}/docker.sock"
+    return env
+
+
+def compose(*args: str, timeout: int = 30) -> tuple[int, str]:
+    return run(["docker", "compose", "-f", str(APP / "compose.yaml"), *args], cwd=APP, timeout=timeout,
+               env=docker_env())
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+# ---------- collecting ----------
+
+def web_health_url() -> str:
+    base, port = "/city", "3032"
+    settings = ROOT / "settings.toml"
+    try:
+        with settings.open("rb") as f:
+            base = "/" + str(tomllib.load(f).get("base_path", base)).strip("/")
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+    try:
+        for line in (APP / ".env").read_text().splitlines():
+            if line.strip().startswith("CITY_PORT="):
+                port = line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return f"http://127.0.0.1:{port}{base}/health"
+
+
+def web_health() -> tuple[bool, str]:
+    try:
+        with urllib.request.urlopen(web_health_url(), timeout=5) as resp:
+            body = json.loads(resp.read().decode() or "{}")
+            return body.get("status") == "ok", json.dumps(body)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def parse_ps(output: str) -> list[dict]:
+    """docker compose ps --format json prints a JSON array or one object per line."""
+    output = output.strip()
+    if not output:
+        return []
+    if output.startswith("["):
+        rows = json.loads(output)
+    else:
+        rows = [json.loads(line) for line in output.splitlines() if line.strip().startswith("{")]
+    return [
+        {"service": r.get("Service", "?"), "state": r.get("State", "?"), "health": r.get("Health", ""),
+         "status": r.get("Status", "")}
+        for r in rows
+    ]
+
+
+def collect() -> dict:
+    info: dict = {"at": now_utc()}
+    code, out = run(["git", "-C", str(APP), "rev-parse", "--short", "HEAD"])
+    info["version"] = out if code == 0 else "unknown"
+
+    code, out = compose("ps", "--all", "--format", "json")
+    info["docker_ok"] = code == 0
+    info["services"] = []
+    info["docker_error"] = "" if code == 0 else out[-500:]
+    if code == 0:
+        try:
+            info["services"] = parse_ps(out)
+        except json.JSONDecodeError:
+            info["docker_error"] = "could not parse docker compose ps"
+
+    info["web_ok"], info["web_health"] = web_health()
+
+    logs: dict[str, str] = {}
+    if info["docker_ok"]:
+        for svc in sorted({s["service"] for s in info["services"]}):
+            _, out = compose("logs", "--no-color", "--tail", str(LOG_LINES), svc, timeout=30)
+            logs[svc] = out
+    else:
+        _, out = run(["journalctl", "--user", "-u", "docker", "-n", str(LOG_LINES), "--no-pager"])
+        logs["docker (journal)"] = out
+    info["logs"] = logs
+
+    try:
+        du = shutil.disk_usage(ROOT)
+        info["disk"] = f"{du.used / du.total:.0%} used, {du.free / 2**30:.1f} GiB free"
+    except OSError:
+        info["disk"] = "unknown"
+    info["memory"] = meminfo()
+    try:
+        info["load"] = " ".join(Path("/proc/loadavg").read_text().split()[:3])
+        info["uptime_h"] = float(Path("/proc/uptime").read_text().split()[0]) / 3600
+    except OSError:
+        info["load"], info["uptime_h"] = "unknown", 0.0
+    return info
+
+
+def meminfo() -> str:
+    try:
+        fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        total = int(fields["MemTotal"].split()[0]) / 2**20
+        avail = int(fields["MemAvailable"].split()[0]) / 2**20
+        return f"{avail:.1f} of {total:.1f} GiB available"
+    except (OSError, KeyError, ValueError):
+        return "unknown"
+
+
+def overall_state(kind: str, info: dict) -> str:
+    if kind == "shutdown":
+        return "shutting down"
+    if kind.endswith("-pre"):
+        return "updating"
+    if not info["docker_ok"]:
+        return "down"
+    bad = [s for s in info["services"] if s["state"] != "running" or s["health"] not in ("", "healthy")]
+    if bad or not info["services"] or not info["web_ok"]:
+        return "degraded"
+    return "running"
+
+
+# ---------- writing ----------
+
+def service_table(info: dict) -> str:
+    if not info["docker_ok"]:
+        return f"Docker is unreachable: `{info['docker_error'] or 'no answer'}`\n"
+    if not info["services"]:
+        return "No city containers found.\n"
+    rows = ["| Service | State | Health | Status |", "| --- | --- | --- | --- |"]
+    for s in info["services"]:
+        rows.append(f"| {s['service']} | {s['state']} | {s['health'] or '-'} | {s['status']} |")
+    return "\n".join(rows) + "\n"
+
+
+def render_report(kind: str, state: str, message: str, rollback: str | None, info: dict) -> str:
+    at = info["at"].strftime("%Y-%m-%d %H:%M:%S UTC")
+    parts = [
+        f"# {kind} report, {at}\n",
+        f"- **State:** {state}",
+        f"- **What is happening:** {message}",
+        f"- **City version:** `{info['version']}`",
+    ]
+    if rollback:
+        parts.append(f"- **Rollback plan:** {rollback}")
+    parts += [
+        "\n## Services\n", service_table(info),
+        "## Website health\n", f"{'OK' if info['web_ok'] else 'FAILING'}: `{info['web_health']}`\n",
+        "## Host\n",
+        f"- Disk under /srv/city: {info['disk']}",
+        f"- Memory: {info['memory']}",
+        f"- Load: {info['load']}",
+        f"- Uptime: {info['uptime_h']:.1f} h\n",
+        f"## Last {LOG_LINES} log lines per service (redacted)\n",
+    ]
+    for svc, text in info["logs"].items():
+        parts.append(f"### {svc}\n\n~~~~\n{text.replace('~~~~', '~~~')}\n~~~~\n")
+    return redact("\n".join(parts))
+
+
+def render_status(kind: str, state: str, message: str, rollback: str | None, info: dict, recent: list[str]) -> str:
+    at = info["at"].strftime("%Y-%m-%d %H:%M UTC")
+    lines = [
+        "# City status\n",
+        f"- **State:** {state}",
+        f"- **Last heartbeat:** {at}. Older than 7 hours means the city or the VM is down.",
+        f"- **Now:** {message} ({kind})",
+        f"- **Rollback plan:** {rollback or 'none needed'}",
+        "- **Open Critical and High CVEs:** not tracked yet (security service, phase 7)",
+        f"- **City version:** `{info['version']}`\n",
+        "## Services\n", service_table(info),
+        "## Last reports\n",
+    ]
+    lines += [f"- [{p}]({p})" for p in recent] or ["- none yet"]
+    return redact("\n".join(lines) + "\n")
+
+
+def report_path(kind: str, at: datetime) -> Path:
+    rel = Path("reports") / at.strftime("%Y") / at.strftime("%m") / f"{at:%d-%H%M}-{kind}.md"
+    if (STATUS / rel).exists():
+        rel = rel.with_name(f"{at:%d-%H%M%S}-{kind}.md")
+    return rel
+
+
+def recent_reports(limit: int = 10) -> list[str]:
+    reports = STATUS / "reports"
+    if not reports.is_dir():
+        return []
+    files = sorted((p.relative_to(STATUS).as_posix() for p in reports.rglob("*.md")), reverse=True)
+    return files[:limit]
+
+
+def require_repo() -> None:
+    if not (STATUS / ".git").is_dir():
+        raise StatusError(f"status repo not initialized: run ops/status.py init <git-url> ({STATUS} missing)")
+
+
+def write_report(kind: str, message: str | None, rollback: str | None) -> tuple[Path, str]:
+    require_repo()
+    if not kind.replace("-", "").isalnum() or len(kind) > 40:
+        raise StatusError(f"invalid report kind: {kind!r}")
+    info = collect()
+    state = overall_state(kind, info)
+    message = message or DEFAULT_MESSAGES.get(kind, kind)
+    rel = report_path(kind, info["at"])
+    (STATUS / rel).parent.mkdir(parents=True, exist_ok=True)
+    (STATUS / rel).write_text(render_report(kind, state, message, rollback, info))
+    (STATUS / "STATUS.md").write_text(render_status(kind, state, message, rollback, info, recent_reports()))
+    git("add", "-A")
+    code, out = git("commit", "-q", "-m", f"{kind}: {state}")
+    if code != 0 and "nothing to commit" not in out:
+        raise StatusError(f"git commit failed: {out}")
+    return rel, state
+
+
+# ---------- pushing ----------
+
+def has_remote() -> bool:
+    code, out = git("remote")
+    return code == 0 and "origin" in out.split()
+
+
+def queued() -> int:
+    code, _ = git("rev-parse", "--verify", "-q", f"origin/{BRANCH}")
+    rng = f"origin/{BRANCH}..HEAD" if code == 0 else "HEAD"
+    code, out = git("rev-list", "--count", rng)
+    return int(out) if code == 0 and out.isdigit() else 0
+
+
+def push_once() -> tuple[bool, str]:
+    if not has_remote():
+        return False, "no remote configured"
+    code, out = git("push", "-q", "origin", f"HEAD:{BRANCH}")
+    if code == 0:
+        return True, ""
+    # The remote moved (for example a README edit on GitHub): rebase and retry once.
+    pcode, pout = git("pull", "-q", "--rebase", "origin", BRANCH)
+    if pcode != 0:
+        git("rebase", "--abort")
+        return False, out or pout
+    code, out = git("push", "-q", "origin", f"HEAD:{BRANCH}")
+    return code == 0, out
+
+
+def push(wait: int = 0) -> bool:
+    deadline = time.monotonic() + wait
+    delay = 5
+    while True:
+        ok, err = push_once()
+        if ok:
+            return True
+        if time.monotonic() + delay > deadline:
+            print(f"push failed, {queued()} report(s) queued in {STATUS}: {err.splitlines()[-1] if err else ''}",
+                  file=sys.stderr)
+            return False
+        time.sleep(delay)
+        delay = min(delay * 2, 30)
+
+
+# ---------- commands ----------
+
+def cmd_init(url: str) -> int:
+    KEY.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not KEY.exists():
+        code, out = run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "city-status", "-f", str(KEY)])
+        if code != 0:
+            raise StatusError(f"ssh-keygen failed: {out}")
+    KEY.chmod(0o600)
+    if not (STATUS / ".git").is_dir():
+        STATUS.mkdir(parents=True, exist_ok=True)
+        code, _ = run(["git", "clone", "-q", url, str(STATUS)], timeout=60, env=git_env())
+        if code != 0:  # key not added yet, or empty repo: start locally, push later
+            run(["git", "init", "-q", "-b", BRANCH, str(STATUS)])
+            git("remote", "add", "origin", url)
+    else:
+        git("remote", "set-url", "origin", url)
+    git("config", "user.name", "City status reporter")
+    git("config", "user.email", "status@localhost")
+    git("config", "core.hooksPath", "/dev/null")
+    print("Deploy key (add it to the private status repo: Settings, Deploy keys, Allow write access):\n")
+    print(Path(str(KEY) + ".pub").read_text().strip())
+    print("\nThen run: ops/status.py test")
+    return 0
+
+
+def cmd_report(kind: str, message: str | None, rollback: str | None, wait_push: int,
+               fail_if_queued: bool = True) -> int:
+    rel, state = write_report(kind, message, rollback)
+    print(f"report {rel} ({state})")
+    if push(wait_push):
+        print("pushed")
+        return 0
+    return 3 if (wait_push and fail_if_queued) else 0
+
+
+def wait_for_city(seconds: int) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if web_health()[0]:
+            return
+        time.sleep(5)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("init")
+    i.add_argument("url")
+    sub.add_parser("test")
+    sub.add_parser("heartbeat")
+    b = sub.add_parser("boot")
+    b.add_argument("--wait", type=int, default=180, help="seconds to wait for the website first")
+    sub.add_parser("shutdown")
+    r = sub.add_parser("report")
+    r.add_argument("kind")
+    r.add_argument("-m", "--message")
+    r.add_argument("--rollback")
+    r.add_argument("--wait-push", type=int, default=0)
+    sub.add_parser("push")
+    sub.add_parser("show")
+    a = p.parse_args(argv)
+
+    try:
+        if a.cmd == "init":
+            return cmd_init(a.url)
+        if a.cmd == "test":
+            return cmd_report("test", None, None, wait_push=60)
+        if a.cmd in ("heartbeat", "boot", "shutdown") and not (STATUS / ".git").is_dir():
+            # Not set up yet: say so, but never fail a systemd unit for it.
+            print(f"status repo not initialized ({STATUS}); skipping {a.cmd} report", file=sys.stderr)
+            return 0
+        if a.cmd == "heartbeat":
+            return cmd_report("heartbeat", None, None, wait_push=0)
+        if a.cmd == "boot":
+            wait_for_city(a.wait)
+            return cmd_report("boot", None, None, wait_push=120, fail_if_queued=False)
+        if a.cmd == "shutdown":
+            return cmd_report("shutdown", None, None, wait_push=30, fail_if_queued=False)
+        if a.cmd == "report":
+            return cmd_report(a.kind, a.message, a.rollback, a.wait_push)
+        if a.cmd == "push":
+            require_repo()
+            return 0 if push() else 3
+        if a.cmd == "show":
+            require_repo()
+            print(f"repo: {STATUS}\nqueued reports: {queued()}\nhealth url: {web_health_url()}")
+            print(f"last reports: {', '.join(recent_reports(3)) or 'none'}")
+            return 0
+    except StatusError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
