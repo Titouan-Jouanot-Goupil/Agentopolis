@@ -16,6 +16,11 @@ When a run ends:
 - a report: in review; a report with outcome "quota": the worker sleeps until its
   reset (city.dispatcher.quota) and the job, its work committed, goes back to
   ready for any worker with one more handoff;
+- a report with outcome "handoff" (the run used 85% of its budget, or its worker
+  was disabled, removed or locked meanwhile and the STOP file asked it to finish
+  its step): back to ready with one more handoff and the same attempt. Handed off
+  more than MAX_HANDOFFS times (quota or not), the job waits in review instead,
+  for the planner to split it;
 - killed from outside (exit 137 or 143, no report): back to ready, the same
   workspace, unless it was the third time in a row;
 - a time limit, out of memory or any other exit without a report: failed.
@@ -62,6 +67,14 @@ WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 WAKE_CHECK = "dispatcher: wake-up check"      # requested_by of the test sent after a quota back-off
 KILLED_CODES = (137, 143)                       # SIGKILL, SIGTERM: stopped from outside
 MAX_INTERRUPTIONS = 3                           # killed that many times in a row: failed
+WATCH_SECONDS = 15                              # a running job: lease, log tail and stop request this often
+MAX_HANDOFFS = 5                                # handed off more often: back to the planner, to split it
+STOP_WHEN = ("disabled", "removed", "locked")   # a running job's worker in one of these: finish the step, hand off
+HANDOFF_WHY = {
+    "time": "85% of its time budget used",
+    "tokens": "85% of the job's token budget used",
+    "stop": "its worker was stopped (disabled, removed or locked)",
+}
 SHUTDOWN_SECONDS = 6                            # how long a stop waits for the runs' cleanup
 LOGIN_DIR = "/login"
 _SECRET_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)?|\b(sk|rk)-[A-Za-z0-9_-]{16,}")
@@ -166,7 +179,8 @@ def read_file_safely(directory: Path, name: str, max_bytes: int) -> bytes | None
         os.close(dfd)
 
 
-REPORT_TEXT_KEYS = ("outcome", "summary", "tests", "confidence", "model", "adapter", "worker", "error")
+REPORT_TEXT_KEYS = ("outcome", "summary", "tests", "confidence", "model", "adapter", "worker", "error", "handoff")
+REPORT_CHOICES = {"handoff_reason": ("time", "tokens", "stop"), "handoff_by": ("model", "city")}
 
 
 def clean_report(raw: bytes | None) -> dict | None:
@@ -183,8 +197,11 @@ def clean_report(raw: bytes | None) -> dict | None:
     for k in REPORT_TEXT_KEYS:
         if isinstance(data.get(k), (str, int, float)):
             out[k] = str(data[k])[:20_000]
-    for k in ("exit_code", "duration_s", "commits", "cost_eur"):
+    for k in ("exit_code", "duration_s", "commits", "run_commits", "cost_eur", "tokens_used"):
         if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool):
+            out[k] = data[k]
+    for k, choices in REPORT_CHOICES.items():
+        if data.get(k) in choices:
             out[k] = data[k]
     if isinstance(data.get("questions"), list):
         out["questions"] = [str(q)[:1000] for q in data["questions"][:20]]
@@ -528,12 +545,15 @@ class Dispatcher:
             "context": job["context"], "done_criteria": job["done_criteria"], "capability": job["capability"],
             "branch": branch, "base_commit": base, "attempt": job["attempts"],
             "handoff_count": job["handoff_count"], "planner_feedback": job.get("planner_feedback"),
-            "resumed_from": job.get("resumed_from"),
+            "resumed_from": job.get("resumed_from"), "token_budget": job.get("token_budget"),
+            "previous_outcome": (job.get("report") or {}).get("outcome"),
         }
         write_file_safely(logs_dir, "job.json", json.dumps(task, indent=2).encode())
         # The last run's report (kept in the database) must not pass for this run's
-        # if this container dies before it writes one.
+        # if this container dies before it writes one; an old stop request must not
+        # stop this run.
         remove_file_safely(logs_dir, "report.json")
+        remove_file_safely(logs_dir, "STOP")
 
         # 2. The job container.
         minutes = int(cfg.get("limits", {}).get("job_minutes", 60))
@@ -559,7 +579,7 @@ class Dispatcher:
             await self.records.job_started(job_id, cid)
             await self.records.event(job_id, worker["id"], "started", {"container": name, "image": worker["image"]})
             log.info("job %s: container %s started", job_id, name)
-            code, timed_out, cancelled = await self.watch(job_id, cid, minutes)
+            code, timed_out, cancelled = await self.watch(job_id, cid, minutes, worker["id"], logs_dir)
             info = await self.docker.inspect(cid) or {}
             oom = bool(info.get("State", {}).get("OOMKilled"))
             try:
@@ -585,6 +605,9 @@ class Dispatcher:
             return
         if report is not None and report.get("quota") and not timed_out:
             await self.quota_hit(job_id, worker, report, log_tail, verified)
+            return
+        if report is not None and report.get("outcome") == "handoff" and not timed_out:
+            await self.handed_off(job_id, worker, report, log_tail, verified, code)
             return
         if report is not None and not timed_out:
             await self.records.worker_quota_ok(worker["id"])
@@ -621,20 +644,41 @@ class Dispatcher:
 
     async def quota_hit(self, job_id: int, worker: dict, report: dict, log_tail: str, verified: dict | None) -> None:
         """The worker sleeps until its quota resets; the job, its work committed by the
-        adapter, goes back to ready for any other worker at once."""
+        adapter and its handoff written, goes back to ready for any other worker at once."""
         now = datetime.now(UTC)
         fresh = await self.records.worker_get(worker["id"]) or worker
         until, source = wake_time(report, (worker.get("config") or {}).get("limits") or {},
                                   fresh.get("quota_hits") or 0, now)
         note = f"quota reached: sleeping until {until:%Y-%m-%d %H:%M} UTC ({SOURCES[source]})"
         await self.records.worker_sleep(worker["id"], until, source == "backoff", note)
-        await self.records.job_handoff(job_id, "quota", f"{worker['slug']}: {note}", log_tail)
+        report.update({"verified": verified})
+        status = await self.records.job_handoff(job_id, "quota", f"{worker['slug']}: {note}", log_tail,
+                                                report=report, max_handoffs=MAX_HANDOFFS)
         await self.records.event(job_id, worker["id"], "quota_hit", {
             "until": until.isoformat(timespec="seconds"), "source": source,
             "message": report.get("quota_message") or "", "commits": (verified or {}).get("commits"),
         })
-        log.info("job %s: %s hit its quota; it sleeps until %s (%s), the job is back to ready",
-                 job_id, worker["slug"], until.isoformat(timespec="minutes"), source)
+        log.info("job %s: %s hit its quota; it sleeps until %s (%s), the job is %s",
+                 job_id, worker["slug"], until.isoformat(timespec="minutes"), source,
+                 "back to ready" if status == "ready" else f"{status} (handed off too often)")
+
+    async def handed_off(self, job_id: int, worker: dict, report: dict, log_tail: str, verified: dict | None,
+                         code: int) -> None:
+        """The run stopped early (85% of its budget, or a stop request) and left a
+        handoff: the job goes back to ready for any worker, with its work committed.
+        Handed off more than MAX_HANDOFFS times, it waits in review for the planner."""
+        await self.records.worker_quota_ok(worker["id"])
+        report.update({"exit_code": code, "verified": verified})
+        why = HANDOFF_WHY.get(report.get("handoff_reason") or "", "it stopped early")
+        status = await self.records.job_handoff(
+            job_id, "handoff", f"{worker['slug']} handed it off: {why}", log_tail,
+            report=report, max_handoffs=MAX_HANDOFFS)
+        await self.records.event(job_id, worker["id"], "handoff", {
+            "reason": report.get("handoff_reason"), "by": report.get("handoff_by"),
+            "commits": (verified or {}).get("commits"), "status": status,
+        })
+        log.info("job %s: %s handed it off (%s, handoff written by the %s); the job is %s", job_id, worker["slug"],
+                 report.get("handoff_reason"), report.get("handoff_by"), status)
 
     async def job_killed(self, job_id: int, worker: dict, code: int, log_tail: str) -> None:
         """Stopped from outside (docker kill, the host's OOM killer, a daemon restart):
@@ -697,15 +741,18 @@ class Dispatcher:
                                                                         + str(t.get("error") or "")[:300]})
             log.warning("worker %s: wake-up check failed (%s); awake anyway", w["slug"], t.get("error"))
 
-    async def watch(self, job_id: int, cid: str, minutes: int) -> tuple[int, bool, bool]:
-        """Wait for the container; renew the lease and save the log tail every 15 s.
+    async def watch(self, job_id: int, cid: str, minutes: int, worker_id: int | None = None,
+                    logs_dir: Path | None = None) -> tuple[int, bool, bool]:
+        """Wait for the container; renew the lease and save the log tail every WATCH_SECONDS.
+        When the job's worker gets disabled, removed or locked, write the STOP file:
+        the adapter finishes its current step and hands the job off.
         Returns (exit code, timed out, cancelled)."""
         deadline = time.monotonic() + minutes * 60
         waiter = asyncio.create_task(self.docker.wait(cid))
-        timed_out = cancelled = False
+        timed_out = cancelled = stop_sent = False
         try:
             while True:
-                done, _ = await asyncio.wait({waiter}, timeout=15)
+                done, _ = await asyncio.wait({waiter}, timeout=WATCH_SECONDS)
                 if done:
                     try:
                         return waiter.result(), timed_out, cancelled
@@ -727,6 +774,17 @@ class Dispatcher:
                 elif time.monotonic() > deadline and not timed_out:
                     timed_out = True
                     await self.docker.kill(cid)
+                elif not stop_sent and worker_id is not None and logs_dir is not None:
+                    w = await self.records.worker_get(worker_id)
+                    if w and w["status"] in STOP_WHEN:
+                        stop_sent = True
+                        # A locked worker (the paid lock closed, the monthly cap reached) makes no
+                        # more model calls: it stops at once, and the city writes the handoff.
+                        no_model = "\nno-model" if w["status"] == "locked" else ""
+                        write_file_safely(logs_dir, "STOP", f"the worker was {w['status']}{no_model}\n".encode())
+                        await self.records.event(job_id, worker_id, "stop_requested", {"worker": w["status"]})
+                        log.info("job %s: its worker is %s: asking it to finish its step and hand off",
+                                 job_id, w["status"])
         finally:
             if not waiter.done():
                 waiter.cancel()

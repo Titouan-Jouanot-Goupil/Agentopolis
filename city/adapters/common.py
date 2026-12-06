@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -77,6 +79,13 @@ def git(*args: str, check: bool = True) -> str:
     return p.stdout
 
 
+def git_ok(*args: str) -> bool:
+    """True if this git command succeeds (a test: cat-file -e, merge-base --is-ancestor)."""
+    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=WORK, env=git_env(),
+                       capture_output=True, text=True, timeout=120)
+    return p.returncode == 0
+
+
 def ensure_branch(branch: str) -> None:
     worker = os.environ.get("CITY_WORKER", "worker")
     git("config", "user.name", f"Agentopolis {worker}")       # CLIs read the identity from the config
@@ -87,13 +96,13 @@ def ensure_branch(branch: str) -> None:
         git("checkout", "-B", branch)
 
 
-def commit_leftovers(job_id: int) -> bool:
+def commit_leftovers(job_id: int, why: str = "changes left uncommitted by the worker") -> bool:
     """Commit whatever the CLI left uncommitted, so the next worker gets the real state."""
     if not git("status", "--porcelain").strip():
         return False
     git("add", "-A")
-    git("commit", "-q", "-m", f"job {job_id}: changes left uncommitted by the worker")
-    progress("committed leftover changes")
+    git("commit", "-q", "-m", f"job {job_id}: {why}")
+    progress(f"committed leftover changes ({why})")
     return True
 
 
@@ -115,10 +124,20 @@ RESUME_REASONS = {
     "killed": "its container was stopped",
     "reboot": "the city restarted",
     "lease_expired": "its worker stopped answering",
+    "handoff": "its worker stopped and handed it off",
 }
+FINAL_REPORT = """Done: what you changed
+  Not done: what is left, or nothing
+  Tests: the checks you ran and their results, or none
+  Confidence: high, medium or low
+  Questions: for the planner, or none"""
 
 
-def build_prompt(job: dict) -> str:
+def build_prompt(job: dict, *, commands: bool = True) -> str:
+    """The job for the CLI. commands=False is for a CLI that edits files but runs
+    no command (Aider, often with a small model): a short, imperative prompt, the
+    handoff cut down to what is done and what is next, and no report form (small
+    models fill the form in instead of doing the work)."""
     parts = [f"# Job {job['id']}: {job['title']}", "", "## Goal", job["goal"].strip()]
     if (job.get("context") or "").strip():
         parts += ["", "## Context", job["context"].strip()]
@@ -126,22 +145,123 @@ def build_prompt(job: dict) -> str:
         parts += ["", "## Done when", job["done_criteria"].strip()]
     if (job.get("planner_feedback") or "").strip():
         parts += ["", "## Feedback on the previous attempt", job["planner_feedback"].strip()]
-    if job.get("resumed_from"):
-        why = RESUME_REASONS.get(job["resumed_from"], "it was stopped")
-        base = job.get("base_commit") or ""
-        log_cmd = f"git log --stat {base[:12]}..HEAD" if re.fullmatch(r"[0-9a-f]{40,64}", base) else "git log --stat"
-        parts += ["", "## Earlier work on this job",
-                  f"An earlier run started this job and stopped before the end ({why}). Its work is in this"
-                  f" repository, committed or not. First run `{log_cmd}` and `git status`, and check what is"
-                  " already done. Then finish the job without redoing the finished steps."]
+    reason = job.get("resumed_from") or ("handoff" if job.get("previous_outcome") in ("handoff", "quota") else None)
+    if not commands:
+        return short_prompt(job, parts, reason)
+    if reason:
+        parts += earlier_work(job, reason)
     parts += [
         "",
         "## Rules",
         "- Work only inside this repository. Keep the change small and focused on the goal.",
+        "- Commit after each step, with a message that says what the step did: another worker may have to take"
+        " over at any time.",
         "- Do not invent facts, prices, names or sources.",
-        "- When you are done, reply with a short summary: what you changed, what is left, any question.",
     ]
+    if reason:
+        has_handoff = bool((job.get("pickup") or {}).get("handoff"))
+        parts += ["", "## Your task now",
+                  "Check what is already done against the files. Then do the remaining work now, starting with "
+                  + ("the handoff's Next steps" if has_handoff else "what is still missing")
+                  + ": change the files, one step at a time. Do not stop at a plan or a report."]
+    parts += ["", "When the work is done, and only then, end your reply with this short report:", "  " + FINAL_REPORT]
     return "\n".join(parts) + "\n"
+
+
+def handoff_section(text: str, name: str, limit: int = 800) -> str:
+    """One section of a handoff ("Done", "Next steps"), without its heading."""
+    m = re.search(rf"^#+\s*{re.escape(name)}\b[^\n]*\n(.*?)(?=^#+\s|\Z)", text or "", re.M | re.S | re.I)
+    body = m[1].strip() if m else ""
+    return body[:limit].rstrip() + ("…" if len(body) > limit else "")
+
+
+SHORT_PROGRESS = 1000          # chars of the progress log in a short prompt, when no model wrote the handoff
+
+
+def short_prompt(job: dict, parts: list[str], reason: str | None) -> str:
+    rules = ["- Work only inside this repository. Keep the change small and focused on the goal.",
+             "- Do not invent facts, prices, names or sources.",
+             "- You can edit and create files, but not run commands: skip a step that only runs a command"
+             " (a sleep, a build)."]
+    if reason:
+        pk = job.get("pickup") or {}
+        done = handoff_section(pk.get("handoff", ""), "Done")
+        nxt = handoff_section(pk.get("handoff", ""), "Next steps")
+        why = RESUME_REASONS.get(reason, "it was stopped")
+        parts += ["", "## Already done by an earlier worker (committed)",
+                  f"An earlier run stopped before the end ({why})."
+                  + ("\n\n" + done if done else " Its work is in the files.")]
+        if pk.get("notes"):
+            parts += ["", "Note: " + " ".join(pk["notes"])]
+        handoff = pk.get("handoff") or ""
+        if (pk.get("progress") or "").strip() and (not handoff or "_Written by the city" in handoff[:400]):
+            parts += ["", "## The city's log of the earlier runs (end)", pk["progress"].strip()[-SHORT_PROGRESS:]]
+        parts += ["", "## Rules", *rules, "", "## Your task now",
+                  (nxt + "\n\n" if nxt else "Do what the goal still needs.\n\n")
+                  + "Write the files now, without redoing what is done. Then reply with one line: what you changed."]
+    else:
+        parts += ["", "## Rules", *rules, "",
+                  "When you are done, reply with a short summary: what you changed, what is left, any question."]
+    return "\n".join(parts) + "\n"
+
+
+def earlier_work(job: dict, reason: str) -> list[str]:
+    """The pickup routine, with the handoff and the city's check (job["pickup"])."""
+    why = RESUME_REASONS.get(reason, "it was stopped")
+    base = job.get("base_commit") or ""
+    log_cmd = f"git log --stat {base[:12]}..HEAD" if re.fullmatch(r"[0-9a-f]{40,64}", base) else "git log --stat"
+    pk = job.get("pickup") or {}
+    has_handoff = bool(pk.get("handoff"))
+    parts = ["", "## Earlier work on this job",
+             f"An earlier run started this job and stopped before the end ({why}). Its work is in this"
+             " repository, committed or not. Pick it up like this:",
+             f"1. Read {'the handoff and ' if has_handoff else ''}the city's progress log below.",
+             f"2. Check `{log_cmd}`, `git status` and the files.",
+             f"3. Check that {'the handoff' if has_handoff else 'the log'} matches the files. Note any mismatch"
+             " in your final report.",
+             f"4. Continue from {'its Next steps' if has_handoff else 'what is still missing'}, without redoing"
+             " the finished steps."]
+    if pk.get("notes"):
+        parts += ["", "The city's check: " + " ".join(pk["notes"])]
+    if has_handoff:
+        parts += ["", "### Handoff from the previous worker", "", pk["handoff"]]
+    elif pk:
+        parts += ["", "No handoff was written: the earlier run was stopped without warning."]
+    if pk.get("progress"):
+        parts += ["", "### The city's progress log (latest lines)", "", pk["progress"]]
+    return parts
+
+
+_FINAL_KEY = re.compile(r"^\s*(?:[-*]\s*)?\**\s*(done|not done|tests|confidence|questions)\s*\**\s*:\s*\**\s*(.*)$", re.I)
+
+
+def parse_final(summary: str) -> dict:
+    """tests, confidence and questions from the worker's final report, when it used
+    the asked form. Missing parts are left out."""
+    found: dict[str, list[str]] = {}
+    key = None
+    for line in (summary or "").splitlines():
+        m = _FINAL_KEY.match(line)
+        if m:
+            key = m[1].lower()
+            found[key] = [m[2].strip()] if m[2].strip() else []
+        elif key and line.strip() and line[:1] in (" ", "\t", "-", "*"):
+            found[key].append(line.strip().lstrip("-* ").strip())
+        else:
+            key = None
+    out: dict = {}
+    tests = " ".join(found.get("tests") or []).strip()
+    if tests:
+        out["tests"] = tests[:500]
+    conf = " ".join(found.get("confidence") or []).strip().lower()
+    for level in ("high", "medium", "low"):
+        if conf.startswith(level):
+            out["confidence"] = level
+            break
+    questions = [q for q in (found.get("questions") or []) if q and q.lower().rstrip(".") not in ("none", "no", "n/a")]
+    if questions:
+        out["questions"] = [q[:500] for q in questions[:10]]
+    return out
 
 
 def mentioned_files(text: str, limit: int = 10) -> list[str]:
@@ -157,6 +277,41 @@ def mentioned_files(text: str, limit: int = 10) -> list[str]:
     return found
 
 
+NEW_FILE_EXT = ("md", "txt", "rst", "py", "js", "mjs", "ts", "tsx", "jsx", "json", "toml", "yaml", "yml", "ini",
+                "cfg", "html", "css", "scss", "sh", "sql", "csv", "rs", "go", "java", "kt", "c", "h", "cpp", "hpp",
+                "rb", "php", "lua", "vue", "svelte")
+NEW_FILE_RE = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w-][\w.-]*\.(?:" + "|".join(NEW_FILE_EXT) + r"))(?![\w/-])")
+
+
+def new_files_named(text: str, limit: int = 5) -> list[str]:
+    """Files the text names that do not exist yet: a CLI that edits only the files
+    it is given (Aider with a small model) is told to create them."""
+    found: list[str] = []
+    for m in NEW_FILE_RE.finditer(text or ""):
+        path = m[1]
+        if path in found or path.startswith((".", "-")) or "/." in path:
+            continue
+        full = WORK / path
+        if full.exists() or full.is_symlink():
+            continue
+        found.append(path)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def drop_empty_new_files(paths: list[str]) -> None:
+    """Remove the files a CLI created empty and left untracked: nothing was written."""
+    for path in paths:
+        full = WORK / path
+        try:
+            if full.is_file() and not full.is_symlink() and full.stat().st_size == 0 \
+                    and not git_ok("ls-files", "--error-unmatch", "--", path):
+                full.unlink()
+        except OSError:
+            pass
+
+
 def write_report(report: dict) -> None:
     (LOGS / "report.json").write_text(json.dumps(report, indent=2))
     lines = [
@@ -168,39 +323,84 @@ def write_report(report: dict) -> None:
         f"- Commits: {report.get('commits')}",
         f"- Tests: {report.get('tests')}",
         f"- Confidence: {report.get('confidence')}",
-        "",
-        "## Files changed",
     ]
+    if report.get("tokens_used"):
+        lines.append(f"- Tokens: {report['tokens_used']:,}")
+    if report.get("handoff"):
+        lines.append(f"- Handoff: written by the {report.get('handoff_by')}, in HANDOFF.md next to this report")
+    lines += ["", "## Files changed"]
     for f in report.get("files", []) or ["none"]:
         lines.append(f"- {f['path']} (+{f['added']} -{f['deleted']})" if isinstance(f, dict) else f"- {f}")
     lines += ["", "## Summary", "", report.get("summary") or "(none)"]
+    if report.get("questions"):
+        lines += ["", "## Questions", ""] + [f"- {q}" for q in report["questions"]]
     if report.get("error"):
         lines += ["", "## Error", "", report["error"]]
     (LOGS / "REPORT.md").write_text("\n".join(lines) + "\n")
 
 
+def signal_group(proc: subprocess.Popen, sig: int) -> None:
+    """A signal to the CLI and every command it started (its own session)."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.send_signal(sig)
+        except ProcessLookupError:
+            pass
+
+
+def interrupt(proc: subprocess.Popen, grace_int: float = 10, grace_term: float = 5) -> None:
+    """Stop the CLI as Ctrl-C would, so it can end cleanly, then insist."""
+    for sig, wait in ((signal.SIGINT, grace_int), (signal.SIGTERM, grace_term)):
+        if proc.poll() is not None:
+            return
+        signal_group(proc, sig)
+        try:
+            proc.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    signal_group(proc, signal.SIGKILL)
+
+
 def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path | None = None,
-                  stdin_path: str | None = None, echo=print) -> tuple[int, list[str]]:
+                  stdin_path: str | None = None, echo=print, watch=None) -> tuple[int, list[str]]:
     """Run a CLI, echo its output line by line to stdout and the progress log.
     Returns (exit code, all output lines). 124 means it hit the time limit.
-    The time limit is checked by a timer, so a silent CLI is stopped too."""
-    import threading
-
+    The time limit is checked by a timer, so a silent CLI is stopped too.
+    watch (a handoff.Watch) sees every line, and every few seconds may ask the CLI
+    to stop early (the budget reserve, a stop request): watch.stop_reason says why."""
     out: list[str] = []
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     try:
         with (LOGS / "progress.log").open("a", encoding="utf-8") as plog:
             proc = subprocess.Popen(cmd, cwd=cwd or WORK, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=stdin, text=True, errors="replace", bufsize=1)
+                                    stdin=stdin, text=True, errors="replace", bufsize=1, start_new_session=True)
             expired = threading.Event()
+            finished = threading.Event()
 
             def stop() -> None:
                 expired.set()
-                proc.kill()
+                signal_group(proc, signal.SIGKILL)
+
+            def ticker() -> None:
+                while not finished.wait(getattr(watch, "poll_s", 3)):
+                    try:
+                        reason = watch.tick()
+                    except Exception as exc:  # noqa: BLE001 - watching never breaks the run
+                        progress(f"watch error: {type(exc).__name__}: {exc}")
+                        continue
+                    if reason:
+                        interrupt(proc)
+                        return
 
             timer = threading.Timer(timeout, stop)
             timer.daemon = True
             timer.start()
+            watcher = threading.Thread(target=ticker, daemon=True) if watch is not None else None
+            if watcher:
+                watcher.start()
             try:
                 assert proc.stdout is not None
                 for line in proc.stdout:
@@ -209,9 +409,17 @@ def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path 
                     echo(line, flush=True)
                     plog.write(line + "\n")
                     plog.flush()
+                    if watch is not None:
+                        try:
+                            watch.line(line)
+                        except Exception:  # noqa: BLE001
+                            pass
                 code = proc.wait()
             finally:
                 timer.cancel()
+                finished.set()
+                if watcher:
+                    watcher.join(timeout=30)
             if expired.is_set():
                 progress(f"stopped: over the {int(timeout)} s time limit")
                 return 124, out

@@ -274,18 +274,31 @@ class Records:
             await self.notify("job")
         return n == 1
 
-    async def job_handoff(self, job_id: int, pause_reason: str, error: str, log_tail: str | None = None) -> bool:
-        """A run that stopped with its work committed (a quota): the job goes back to
-        ready for any worker, with one more handoff and the same attempt number."""
-        n = await self._exec(
-            "UPDATE jobs SET status = 'ready', pause_reason = %s, last_error = %s, handoff_count = handoff_count + 1,"
-            " interruptions = 0, log_tail = COALESCE(%s, log_tail), container_id = NULL, lease_expires_at = NULL,"
-            " updated_at = now() WHERE id = %s AND status = 'claimed'",
-            (pause_reason, error, log_tail, job_id),
+    async def job_handoff(self, job_id: int, pause_reason: str, error: str, log_tail: str | None = None, *,
+                          report: dict | None = None, max_handoffs: int | None = None) -> str | None:
+        """A run that stopped with its work committed and a handoff written (a quota,
+        85% of its budget, a stop request): the job goes back to ready for any worker,
+        with one more handoff and the same attempt number. Past max_handoffs it waits
+        in review instead, for the planner to split it. Returns the new status, or
+        None if the job was no longer claimed."""
+        row = await self._one(
+            "UPDATE jobs SET"
+            " status = CASE WHEN handoff_count + 1 > %(max)s THEN 'in_review' ELSE 'ready' END,"
+            " pause_reason = CASE WHEN handoff_count + 1 > %(max)s THEN NULL ELSE %(reason)s END,"
+            " last_error = CASE WHEN handoff_count + 1 > %(max)s"
+            "   THEN 'handed off ' || (handoff_count + 1) || ' times: split it into smaller jobs (' || %(error)s || ')'"
+            "   ELSE %(error)s END,"
+            " finished_at = CASE WHEN handoff_count + 1 > %(max)s THEN now() ELSE finished_at END,"
+            " handoff_count = handoff_count + 1, interruptions = 0, report = COALESCE(%(report)s, report),"
+            " log_tail = COALESCE(%(tail)s, log_tail), container_id = NULL, lease_expires_at = NULL,"
+            " updated_at = now() WHERE id = %(id)s AND status = 'claimed' RETURNING status",
+            {"max": max_handoffs if max_handoffs is not None else 1_000_000, "reason": pause_reason,
+             "error": error, "report": Jsonb(report) if report is not None else None, "tail": log_tail,
+             "id": job_id},
         )
-        if n:
+        if row:
             await self.notify("job")
-        return n == 1
+        return row["status"] if row else None
 
     async def job_interrupted(self, job_id: int, requeue_error: str, fail_error: str, max_in_a_row: int,
                               log_tail: str | None = None) -> str | None:

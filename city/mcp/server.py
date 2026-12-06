@@ -45,7 +45,10 @@ JOB_SCHEMA = {
         "depends_on": {"type": "array", "items": {"type": ["integer", "string"]},
                        "description": "Job ids that must be accepted first, or \"#n\" for the n-th job of this batch."},
         "priority": {"type": "integer", "minimum": -100, "maximum": 100},
-        "token_budget": {"type": "integer", "minimum": 1000, "maximum": 5000000},
+        "token_budget": {"type": "integer", "minimum": 1000, "maximum": 5000000,
+                         "description": "Tokens one run may use: at 85% the worker stops and writes a handoff."
+                                        " Only workers that count tokens as they go (Aider) apply it; every run"
+                                        " also stops at 85% of its worker's time limit."},
     },
     "required": ["title", "goal", "done_criteria"],
 }
@@ -78,7 +81,8 @@ TOOLS: list[dict] = [
                           "limit": {"type": "integer", "minimum": 1, "maximum": 500}})},
     {"name": "get_report", "description": "A job's goal, done criteria, report, branch, error and last log lines.",
      "inputSchema": _obj({"job_id": {"type": "integer"}}, ["job_id"])},
-    {"name": "get_handoff", "description": "A job's HANDOFF.md, if a worker left one.",
+    {"name": "get_handoff", "description": "A job's HANDOFF.md, if a worker left one (it stopped early: a quota,"
+                                           " its budget, or its worker was disabled).",
      "inputSchema": _obj({"job_id": {"type": "integer"}}, ["job_id"])},
     {"name": "accept", "description": "Accept a job in review: it met its done criteria. Jobs that depend on it can"
                                       " start. Merge its branch in <project>/repo yourself.",

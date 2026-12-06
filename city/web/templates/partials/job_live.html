@@ -14,11 +14,13 @@
   <section class="panel">
     <h2>Report</h2>
     <dl class="facts">
-      {% if r.outcome %}<dt>Outcome</dt><dd><strong>{{ r.outcome | replace("_", " ") }}</strong>{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
+      {% if r.outcome %}<dt>Outcome</dt><dd><strong>{{ r.outcome | replace("_", " ") }}</strong>{% if r.handoff_reason %} · {{ {"time": "85% of its time budget used", "tokens": "85% of its token budget used", "stop": "its worker was stopped"}.get(r.handoff_reason, r.handoff_reason) }}{% endif %}{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
       {% if r.model %}<dt>Model</dt><dd>{{ r.model }}</dd>{% endif %}
+      {% if r.run_commits is defined and r.run_commits is not none and r.run_commits != r.commits %}<dt>This run</dt><dd>{{ r.run_commits }} commit{{ "s" if r.run_commits != 1 }} (the branch has the earlier runs' too)</dd>{% endif %}
       {% if r.duration_s is not none %}<dt>Duration</dt><dd>{{ r.duration_s }} s, exit code {{ r.exit_code }}{% if r.oom_killed %}, out of memory{% endif %}</dd>{% endif %}
       {% if r.tests %}<dt>Tests</dt><dd>{{ r.tests }}</dd>{% endif %}
       {% if r.confidence %}<dt>Confidence</dt><dd>{{ r.confidence }}</dd>{% endif %}
+      {% if r.tokens_used %}<dt>Tokens</dt><dd>{{ "{:,}".format(r.tokens_used) }}</dd>{% endif %}
     </dl>
     {% set v = r.verified %}
     {% if v and v.branch_found %}
@@ -28,6 +30,7 @@
     {% elif v and v.error %}<p class="error">Could not read the job's branch: {{ v.error }}</p>{% endif %}
     {% if r.questions %}<h3>Questions</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
     {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary | plain }}</pre>{% endif %}
+    {% if r.handoff %}<h3>Handoff <span class="muted">({% if r.handoff_by == "model" %}written by the model, ending with the city's facts: check it{% else %}written by the city from git and the progress log{% endif %})</span></h3><pre class="log">{{ r.handoff | plain }}</pre>{% endif %}
   </section>
   {% endif %}
 

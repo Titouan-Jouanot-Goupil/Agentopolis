@@ -30,7 +30,9 @@ import time
 from pathlib import Path
 
 from city.adapters.common import AdapterError, LOGS, build_prompt, progress, quota_fields, run_streaming
+from city.adapters.handoff import TokenCount
 
+DEFAULT_MODEL = "codex default"
 CODEX = shlex.split(os.environ.get("CITY_CODEX_BIN") or shutil.which("codex") or "/usr/local/bin/codex")
 
 # The city's config for Codex: ChatGPT login only, credentials in a file in the
@@ -108,7 +110,68 @@ def model_args() -> list[str]:
     return ["--model", model] if model else []
 
 
-def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
+class Tokens(TokenCount):
+    """Codex prints "tokens used" and the session's total on the next line, at the end."""
+    INLINE = re.compile(r"^tokens used:?\s*([\d,]+)$", re.I)
+
+    def __init__(self) -> None:
+        self.total = 0
+        self._next = False
+
+    def feed(self, line: str) -> None:
+        text = line.strip()
+        if self._next:
+            self._next = False
+            if re.fullmatch(r"[\d,]+", text):
+                self.total = int(text.replace(",", ""))
+            return
+        if text.lower() == "tokens used":
+            self._next = True
+        elif m := self.INLINE.match(text):
+            self.total = int(m[1].replace(",", ""))
+
+
+class Steps:
+    """The progress log's steps from Codex's output: each command and its result.
+        exec
+        /usr/bin/bash -lc 'git status' in /work
+         succeeded in 12ms:        (or: exited 1 in 40ms:)"""
+    CMD = re.compile(r"^(.+?) in (/\S*)$")
+    RESULT = re.compile(r"^\s*(succeeded|exited (-?\d+)|failed|declined)\b")
+
+    def __init__(self) -> None:
+        self.state: str | None = None
+        self.cmd = ""
+
+    @staticmethod
+    def readable(cmd: str) -> str:
+        for prefix in ("/usr/bin/bash -lc ", "/bin/bash -lc ", "bash -lc ", "/bin/sh -c "):
+            if cmd.startswith(prefix):
+                cmd = cmd[len(prefix):]
+                if len(cmd) >= 2 and cmd[0] == cmd[-1] and cmd[0] in "'\"":
+                    cmd = cmd[1:-1]
+                break
+        return cmd[:200]
+
+    def feed(self, line: str) -> str | None:
+        text = line.rstrip()
+        if self.state == "exec":
+            m = self.CMD.match(text)
+            self.state, self.cmd = ("cmd", m[1]) if m else (None, "")
+            return None
+        if self.state == "cmd":
+            self.state = None
+            m = self.RESULT.match(text)
+            if not m:
+                return None
+            result = "ok" if m[1] == "succeeded" else (f"exit {m[2]}" if m[2] else m[1])
+            return f"ran: {self.readable(self.cmd)} → {result}"
+        if text == "exec":
+            self.state = "exec"
+        return None
+
+
+def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     env = codex_env()
     require_chatgpt_login(env)
     prompt_file = "/tmp/prompt.md"
@@ -119,8 +182,8 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", *exec_args(sandbox), *model_args(),
            "--output-last-message", str(last), "-"]
     progress(f"running codex exec (sandbox: {sandbox})")
-    code, lines = run_streaming(cmd, env, timeout, stdin_path=prompt_file)
-    extra: dict = {"model": os.environ.get("CITY_MODEL") or "codex default"}
+    code, lines = run_streaming(cmd, env, timeout, stdin_path=prompt_file, watch=watch)
+    extra: dict = {"model": os.environ.get("CITY_MODEL") or DEFAULT_MODEL}
     try:
         answer = last.read_text(errors="replace").strip()
     except OSError:
@@ -131,6 +194,21 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     if quota:
         extra.update(quota, error="Codex stopped: usage limit of the ChatGPT plan (see the log)")
     return code, lines, extra
+
+
+def handoff(job: dict, prompt: str, name: str, timeout: float) -> tuple[int, list[str], dict]:
+    """Ask Codex for the handoff file, in a new session that reads the branch and the
+    progress log in the prompt."""
+    env = codex_env()
+    prompt_file = "/tmp/handoff-prompt.md"
+    with open(prompt_file, "w", encoding="utf-8") as f:
+        f.write(prompt)
+    sandbox = options().get("sandbox", "container")
+    cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", *exec_args(sandbox), *model_args(),
+           "--output-last-message", str(LOGS / "codex.handoff-message.md"), "-"]
+    progress(f"running codex exec for {name}")
+    code, lines = run_streaming(cmd, env, timeout, stdin_path=prompt_file)
+    return code, lines, quota_fields(lines, USAGE_LIMIT_RE, QUOTA_RE, code)
 
 
 TEST_FILE = "city-check.txt"

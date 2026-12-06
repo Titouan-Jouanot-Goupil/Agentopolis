@@ -203,7 +203,7 @@ def test_quota_hands_the_job_to_another_worker(pg_dsn, tmp_path):
             assert json.loads((logs / "job.json").read_text())["resumed_from"] == "quota"
             prompts = (logs / "prompts.log").read_text().split("--- ")
             assert "Earlier work on this job" not in prompts[1] and prompts[1].startswith("alpha")
-            assert "## Earlier work on this job" in prompts[2] and "ran out of quota" in prompts[2]
+            assert "## Already done by an earlier worker" in prompts[2] and "ran out of quota" in prompts[2]
             work = tmp_path / "projects" / "demo" / "work" / str(job_id)
             assert (work / "GREETING.md").read_text() == "Hello\nfrom the city\n"
             claimed = [e for e in await records.events_for_job(job_id) if e["kind"] == "claimed"]

@@ -18,8 +18,9 @@ import time
 import urllib.error
 import urllib.request
 
-from city.adapters.common import (AdapterError, LOGS, build_prompt, mentioned_files, progress, quota_fields,
-                                  run_streaming, summary_from)
+from city.adapters.common import (AdapterError, LOGS, build_prompt, drop_empty_new_files, handoff_section,
+                                  mentioned_files, new_files_named, progress, quota_fields, run_streaming, summary_from)
+from city.adapters.handoff import TokenCount
 
 AIDER = shlex.split(os.environ.get("CITY_AIDER_BIN") or shutil.which("aider") or "/opt/aider/bin/aider")
 
@@ -46,12 +47,15 @@ def check_model(model: str, endpoint: str) -> None:
         )
 
 
-def command(job: dict, model: str, prompt_file: str) -> list[str]:
+def base_args(model: str, prompt_file: str, *, commits: bool = True) -> list[str]:
     cmd = [
         *AIDER, "--model", model, "--message-file", prompt_file,
         "--yes-always", "--no-check-update", "--no-show-release-notes", "--analytics-disable",
         "--no-pretty", "--no-fancy-input", "--no-detect-urls", "--no-show-model-warnings",
-        "--no-suggest-shell-commands", "--auto-commits", "--no-gitignore",
+        "--no-suggest-shell-commands", "--no-gitignore",
+        # No dirty commits: the city commits what an earlier run left before this one
+        # starts, and a new file the model fills in is committed once, with its content.
+        *(["--auto-commits"] if commits else ["--no-auto-commits"]), "--no-dirty-commits",
         "--map-tokens", "0",                       # no repo map: small prompts for a small model
         "--chat-history-file", str(LOGS / "aider.chat.md"),
         "--input-history-file", "/tmp/aider.input.history",
@@ -59,10 +63,49 @@ def command(job: dict, model: str, prompt_file: str) -> list[str]:
     ]
     if os.environ.get("CITY_EDIT_FORMAT"):
         cmd += ["--edit-format", os.environ["CITY_EDIT_FORMAT"]]
-    text = "\n".join([job["title"], job["goal"], job.get("context") or "", job.get("done_criteria") or ""])
-    for path in mentioned_files(text):
+    return cmd
+
+
+def job_text(job: dict) -> str:
+    handoff = (job.get("pickup") or {}).get("handoff") or ""
+    return "\n".join([job["title"], job["goal"], job.get("context") or "", job.get("done_criteria") or "",
+                      handoff_section(handoff, "Next steps", 4000)])
+
+
+def command(job: dict, model: str, prompt_file: str) -> list[str]:
+    """Aider edits only the files in its chat: the tracked files the job names, and
+    the new files it names (Aider creates them empty; the run drops those left empty)."""
+    cmd = base_args(model, prompt_file)
+    text = job_text(job)
+    for path in mentioned_files(text) + new_files_named(text):
         cmd += ["--file", path]
     return cmd
+
+
+def _tokens(number: str, unit: str) -> int:
+    return int(float(number.replace(",", "")) * {"k": 1_000, "m": 1_000_000}.get(unit.lower(), 1))
+
+
+class Tokens(TokenCount):
+    """Aider prints "Tokens: 2.1k sent, 85 received." after each message."""
+    LINE = re.compile(r"Tokens:\s*(\d[\d.,]*)\s*([kKmM]?)\s*sent,.*?(\d[\d.,]*)\s*([kKmM]?)\s*received", re.I)
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def feed(self, line: str) -> None:
+        if m := self.LINE.search(line):
+            self.total += _tokens(m[1], m[2]) + _tokens(m[3], m[4])
+
+
+class Steps:
+    """The progress log's steps from Aider's output: the files it edited (its
+    commits are logged by the city from git)."""
+    EDIT = re.compile(r"^Applied edit to (.+)$")
+
+    def feed(self, line: str) -> str | None:
+        m = self.EDIT.match(line.strip())
+        return f"edited {m[1]}" if m else None
 
 
 COST_RE = re.compile(r"Cost: \$(\d+(?:\.\d+)?) message, \$(\d+(?:\.\d+)?) session")
@@ -106,21 +149,37 @@ def cost_fields(lines: list[str]) -> dict:
     return {} if usd is None else {"cost_eur": usd}
 
 
-def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
+def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     model, endpoint, env = aider_env()
     if endpoint:
         check_model(model, endpoint)
     prompt_file = "/tmp/prompt.md"
     with open(prompt_file, "w", encoding="utf-8") as f:
-        f.write(build_prompt(job))
+        f.write(build_prompt(job, commands=False))       # Aider runs no command
     cmd = command(job, model, prompt_file)
     progress("running aider: " + " ".join(a for a in cmd[len(AIDER):] if not a.startswith("/tmp/")))
-    code, lines = run_streaming(cmd, env, timeout)
+    new_files = new_files_named(job_text(job))
+    try:
+        code, lines = run_streaming(cmd, env, timeout, watch=watch)
+    finally:
+        drop_empty_new_files(new_files)
     extra = {"model": model, **cost_fields(lines)}
     quota = quota_fields(lines, RATE_LIMITED_RE, QUOTA_RE, code)
     if quota:
         extra.update(quota, error="the provider refused the request: quota or rate limit (see the log)")
     return code, lines, extra
+
+
+def handoff(job: dict, prompt: str, name: str, timeout: float) -> tuple[int, list[str], dict]:
+    """Ask the model for the handoff file: no commit, no other file."""
+    model, _, env = aider_env()
+    prompt_file = "/tmp/handoff-prompt.md"
+    with open(prompt_file, "w", encoding="utf-8") as f:
+        f.write(prompt)
+    cmd = base_args(model, prompt_file, commits=False) + ["--file", name]
+    progress(f"running aider for {name}")
+    code, lines = run_streaming(cmd, env, timeout)
+    return code, lines, quota_fields(lines, RATE_LIMITED_RE, QUOTA_RE, code)
 
 
 TEST_QUESTION = "What is 17 + 25? Reply with the number only."
