@@ -228,6 +228,27 @@ def test_accept_on_the_jobs_page(city):
     assert city.call(city.records.job_get, j)["status"] == "accepted"
     events = [e["kind"] for e in city.call(city.records.events_for_job, j)]
     assert "accepted" in events
+    assert f"/city/jobs/{j}/cancel" not in city.get(f"/city/jobs/{j}").text        # accepted: kept
+    city.post(f"/city/jobs/{j}/cancel", data={"csrf": csrf})
+    assert city.call(city.records.job_get, j)["status"] == "accepted"
+
+
+def test_cancel_a_job_in_review_or_failed(city):
+    """A duplicate in review, or a failed job nobody will retry, can be dropped."""
+    ready_project(city)
+    a, b = api(city, "POST", "/jobs", {"project": "site", "jobs": [JOB, JOB]}).json()["ids"]
+    csrf = admin_session(city)
+    to_review(city, a, {"summary": "same as the other one"})
+    page = city.get(f"/city/jobs/{a}").text
+    assert f"/city/jobs/{a}/cancel" in page and "Retry brings it back" in page
+    assert city.post(f"/city/jobs/{a}/cancel", data={"csrf": csrf}).status_code == 303
+    assert city.call(city.records.job_get, a)["status"] == "cancelled"
+    assert "cancelled" in [e["kind"] for e in city.call(city.records.events_for_job, a)]
+    city.call(city.records._exec, "UPDATE jobs SET status = 'failed' WHERE id = %s", (b,))
+    assert city.post(f"/city/jobs/{b}/cancel", data={"csrf": csrf}).status_code == 303
+    assert city.call(city.records.job_get, b)["status"] == "cancelled"
+    assert city.post(f"/city/jobs/{a}/retry", data={"csrf": csrf}).status_code == 303     # and back
+    assert city.call(city.records.job_get, a)["status"] in ("ready", "retry")
 
 
 # ---------- the Planner page and its terminal ----------
@@ -304,6 +325,8 @@ def test_planner_terminal_text_size(city):
         with city.websocket_connect(WS + "?fontSize=11", subprotocols=["tty"],
                                     headers={"origin": "https://testserver"}) as ws:
             assert ws.accepted_subprotocol == "tty"
+            ws.send_bytes(b'{"AuthToken":"","columns":80,"rows":24}')     # settle the relay before closing
+            assert ws.receive_bytes().startswith(b"0{")
 
 
 def test_planner_terminal_logs_why(city, caplog):
@@ -320,8 +343,9 @@ def test_planner_terminal_logs_why(city, caplog):
             with city.websocket_connect(WS, headers={"origin": "https://other.example.com"}):
                 pass
         assert "refused: origin 'https://other.example.com' is not the page's host 'testserver'" in caplog.text
-        with city.websocket_connect(WS, subprotocols=["tty"], headers={"origin": "https://testserver"}):
-            pass
+        with city.websocket_connect(WS, subprotocols=["tty"], headers={"origin": "https://testserver"}) as ws:
+            ws.send_bytes(b'{"AuthToken":"","columns":80,"rows":24}')     # settle the relay before closing
+            assert ws.receive_bytes().startswith(b"0{")
     assert "planner terminal opened for alice" in caplog.text
     assert "cookie" not in caplog.text.lower()
 

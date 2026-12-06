@@ -356,9 +356,12 @@ class Records:
         return ids
 
     async def job_cancel(self, job_id: int) -> bool:
+        """Take a job out of the work. A running one is stopped by the dispatcher; one
+        in review or failed is dropped (a duplicate, an idea abandoned). It keeps its
+        history, and Retry brings it back."""
         n = await self._exec(
             "UPDATE jobs SET status = 'cancelled', lease_expires_at = NULL, updated_at = now()"
-            " WHERE id = %s AND status IN ('ready', 'retry', 'waiting_input', 'claimed')",
+            " WHERE id = %s AND status IN ('ready', 'retry', 'waiting_input', 'claimed', 'in_review', 'failed')",
             (job_id,),
         )
         if n:

@@ -31,10 +31,11 @@
       <button type="submit">Retry</button>
     </form>
     {% endif %}
-    {% if job.status in ("ready", "retry", "waiting_input", "claimed") %}
+    {% if job.status in ("ready", "retry", "waiting_input", "claimed", "in_review", "failed") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="secondary">{{ "Stop and cancel" if job.status == "claimed" else "Cancel" }}</button>
+      {% if job.status in ("in_review", "failed") %}<span class="muted small">Drops it: nothing waits for it any more{% if job.branch %}, and its branch is not merged{% endif %}. It stays listed as cancelled; Retry brings it back.</span>{% endif %}
     </form>
     {% endif %}
     <h3>Events</h3>
