@@ -94,6 +94,7 @@ def create_app(
     templates.env.globals["base_path"] = base
     templates.env.filters["dt"] = pages.fmt_dt
     templates.env.filters["ago"] = pages.fmt_ago
+    templates.env.filters["plain"] = pages.plain
     inner.state.templates = templates
 
     from city.web.routes import health, jobs, login, projects, settings as settings_routes, workers

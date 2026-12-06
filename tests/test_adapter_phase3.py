@@ -30,7 +30,11 @@ if args[:2] == ["login", "status"]:
     print("Logged in using ChatGPT" if kind == "chatgpt" else "API key configured - sk-proj-***", file=sys.stderr)
     sys.exit(0)
 if args[:2] == ["login", "--device-auth"]:
-    print("Open https://auth.example.com/codex/device and enter this one-time code: ABCD-1234", file=sys.stderr)
+    assert os.environ.get("NO_COLOR") == "1"
+    print("Welcome to Codex [v\x1b[90m0.172.0\x1b[0m]\n\x1b[90mOpenAI's command-line coding agent\x1b[0m\n")
+    print("1. Open this link in your browser and sign in to your account\n"
+          "   \x1b[94mhttps://auth.example.com/codex/device\x1b[0m\n")
+    print("2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-1234\x1b[0m", flush=True)
     open(auth, "w").write("chatgpt")
     sys.exit(0)
 assert args[0] == "exec", args
@@ -109,6 +113,7 @@ def test_codex_login_shows_the_device_code_then_stays_signed_in(tmp_path, codex)
     code, result, out = mode("login", base_env(tmp_path, **env), tmp_path)
     assert code == 0 and result == {"ok": True, "logged_in": True, "exit_code": 0, "seconds": result["seconds"]}
     assert "https://auth.example.com/codex/device" in out and "ABCD-1234" in out
+    assert "\x1b" not in out and "[90m" not in out                  # the colors are gone
     assert 'forced_login_method = "chatgpt"' in (login / "config.toml").read_text()
     code, result, out = mode("login", base_env(tmp_path, **env), tmp_path)
     assert result["already"] is True and "ABCD" not in out
@@ -249,3 +254,20 @@ def test_codex_job_options_quota_and_missing_login(job_dirs, codex):  # noqa: F8
     run_job(work, logs, {**env, **fake_key})
     report = json.loads((logs / "report.json").read_text())
     assert report["outcome"] == "error" and "OPENAI_API_KEY is set" in report["error"]
+
+
+# ---------- terminal colors ----------
+
+def test_strip_ansi():
+    from city.adapters.common import strip_ansi
+
+    assert strip_ansi("Welcome to Codex [v\x1b[90m0.172.0\x1b[0m]") == "Welcome to Codex [v0.172.0]"
+    assert strip_ansi("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ \x1b]0;title\x07done") == "link done"
+    assert strip_ansi("a\x1b(Bb\x9b31mc\x1b[?25l\x1b[2K\rd\x00e\x7f") == "abcde"
+    assert strip_ansi("tabs\tand\nnewlines stay, so does é and 😀") == "tabs\tand\nnewlines stay, so does é and 😀"
+
+
+def test_dispatcher_log_tail_has_no_colors():
+    from city.dispatcher.service import tail_lines
+
+    assert tail_lines("\x1b[32mok\x1b[0m\r\nprogress 10%\rprogress 100%\n") == "ok\nprogress 10%\nprogress 100%"

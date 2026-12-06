@@ -36,6 +36,11 @@ enabled = false
 [cost]
 class = "free"
 """
+# What Codex 0.172 prints for `codex login --device-auth` (the code is made up).
+SIGNIN_SCREEN = ("Starting the ChatGPT device sign-in.\n\nWelcome to Codex [v\x1b[90m0.172.0\x1b[0m]\n"
+                 "1. Open this link in your browser and sign in to your account\n"
+                 "   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n\n"
+                 "2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mWXYZ-12345\x1b[0m\n")
 PAID = LOCAL.replace('name = "Local"', 'name = "Paid API"').replace(
     'class = "free"', 'class = "paid"\ni_accept_charges = true\nmonthly_cap_eur = 2')
 
@@ -182,6 +187,14 @@ def test_codex_worker_page_offers_login_and_remove_forgets_it(web):
     assert c.post("/city/workers/codex/login", data={"csrf": c.csrf}).status_code == 303
     task = c.portal.call(c.records.wtask_latest, w["id"], ("login", "logout"))
     assert task["kind"] == "login"
+    # The dispatcher runs it; Codex prints its sign-in screen in color.
+    assert c.portal.call(c.records.wtask_claim)["id"] == task["id"]
+    c.portal.call(c.records.wtask_output, task["id"], SIGNIN_SCREEN)
+    live = c.get("/city/workers/codex/live").text
+    assert '<a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">' in live
+    assert '<code class="signin-code">WXYZ-12345</code>' in live and "(expires in 15 minutes)" in live
+    assert f'id="signin-{task["id"]}" hx-preserve="true"' in live
+    assert "\x1b" not in live and "[90m" not in live and "Open the link shown above" not in live
     r = c.post("/city/workers/codex/cancel", data={"csrf": c.csrf, "task": str(task["id"])})
     assert r.status_code == 303
     assert c.portal.call(c.records.wtask_get, task["id"])["status"] == "cancelled"
@@ -425,3 +438,13 @@ def test_restart_with_paid_disallowed_clears_the_confirmation(pg_dsn, tmp_path):
         assert (await records.worker_by_slug("paid"))["status"] == "locked"
 
     dispatcher_test(pg_dsn, tmp_path, {"paid": PAID}, body)
+
+
+def test_signin_prompt_needs_a_known_site_and_a_code():
+    from city.web.routes.workers import signin_prompt
+
+    assert signin_prompt(SIGNIN_SCREEN) == {"url": "https://auth.openai.com/codex/device", "code": "WXYZ-12345",
+                                            "expires": "15 minutes"}
+    assert signin_prompt(SIGNIN_SCREEN.replace("auth.openai.com", "auth.example.com")) is None
+    assert signin_prompt(SIGNIN_SCREEN.replace("WXYZ-12345", "")) is None
+    assert signin_prompt(None) is None

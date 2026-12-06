@@ -27,12 +27,12 @@
     {% else %}<p class="muted">No file changed.</p>{% endif %}
     {% elif v and v.error %}<p class="error">Could not read the job's branch: {{ v.error }}</p>{% endif %}
     {% if r.questions %}<h3>Questions</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
-    {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary }}</pre>{% endif %}
+    {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary | plain }}</pre>{% endif %}
   </section>
   {% endif %}
 
   {% if job.log_tail %}
   <h2>{{ "Live log" if job.status == "claimed" else "Log" }} <span class="muted">(last lines)</span></h2>
-  <pre class="log">{{ job.log_tail }}</pre>
+  <pre class="log">{{ job.log_tail | plain }}</pre>
   {% endif %}
 </section>

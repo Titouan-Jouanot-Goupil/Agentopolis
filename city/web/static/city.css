@@ -86,6 +86,9 @@ details.danger summary { color: var(--err); cursor: pointer; }
 .small { font-size: .85rem; }
 .ok { color: #2e8b47; font-weight: 600; }
 .note { background: rgb(46 160 67 / .12); padding: .5rem .8rem; border-radius: 6px; }
+.signin { border: 1px solid rgb(46 160 67 / .5); background: rgb(46 160 67 / .12); padding: .6rem 1rem; border-radius: 8px; margin: .6rem 0; }
+.signin p { margin: .4rem 0; }
+.signin-code { font-size: 1.5rem; letter-spacing: .1em; padding: .1rem .5rem; user-select: all; }
 a.button { display: inline-block; padding: .55rem 1.1rem; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; margin-top: 1rem; }
 a.button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button[disabled] { opacity: .5; cursor: default; }

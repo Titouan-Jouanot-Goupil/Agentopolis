@@ -1,4 +1,4 @@
-{# One test or login task. Needs t (a worker_tasks row) and label. #}
+{# One test or login task. Needs t (a worker_tasks row) and label; signin (link and code) for a running login. #}
 {% if t %}
 <div class="row tight">{% if t.status in ("pending", "running") %}<span class="dot sleeping"></span> <strong>{{ label }}: {{ "waiting for the dispatcher" if t.status == "pending" else "running" }}</strong>
   <form method="post" action="{{ base_path }}/workers/{{ slug }}/cancel" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}"><button type="submit" class="link">Cancel</button></form>
@@ -7,5 +7,15 @@
 {% if t.error %}<p class="error small">{{ t.error }}</p>{% endif %}
 {% if t.kind == "test" and t.result and t.result.answer is defined %}<p class="small">Asked “What is 17 + 25?”, the model {{ t.result.model or "" }} answered <code>{{ t.result.answer }}</code>{% if t.result.answer_seconds is defined %} in {{ t.result.answer_seconds }} s{% endif %}.</p>{% endif %}
 {% if t.kind == "logout" and t.status == "done" %}<p class="small">{{ "The saved login was deleted." if t.result and t.result.removed else "There was no saved login." }}</p>{% endif %}
-{% if t.output %}<pre class="log short">{{ t.output }}</pre>{% endif %}
+{% if signin and t.kind == "login" and t.status == "running" %}
+{# Kept as is by htmx while the page polls, so a selection or an opened Output stays. #}
+<div id="signin-{{ t.id }}" hx-preserve="true">
+<div class="signin">
+  <p><strong>1.</strong> On any device, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> and sign in with the free ChatGPT account made for the city.</p>
+  <p><strong>2.</strong> Enter this code: <code class="signin-code">{{ signin.code }}</code>{% if signin.expires %} <span class="muted">(expires in {{ signin.expires }})</span>{% endif %}</p>
+  <p class="small muted">Device code sign-in must be allowed in that account's security settings. This page says “Log in: done” by itself once you are through.</p>
+</div>
+{% if t.output %}<details><summary class="small muted">Full output</summary><pre class="log short">{{ t.output | plain }}</pre></details>{% endif %}
+</div>
+{% elif t.output %}<pre class="log short">{{ t.output | plain }}</pre>{% endif %}
 {% endif %}

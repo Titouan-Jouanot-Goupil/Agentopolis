@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from city.adapters.common import strip_ansi
 from city.auth.csrf import FORM_FIELD, HEADER, session_token_valid
 from city.store import Session
 
@@ -56,6 +57,11 @@ def fmt_dt(value: datetime | None) -> str:
     if not value:
         return ""
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def plain(text: object) -> str:
+    """Log text without terminal colors or control characters (older rows still have them)."""
+    return strip_ansi(str(text)) if text else ""
 
 
 def fmt_ago(value: datetime | None) -> str:

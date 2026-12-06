@@ -11,6 +11,6 @@
   {% else %}
   <p><span class="dot idle"></span> Done.</p>
   {% endif %}
-  {% if task.output %}<pre class="log short">{{ task.output }}</pre>{% endif %}
+  {% if task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
 </div>
 {% endif %}

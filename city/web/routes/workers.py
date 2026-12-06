@@ -6,11 +6,13 @@ Test, login and logout are tasks the dispatcher runs in short-lived containers."
 from __future__ import annotations
 
 import hashlib
+import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city.adapters.common import strip_ansi
 from city.web.pages import admin, checked_form, go, render
 from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
                                 file_status, load_worker_text, read_worker_text, remove_worker_file,
@@ -183,6 +185,22 @@ async def worker_create(request: Request) -> Response:
     return go(request, f"/workers/{v['slug']}?note={quote('Saved. The dispatcher reads it within seconds.')}")
 
 
+# The sign-in link and one-time code in a running login's output, shown in a box.
+# Only links to the sign-in sites the city knows become clickable.
+SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
+SIGNIN_CODE_RE = re.compile(r"one-time code[^\n]*\n\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b")
+SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
+
+
+def signin_prompt(output: str | None) -> dict | None:
+    text = strip_ansi(output or "")
+    url, code = SIGNIN_URL_RE.search(text), SIGNIN_CODE_RE.search(text)
+    if not (url and code):
+        return None
+    expires = SIGNIN_EXPIRES_RE.search(text)
+    return {"url": url.group(0), "code": code.group(1), "expires": expires.group(1) if expires else None}
+
+
 async def _worker_ctx(request: Request, slug: str) -> dict | None:
     records = _records(request)
     row = await records.worker_by_slug(slug)
@@ -199,7 +217,10 @@ async def _worker_ctx(request: Request, slug: str) -> dict | None:
         mtime = None
     # The file is newer than what the dispatcher last read: its state is about to change.
     waiting = text is not None and (row is None or row["status"] == "removed" or row["file_mtime"] != mtime)
-    return {"slug": slug, "w": row, "text": text, "test": test, "login": login,
+    signin = None
+    if login and login["kind"] == "login" and login["status"] == "running":
+        signin = signin_prompt(login["output"])
+    return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin,
             "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None, "file_missing": text is None,
             "waiting": waiting}
 

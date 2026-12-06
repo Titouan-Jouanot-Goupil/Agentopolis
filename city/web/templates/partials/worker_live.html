@@ -24,7 +24,7 @@
   {% if test or login %}<h2>Last checks</h2>{% endif %}
   {% with t = test, label = "Test" %}{% include "partials/worker_task.html" %}{% endwith %}
   {% with t = login, label = "Log in" if login and login.kind == "login" else "Log out" %}{% include "partials/worker_task.html" %}{% endwith %}
-  {% if w.config.login and login and login.kind == "login" and login.status == "running" %}
+  {% if w.config.login and login and login.kind == "login" and login.status == "running" and not signin %}
   <p class="note small">Open the link shown above on any device, sign in with the free ChatGPT account made for the city, and enter the code. Device code sign-in must be allowed in that account's security settings.</p>
   {% endif %}
 {% else %}

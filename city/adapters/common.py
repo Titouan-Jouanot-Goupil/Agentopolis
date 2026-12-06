@@ -20,6 +20,21 @@ class AdapterError(Exception):
     pass
 
 
+# Terminal escape sequences (colors, cursor moves, titles, links) and other
+# control characters. Some CLIs print colors even with NO_COLOR (Codex's sign-in
+# screen does), and the website would show them as junk like "[90m".
+_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]"           # CSI: colors, cursor moves
+                      r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"  # OSC: titles, hyperlinks
+                      r"|\x1b[ -/]*[0-~]"                 # other escapes
+                      r"|\x9b[0-?]*[ -/]*[@-~]"           # 8-bit CSI
+                      r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # other control characters
+
+
+def strip_ansi(text: str) -> str:
+    """The text without terminal escape sequences or control characters (tabs and newlines stay)."""
+    return _ESCAPES.sub("", text)
+
+
 def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -173,7 +188,7 @@ def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path 
             try:
                 assert proc.stdout is not None
                 for line in proc.stdout:
-                    line = line.rstrip("\n")
+                    line = strip_ansi(line.rstrip("\n"))
                     out.append(line)
                     echo(line, flush=True)
                     plog.write(line + "\n")

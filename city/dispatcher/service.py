@@ -30,6 +30,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from city.adapters.common import strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.records import CHANNEL, Records
@@ -69,7 +70,7 @@ def mem_available_mb(meminfo: str = "/proc/meminfo") -> int | None:
 
 
 def tail_lines(text: str, n: int = LOG_TAIL_LINES, max_chars: int = 40_000) -> str:
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    lines = strip_ansi(text.replace("\r\n", "\n").replace("\r", "\n")).splitlines()
     return "\n".join(lines[-n:])[-max_chars:]
 
 

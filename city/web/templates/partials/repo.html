@@ -1,10 +1,10 @@
 <div id="repo"{% if project.repo_state == "pending" %} hx-get="{{ base_path }}/projects/{{ project.id }}/repo" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
   {% if project.repo_state == "pending" %}
   <p><span class="dot amber"></span> {{ "Cloning" if project.repo_url else "Creating the repository" }}…{% if task and task.status == "pending" %} (waiting for the dispatcher){% endif %}</p>
-  {% if task and task.output %}<pre class="log short">{{ task.output }}</pre>{% endif %}
+  {% if task and task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
   {% elif project.repo_state == "failed" %}
   <p class="error">The repository could not be {{ "cloned" if project.repo_url else "created" }}{% if task and task.error %}: {{ task.error }}{% endif %}</p>
-  {% if task and task.output %}<pre class="log short">{{ task.output }}</pre>{% endif %}
+  {% if task and task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/reclone">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="secondary">Try again</button>
