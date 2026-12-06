@@ -11,7 +11,8 @@ Operations:
   check    git ls-remote: the branches and the default branch of a URL
   clone    clone a URL into <project>/repo
   init     start an empty repository in <project>/repo
-  prepare  fetch, then make the job's workspace <project>/work/<id> on its own branch
+  prepare  fetch, then make the job's workspace <project>/work/<id> on its own branch, from
+           repo's default branch (the planner's merges), with its dependencies merged in
   collect  bring the job's branch back into <project>/repo and measure it
 """
 
@@ -83,6 +84,22 @@ def checked_url(spec: dict) -> str:
         return parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", [])).url
     except UrlError as exc:
         raise TaskError(str(exc)) from None
+
+
+def rev(ref: str, cwd: str) -> str | None:
+    """The commit a ref points to, or None."""
+    try:
+        return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd).strip() or None
+    except TaskError:
+        return None
+
+
+def is_ancestor(a: str, b: str, cwd: str) -> bool:
+    try:
+        git("merge-base", "--is-ancestor", a, b, cwd=cwd)
+        return True
+    except TaskError:
+        return False
 
 
 def checked_branch(name: str) -> str:
@@ -160,14 +177,18 @@ def op_prepare(spec: dict) -> dict:
     remotes = git("remote", cwd=str(repo)).split()
     fetched = False
     if "origin" in remotes and spec.get("fetch", True):
-        # Each new job starts from the latest default branch of the remote.
         git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
         fetched = True
-    base_ref = f"refs/remotes/origin/{default}" if "origin" in remotes else f"refs/heads/{default}"
-    try:
-        base = git("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", cwd=str(repo)).strip()
-    except TaskError:
-        base = git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(repo)).strip()
+    # The planner merges accepted jobs into repo's own default branch, which may
+    # never be pushed: a new job starts from it, so it sees that work. Only when
+    # the remote moved ahead and the local branch has nothing of its own does the
+    # job start from the remote's latest commit instead.
+    local = rev(f"refs/heads/{default}", str(repo))
+    remote = rev(f"refs/remotes/origin/{default}", str(repo)) if "origin" in remotes else None
+    if local and remote and local != remote and is_ancestor(local, remote, str(repo)):
+        base = remote
+    else:
+        base = local or remote or git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(repo)).strip()
 
     if work.exists() and any(work.iterdir()):
         # A later attempt continues in the same workspace, with its commits and handoff.
@@ -177,9 +198,27 @@ def op_prepare(spec: dict) -> dict:
     # A full copy (no hardlinks): a job can never alter the main repository's objects.
     git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(repo), str(work), timeout=600)
     git(*IDENTITY, "checkout", "--quiet", "-b", branch, base, cwd=str(work))
+    # Jobs this one depends on are accepted, but the planner may not have merged
+    # them yet: bring in each branch the base lacks, so the job sees their work.
+    merged = []
+    for dep in [checked_branch(b) for b in spec.get("dependencies") or []]:
+        ref = f"refs/remotes/origin/{dep}"
+        if rev(ref, str(work)) is None or is_ancestor(ref, "HEAD", str(work)):
+            continue                                   # no branch (no changes), or already in the base
+        try:
+            git(*IDENTITY, "merge", "--quiet", "--no-ff", "--no-edit", "-m",
+                f"Merge {dep}, a job this one depends on", ref, cwd=str(work))
+        except TaskError as exc:
+            shutil.rmtree(work, ignore_errors=True)    # a retry prepares a fresh workspace
+            raise TaskError(f"{dep}, a job this one depends on, conflicts with the default branch or another"
+                            f" dependency: merge them in repo/ by hand, then retry this job ({exc})") from None
+        merged.append(dep)
+    if merged:
+        base = git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(work)).strip()   # the job's own changes start here
     git("remote", "remove", "origin", cwd=str(work))
     git("config", "core.hooksPath", "/dev/null", cwd=str(work))
-    return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base}
+    return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base,
+            "dependencies_merged": merged}
 
 
 def op_collect(spec: dict) -> dict:

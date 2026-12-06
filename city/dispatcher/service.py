@@ -453,9 +453,11 @@ class Dispatcher:
         branch = job_branch(job)
         cfg = worker["config"]
 
-        # 1. Workspace: fetch the remote, then a full clone on the job's own branch.
+        # 1. Workspace: fetch the remote, then a full clone on the job's own branch,
+        #    from repo's default branch, with the jobs it depends on merged in.
         ok, res, out = await self.git("prepare", {
             "job_id": job_id, "branch": branch, "default_branch": project["default_branch"] or "main",
+            "dependencies": await self.records.job_branches(job.get("depends_on") or []),
         }, pdir, network=bool(project["repo_url"]))
         if not ok:
             await self.records.job_finish(job_id, "failed", error=f"could not prepare the workspace: {res}")
@@ -463,6 +465,9 @@ class Dispatcher:
         base = res.get("base_commit") or job.get("base_commit")
         if res.get("created"):
             await self.records.job_prepared(job_id, branch, base, res["workdir"])
+            if res.get("dependencies_merged"):
+                await self.records.event(job_id, worker["id"], "dependencies merged",
+                                         {"branches": res["dependencies_merged"]})
         logs_dir = pdir / "logs" / str(job_id)
         work_dir = pdir / "work" / str(job_id)
         task = {

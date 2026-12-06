@@ -355,6 +355,14 @@ class Records:
         await self.notify("job")
         return ids
 
+    async def job_branches(self, ids: list[int]) -> list[str]:
+        """The branches of these jobs, oldest first (a job without one is left out)."""
+        if not ids:
+            return []
+        rows = await self._all("SELECT branch FROM jobs WHERE id = ANY(%s) AND branch IS NOT NULL ORDER BY id",
+                               (list(ids),))
+        return [row["branch"] for row in rows]
+
     async def job_cancel(self, job_id: int) -> bool:
         """Take a job out of the work. A running one is stopped by the dispatcher; one
         in review or failed is dropped (a duplicate, an idea abandoned). It keeps its

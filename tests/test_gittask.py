@@ -63,6 +63,78 @@ def test_init_prepare_collect(root):
     assert "job/7-hello" in sh("branch", "--list", cwd=root / "sandbox" / "repo")
 
 
+def commit(cwd, name, text, msg=None):
+    (cwd / name).write_text(text)
+    sh("add", name, cwd=cwd)
+    sh("commit", "-q", "-m", msg or f"add {name}", cwd=cwd)
+    return sh("rev-parse", "HEAD", cwd=cwd).strip()
+
+
+@pytest.fixture
+def cloned(root, tmp_path):
+    """A project cloned from an upstream repository (fetching is off: no network in tests)."""
+    up = tmp_path / "upstream"
+    up.mkdir()
+    sh("init", "-q", "-b", "main", cwd=up)
+    first = commit(up, "README.md", "hello\n")
+    pdir = root / "site"
+    pdir.mkdir()
+    sh("clone", "-q", str(up), str(pdir / "repo"), cwd=root)
+    return up, pdir, first
+
+
+def prep(pdir, job_id, deps=()):
+    return run({"op": "prepare", "project_dir": str(pdir), "job_id": job_id, "branch": f"job/{job_id}-x",
+                "default_branch": "main", "fetch": False, "dependencies": list(deps)})
+
+
+def test_a_new_job_starts_from_the_planners_merges(cloned):
+    up, pdir, first = cloned
+    assert prep(pdir, 1)["base_commit"] == first
+    merged = commit(pdir / "repo", "hello.sh", "echo hi\n", "merge job 1")      # the planner merges, never pushes
+    assert prep(pdir, 2)["base_commit"] == merged
+    assert (pdir / "work" / "2" / "hello.sh").exists()
+
+
+def test_a_new_job_follows_the_remote_when_nothing_is_local(cloned):
+    up, pdir, first = cloned
+    ahead = commit(up, "NEWS.md", "news\n")
+    sh("fetch", "-q", "origin", cwd=pdir / "repo")                               # what prepare's fetch does
+    assert prep(pdir, 1)["base_commit"] == ahead                                 # local main is behind: remote
+    mine = commit(pdir / "repo", "mine.txt", "x\n")                              # now both moved: local wins
+    assert prep(pdir, 2)["base_commit"] == mine
+
+
+def test_dependencies_are_merged_into_the_new_workspace(cloned):
+    up, pdir, first = cloned
+    repo = pdir / "repo"
+    sh("checkout", "-q", "-b", "job/3-a", cwd=repo)                             # as collect brings a job back
+    commit(repo, "a.txt", "from job 3\n")
+    sh("checkout", "-q", "-b", "job/4-b", "main", cwd=repo)
+    commit(repo, "b.txt", "from job 4\n")
+    sh("checkout", "-q", "main", cwd=repo)
+    sh("merge", "-q", "--no-ff", "--no-edit", "job/4-b", cwd=repo)              # job 4 is merged, job 3 not yet
+    res = prep(pdir, 5, ["job/3-a", "job/4-b", "job/9-gone"])
+    work = pdir / "work" / "5"
+    assert res["dependencies_merged"] == ["job/3-a"]                             # 4 is in the base; 9 has no branch
+    assert (work / "a.txt").exists() and (work / "b.txt").exists()
+    assert res["base_commit"] == sh("rev-parse", "HEAD", cwd=work).strip()      # the job's own diff starts after it
+    assert sh("rev-parse", "--abbrev-ref", "HEAD", cwd=work).strip() == "job/5-x"
+    assert sh("remote", cwd=work).strip() == ""
+
+
+def test_a_conflicting_dependency_fails_cleanly(cloned):
+    up, pdir, first = cloned
+    repo = pdir / "repo"
+    sh("checkout", "-q", "-b", "job/3-a", cwd=repo)
+    commit(repo, "README.md", "from job 3\n")
+    sh("checkout", "-q", "main", cwd=repo)
+    commit(repo, "README.md", "from the planner\n")
+    with pytest.raises(TaskError, match="job/3-a, a job this one depends on, conflicts"):
+        prep(pdir, 4, ["job/3-a"])
+    assert not (pdir / "work" / "4").exists()                                    # a retry starts fresh
+
+
 def test_clone_from_allowed_url_only(root):
     with pytest.raises(TaskError, match="host not allowed"):
         run({"op": "clone", "project_dir": str(root / "x"), "url": "https://evil.example.com/a/b.git",
