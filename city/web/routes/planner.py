@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import stat
 from urllib.parse import urlsplit
 
@@ -26,15 +27,23 @@ from city.web.pages import admin, render
 
 router = APIRouter()
 
-TTY_HEADERS = {
-    "content-security-policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';"
-        " img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:;"
-        " frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"),
-    "x-frame-options": "SAMEORIGIN",
-    "cache-control": "no-store",
-}
+TTY_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';"
+           " img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'{ws}; worker-src 'self' blob:;"
+           " frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'")
+HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 SESSION_RECHECK_SECONDS = 30
+
+
+def tty_headers(request: Request) -> dict:
+    """Headers for ttyd's page only. Not every browser lets connect-src 'self'
+    cover wss://, so the page's own WebSocket origin is named as well."""
+    host = request.headers.get("host", "")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    ws = ""
+    if HOST_RE.fullmatch(host):
+        ws = f" {'wss' if proto == 'https' else 'ws'}://{host}"
+    return {"content-security-policy": TTY_CSP.format(ws=ws), "x-frame-options": "SAMEORIGIN",
+            "cache-control": "no-store"}
 
 
 def socket_path(conn) -> str:
@@ -72,9 +81,9 @@ async def tty_http(request: Request, sub: str) -> Response:
             upstream = await client.get(f"http://ttyd/{sub}", headers={"accept-encoding": "identity"})
     except httpx.HTTPError:
         return Response("The planner is not running: start it with docker compose up -d planner.",
-                        status_code=503, media_type="text/plain", headers=TTY_HEADERS)
+                        status_code=503, media_type="text/plain", headers=tty_headers(request))
     media = upstream.headers.get("content-type", "text/html")
-    return Response(upstream.content, status_code=upstream.status_code, media_type=media, headers=TTY_HEADERS)
+    return Response(upstream.content, status_code=upstream.status_code, media_type=media, headers=tty_headers(request))
 
 
 def same_origin(conn) -> bool:

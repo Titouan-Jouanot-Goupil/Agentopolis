@@ -313,6 +313,11 @@ def test_planner_terminal_relays_through_the_socket(city):
         assert r.status_code == 200 and "ttyd()" in r.text
         csp = r.headers["content-security-policy"]
         assert "'unsafe-inline'" in csp and "frame-ancestors 'self'" in csp and r.headers["x-frame-options"] == "SAMEORIGIN"
+        assert "connect-src 'self' wss://testserver;" in csp           # named: 'self' does not cover wss everywhere
+        behind_nginx = city.get("/city/planner/tty/", headers={"host": "example.com", "x-forwarded-proto": "https"})
+        assert "connect-src 'self' wss://example.com;" in behind_nginx.headers["content-security-policy"]
+        odd = city.get("/city/planner/tty/", headers={"host": "x;script-src *"})
+        assert "script-src *" not in odd.headers.get("content-security-policy", "")
         assert "'unsafe-inline'" not in page.headers["content-security-policy"]          # only the terminal
         assert city.get("/city/planner/tty/token").json() == {"token": ""}
         assert city.get("/city/planner/tty/other").status_code == 404
