@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -128,30 +129,44 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     return code, lines, extra
 
 
-TEST_QUESTION = "What is 17 + 25? Reply with the number only. Do not run any command."
+TEST_FILE = "city-check.txt"
+TEST_QUESTION = (f"Run the shell command `cat {TEST_FILE}` in the current folder, then reply with the exact"
+                 " text it printed and nothing else.")
+HOST_MISSING_RE = re.compile(r"code-mode host .*not found", re.I)
 
 
 def test() -> dict:
+    """One short task that needs Codex's command tool, run with the worker's own
+    sandbox setting, like a job: the answer is a random code only the file holds.
+    A plain question would pass even when every command fails."""
     env = codex_env()
     require_chatgpt_login(env)
     scratch = tempfile.mkdtemp(prefix="city-test-")
+    code_word = f"city-{secrets.token_hex(4)}"
+    Path(scratch, TEST_FILE).write_text(code_word + "\n")
     last = Path(scratch) / "answer.txt"
-    cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+    sandbox = options().get("sandbox", "container")
+    cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", "--skip-git-repo-check", *exec_args(sandbox),
            *model_args(), "--output-last-message", str(last), TEST_QUESTION]
     started = time.monotonic()
     code, lines = run_streaming(cmd, env, 300, cwd=scratch, echo=lambda *a, **k: None)
     answer = last.read_text(errors="replace").strip() if last.exists() else ""
     result: dict = {"model": os.environ.get("CITY_MODEL") or "codex default", "answer": " ".join(answer.split())[:200],
-                    "answer_seconds": round(time.monotonic() - started), "login": "ChatGPT"}
+                    "answer_seconds": round(time.monotonic() - started), "login": "ChatGPT",
+                    "question": f"read a random code from a file with a shell command ({sandbox} sandbox)"}
     if code != 0:
         quota = any(QUOTA_RE.search(ln) for ln in lines[-40:])
         tail = " ".join(" ".join(lines[-6:]).split())[:400]
         return {**result, "ok": False, "quota": quota,
                 "error": ("usage limit of the ChatGPT plan: " if quota else f"codex exited with code {code}: ") + tail}
-    ok = re.search(r"(?<!\d)42(?!\d)", answer) is not None
+    ok = code_word in answer
     result["ok"] = ok
     if not ok:
-        result["error"] = f"Codex answered {result['answer']!r} instead of 42"
+        if any(HOST_MISSING_RE.search(ln) for ln in lines):
+            result["error"] = ("Codex could not run a command: codex-code-mode-host is missing from the image."
+                               " Rebuild it: docker compose --profile workers build")
+        else:
+            result["error"] = f"Codex answered {result['answer']!r} instead of the code in {TEST_FILE}: commands do not work"
     return result
 
 

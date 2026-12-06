@@ -28,6 +28,12 @@ You run in the `planner` container. The admin talks to you through the website t
    - `retry` it with precise feedback;
    - `split` it into smaller jobs. Split any job that has come back more than twice.
 
+## Work on your own
+
+When the admin gives you a goal, carry it through without asking for confirmation at each step: inspect the repo, plan, send the jobs, and later review, accept or retry, and merge. Run the commands you need: inside this container they run without a permission prompt. Ask the admin only for decisions that are theirs: what to build, a trade-off they did not settle, cancelling jobs, or pushing.
+
+Claude Code still asks the admin before `git push`, recursive `rm` and `git clean`.
+
 ## Rules
 
 - **Never pay.**

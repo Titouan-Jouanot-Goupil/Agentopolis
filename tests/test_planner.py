@@ -243,7 +243,15 @@ def test_image_files_are_consistent():
         pytest.skip("images/ is not in this image")
     settings = json.loads((images / "managed-settings.json").read_text())
     assert settings["forceLoginMethod"] == "claudeai" and settings["allowedProviders"] == ["anthropic"]
-    assert settings["permissions"]["disableBypassPermissionsMode"] == "disable"
+    perms = settings["permissions"]
+    assert perms["disableBypassPermissionsMode"] == "disable"        # so the ask rules below always hold
+    # Works on its own inside the container: no prompt for commands, edits or city tools...
+    assert {"Bash", "Edit", "Write", "Read", "mcp__city__*"} <= set(perms["allow"])
+    # ...but the shell-binding read block would ask for every heredoc or `python -`: file tools only.
+    assert "blockReadsOutsideWorkingDirectories" not in perms and perms["blockFileToolReadsOutsideWorkingDirectories"]
+    assert perms["blockWritesOutsideWorkingDirectories"] is True
+    assert "Bash(git push *)" in perms["ask"] and "Bash(rm -rf *)" in perms["ask"]
+    assert perms["defaultMode"] not in ("bypassPermissions", "auto")
     assert "apiKeyHelper" not in settings
     mcp = json.loads((images / "managed-mcp.json").read_text())
     assert mcp["mcpServers"]["city"]["args"] == ["-m", "city.mcp"]

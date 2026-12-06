@@ -4,8 +4,9 @@ run (the default): reads $CITY_ADAPTER, runs that adapter on /work, and always
 tries to leave a report in /logs. Exit 0 when the report is written, 1 when
 even that failed.
 
-test: a tiny request ("what is 17 + 25?") that checks the login, the model and
-the quota, in a scratch folder. login: the adapter's sign-in flow (a device
+test: a tiny request that checks the login, the model and the quota, in a
+scratch folder: "what is 17 + 25?" for aider; for codex, reading a random code
+from a file with a shell command, so a broken command tool fails the test. login: the adapter's sign-in flow (a device
 code for Codex), saved in the worker's own volume. Both print one line
 "CITY-RESULT {json}" or "CITY-ERROR message" for the dispatcher.
 """

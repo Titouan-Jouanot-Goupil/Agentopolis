@@ -3,6 +3,7 @@ login modes of python -m city.adapters (fake CLIs and a fake ollama server)."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -52,8 +53,12 @@ if args[-1] == "-":
     print("codex: wrote GREETING.md")
     open(last, "w").write("Added GREETING.md with a greeting.")
 else:
-    assert "17 + 25" in args[-1]
-    open(last, "w").write(os.environ.get("FAKE_ANSWER", "42"))
+    assert "cat city-check.txt" in args[-1]
+    if os.environ.get("FAKE_NO_HOST"):
+        print("ERROR codex_core::tools::router: error=failed to spawn code-mode host"
+              " /usr/local/bin/codex-code-mode-host: host executable was not found", file=sys.stderr)
+        open(last, "w").write("I could not run the command."); sys.exit(0)
+    open(last, "w").write(os.environ.get("FAKE_ANSWER") or open("city-check.txt").read().strip())
 '''
 
 FAKE_AIDER_TEST = r'''#!/usr/bin/env python3
@@ -129,15 +134,25 @@ def test_codex_test_needs_a_chatgpt_login(tmp_path, codex):
     assert calls(login) == []                                     # codex exec never ran
 
 
-def test_codex_test_asks_one_question_read_only(tmp_path, codex):
+def test_codex_test_runs_a_command_like_a_job(tmp_path, codex):
+    """The answer is a random code that only a shell command can read: a broken
+    command tool (no code-mode host in the image) fails the test."""
     env, login = codex
     (login / "auth.json").write_text("chatgpt")
     code, result, _ = mode("test", base_env(tmp_path, **env), tmp_path)
-    assert code == 0 and result["ok"] is True and result["answer"] == "42"
-    (args,) = calls(login)
-    assert args[:2] == ["exec", "--color"] and "--ephemeral" in args and args[args.index("--sandbox") + 1] == "read-only"
-    code, result, _ = mode("test", base_env(tmp_path, FAKE_ANSWER="41", **env), tmp_path)
-    assert code == 1 and result["ok"] is False and "instead of 42" in result["error"]
+    assert code == 0 and result["ok"] is True and re.fullmatch(r"city-[0-9a-f]{8}", result["answer"])
+    assert "shell command" in result["question"] and "container sandbox" in result["question"]
+    code, again, _ = mode("test", base_env(tmp_path, **env), tmp_path)
+    assert again["answer"] != result["answer"]                                  # a new code each time
+    args = calls(login)[0]
+    assert args[:2] == ["exec", "--color"] and "--ephemeral" in args
+    assert "--dangerously-bypass-approvals-and-sandbox" in args                 # the job's own sandbox setting
+    code, result, _ = mode("test", base_env(tmp_path, CITY_OPTIONS='{"sandbox": "codex"}', **env), tmp_path)
+    assert calls(login)[-1][calls(login)[-1].index("--sandbox") + 1] == "workspace-write"
+    code, result, _ = mode("test", base_env(tmp_path, FAKE_ANSWER="42", **env), tmp_path)
+    assert code == 1 and result["ok"] is False and "commands do not work" in result["error"]
+    code, result, _ = mode("test", base_env(tmp_path, FAKE_NO_HOST="1", **env), tmp_path)
+    assert result["ok"] is False and "codex-code-mode-host is missing" in result["error"]
     code, result, _ = mode("test", base_env(tmp_path, FAKE_QUOTA="1", **env), tmp_path)
     assert result["ok"] is False and result["quota"] is True and "usage limit" in result["error"]
 

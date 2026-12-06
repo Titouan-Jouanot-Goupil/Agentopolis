@@ -2,9 +2,31 @@
   "forceLoginMethod": "claudeai",
   "allowedProviders": ["anthropic"],
   "permissions": {
+    "defaultMode": "acceptEdits",
     "disableBypassPermissionsMode": "disable",
-    "blockReadsOutsideWorkingDirectories": true,
-    "blockWritesOutsideWorkingDirectories": true
+    "blockFileToolReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Glob",
+      "Grep",
+      "WebSearch",
+      "WebFetch",
+      "mcp__city__*"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(rm -r *)",
+      "Bash(rm -R *)",
+      "Bash(rm -rf *)",
+      "Bash(rm -Rf *)",
+      "Bash(rm -fr *)",
+      "Bash(git clean *)"
+    ]
   },
   "env": {
     "DISABLE_AUTOUPDATER": "1",

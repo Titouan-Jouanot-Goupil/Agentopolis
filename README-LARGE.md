@@ -26,7 +26,7 @@ Not built yet: saved git credentials and API keys (only public repositories can 
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
-| Worker CLI | Codex CLI 0.172.0 (the official static binary, SHA-256 pinned, in `city-worker-codex`) | Coding with a free ChatGPT login |
+| Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, in `city-worker-codex`) | Coding with a free ChatGPT login |
 | Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
 | Terminal relay | websockets 17 | Uvicorn serves the browser's WebSocket; the proxy reaches ttyd's unix socket |
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
@@ -58,7 +58,7 @@ city/
 images/
   ollama/Dockerfile     CPU-only Ollama, non-root
   worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
-  worker-codex/Dockerfile   the Codex CLI (fetch_codex.py checks its SHA-256) + the adapter
+  worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256) + the adapter
   planner/                  Dockerfile, fetch.py (SHA-256 check), Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md, tmux.conf
 ops/
   install-host.sh       root, once: the host setup (see below)
@@ -205,6 +205,7 @@ The planner is you working with Claude Code, in a tmux session in the `planner` 
 - **Signing in:** open the Planner page. The first visit starts the session and Claude Code, which asks you to sign in with your claude.ai account (copy the link it shows, then paste the code back). The login stays in the `planner-home` volume. `/status` shows the login method.
 - **Never an API key:**
   - Claude Code's managed settings, baked read-only into the image at `/etc/claude-code/managed-settings.json`, set `forceLoginMethod = "claudeai"` and `allowedProviders = ["anthropic"]`, disable bypass mode, and turn off updates, telemetry and error reports.
+- **Working on its own:** the same managed settings let the planner run shell commands, edit files and call the city tools without a permission prompt (`permissions.allow`): the container is the boundary. It still asks you before `git push`, recursive `rm` and `git clean` (`permissions.ask`, which bypass mode would skip: that is why bypass mode stays disabled). Its file tools may only write inside `/srv/city/projects` and only read there (`blockFileToolReadsOutsideWorkingDirectories`). The stricter `blockReadsOutsideWorkingDirectories` is not used: it also holds the shell, so every heredoc or `python -` asked for approval. A command can still read anything the container holds, including the planner token and the Claude login, as it could with a prompt.
   - The container refuses to start, and the session refuses to run Claude Code, if `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, a Bedrock, Vertex or Foundry switch, or an `apiKeyHelper` setting is present.
 - **Extra usage:** a Pro plan can be billed at API rates after its limits if "extra usage" is on in claude.ai, Settings, Usage. Only the account can turn it off: keep it off.
 - **Its rules:** `/etc/claude-code/CLAUDE.md` (read-only, from `images/planner/CLAUDE.md`) tells the planner to write small jobs with done criteria in batches, review reports, accept, retry or split, merge only accepted branches, and never pay. `/srv/city/projects/CLAUDE.md` holds your and the planner's notes: written once, never overwritten.
@@ -250,7 +251,7 @@ job_minutes = 45                   # the container is stopped after this
 
 - **Cards:** each worker's state (a dot and a word: working on job N, idle, sleeping until, disabled, locked, error), its cost badge, capabilities, jobs running, last Test and, for Codex, whether it is signed in. Refreshed every 3 seconds.
 - **Add a worker:** pick Aider or Codex, fill the form. Before you save, a preview shows the exact file, its badge and the state it will get (for example "Locked" for a Paid worker). The file is written atomically, mode 660; an existing file is never replaced.
-- **Test:** the dispatcher starts the worker's image once, with no project folder, and asks "What is 17 + 25?". It checks the CLI starts, the login, the model and the quota. The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
+- **Test:** the dispatcher starts the worker's image once, with no project folder. It checks the CLI starts, the login, the model and the quota. Aider workers are asked "What is 17 + 25?". Codex workers must read a random code from a file with a shell command, with the worker's own sandbox setting, as a job would: a plain question passed even when every command failed (for example without `codex-code-mode-host` in the image). The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
 - **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
 - **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running finishes first (handoffs come in phase 6).
 - **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it.
@@ -349,7 +350,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_dispatcher.py`: files shared with jobs never follow symlinks; a whole run (empty project, claim, workspace, container, report, collect, retry, restart, delete) against PostgreSQL, with a fake Docker that runs the real git tasks and adapter.
 - `test_phase2_pg.py`: the claim (order, dependencies, paused projects, `SKIP LOCKED` under concurrent claims, expired leases) and the Projects and Jobs pages (session, CSRF, allowlist, clone, jobs, cancel, retry, delete).
 - `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
-- `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option) and the test mode with a fake Ollama server and a fake Aider.
+- `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option) the test mode (Codex must run a command; a missing code-mode host is named) with a fake Ollama server and a fake Aider.
 - `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
 - `test_planner.py`: the city MCP server over real stdio against a fake API (handshake, tool list, every tool's request and token, argument checks, errors, handoffs), and the planner entrypoint (API keys and `apiKeyHelper` refused, notes written once, ttyd only on the socket, health).
 - `test_phase4_pg.py`: the planner API (token required, clone requests that wait for approval, empty projects, batches with `#n` dependencies, bad batches refused whole, accept, retry, split with dependents rewired, workers), Approve and Reject, Accept on the Jobs page, and the Planner page's proxy to a fake ttyd on a unix socket (session, origin, CSP, WebSocket relay).
