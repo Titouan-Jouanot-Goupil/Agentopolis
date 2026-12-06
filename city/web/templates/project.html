@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/projects">Projects</a> /</p>
+<h1>{{ project.name }} <span class="badge {{ project.status }}">{{ project.status }}</span></h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<dl class="facts">
+  <dt>Source</dt><dd>{{ project.repo_url or "empty project" }}</dd>
+  <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
+  <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
+</dl>
+
+{% include "partials/repo.html" %}
+
+<div class="row actions">
+  {% if project.status in ("paused", "awaiting_approval") and project.repo_state == "ready" %}
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/start"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Start</button></form>
+  {% endif %}
+  {% if project.status == "active" %}
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Pause</button></form>
+  {% endif %}
+  {% if project.status != "archived" %}
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/archive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Archive</button></form>
+  {% else %}
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/unarchive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Unarchive</button></form>
+  {% endif %}
+</div>
+{% if project.status != "active" %}<p class="muted">Jobs wait in Ready until the project is started.</p>{% endif %}
+
+<h2>Jobs</h2>
+{% include "partials/job_table.html" %}
+
+<section class="panel">
+  <h2>New job</h2>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/jobs">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="title">Title</label>
+    <input id="title" name="title" required maxlength="200" placeholder="Add a short README section about installing">
+    <label for="goal">Goal</label>
+    <textarea id="goal" name="goal" required rows="4" maxlength="20000" placeholder="What the worker must do, in plain words. Name the files it should change."></textarea>
+    <label for="context">Context <span class="muted">(optional)</span></label>
+    <textarea id="context" name="context" rows="3" maxlength="50000"></textarea>
+    <label for="done">Done when <span class="muted">(optional)</span></label>
+    <textarea id="done" name="done_criteria" rows="2" maxlength="10000" placeholder="README.md has an Install section with the two commands."></textarea>
+    <div class="cols three">
+      <div><label for="cap">Capability</label>
+        <select id="cap" name="capability">{% for c in capabilities %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+      <div><label for="prio">Priority</label><input id="prio" name="priority" type="number" value="0" min="-100" max="100"></div>
+      <div><label for="deps">Depends on <span class="muted">(job ids)</span></label><input id="deps" name="depends_on" placeholder="12, 14"></div>
+    </div>
+    <button type="submit">Create job</button>
+  </form>
+</section>
+
+<details class="danger">
+  <summary>Delete this project</summary>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/delete">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>This removes the project, its jobs and its folder, including the clone and every job's workspace. Type <strong>{{ project.name }}</strong> to confirm.</p>
+    <input name="confirm" autocomplete="off" required>
+    <button type="submit" class="dangerous">Delete</button>
+  </form>
+</details>
+{% endblock %}

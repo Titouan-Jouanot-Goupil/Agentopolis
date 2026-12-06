@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Projects · Agentopolis{% endblock %}
+{% block content %}
+<h1>Projects</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+{% if projects %}
+<table>
+  <thead><tr><th>Project</th><th>Source</th><th>Repository</th><th>Status</th><th>Jobs</th></tr></thead>
+  <tbody>
+  {% for p in projects %}
+  <tr>
+    <td><a href="{{ base_path }}/projects/{{ p.id }}"><strong>{{ p.name }}</strong></a></td>
+    <td class="muted">{{ p.repo_url or "empty" }}</td>
+    <td>{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
+    <td><span class="badge {{ p.status }}">{{ p.status }}</span></td>
+    <td>{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review · {{ p.jobs_total }} total</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No project yet.</p>
+{% endif %}
+
+<div class="cols">
+  <section class="panel">
+    <h2>Clone a repository</h2>
+    <form method="post" action="{{ base_path }}/projects">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="url">Git URL</label>
+      <input id="url" name="url" value="{{ form.url or '' }}" placeholder="https://github.com/you/site.git" required maxlength="300">
+      <p class="muted">HTTPS or SSH, on {{ hosts | join(", ") }}. Public repositories only for now: saved credentials arrive later.</p>
+      <label for="cname">Name <span class="muted">(optional, taken from the URL)</span></label>
+      <input id="cname" name="name" value="{{ form.name or '' }}" maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}">
+      <div class="row">
+        <button type="button" class="secondary" hx-post="{{ base_path }}/projects/check" hx-target="#check" hx-swap="innerHTML">Check</button>
+        <button type="submit">Clone</button>
+      </div>
+    </form>
+    <div id="check" aria-live="polite"></div>
+  </section>
+  <section class="panel">
+    <h2>Start an empty project</h2>
+    <form method="post" action="{{ base_path }}/projects">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="ename">Name</label>
+      <input id="ename" name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="sandbox">
+      <p class="muted">A new git repository with one empty commit on <code>main</code>.</p>
+      <button type="submit">Create</button>
+    </form>
+  </section>
+</div>
+<p class="muted">Every project starts paused: press Start on its page when jobs may run on it.</p>
+{% endblock %}

@@ -1,12 +1,42 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="card">
-  <h1>Agentopolis</h1>
-  <p>Signed in as <strong>{{ admin }}</strong>.</p>
-  <p class="muted">The city map, projects, jobs and workers arrive in the next phases.</p>
-  <form method="post" action="{{ base_path }}/logout">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit">Sign out</button>
-  </form>
+<h1>City</h1>
+<section class="stats">
+  {% for s, label in [("ready", "Ready"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"), ("failed", "Failed")] %}
+  <a class="stat" href="{{ base_path }}/jobs?status={{ s }}"><strong>{{ counts.get(s, 0) }}</strong><span>{{ label }}</span></a>
+  {% endfor %}
 </section>
+
+<h2>Workers</h2>
+{% if workers %}
+<table>
+  <thead><tr><th>Worker</th><th>Cost</th><th>State</th><th>Capabilities</th><th>Running</th><th>Note</th></tr></thead>
+  <tbody>
+  {% for w in workers %}
+  <tr>
+    <td><strong>{{ w.name }}</strong><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
+    <td>{% include "partials/cost.html" %}</td>
+    <td><span class="dot {{ w.status }}"></span> {{ w.status }}</td>
+    <td>{{ w.capabilities | join(", ") }}</td>
+    <td>{{ w.running }} / {{ w.max_running }}</td>
+    <td class="muted">{{ w.last_error or "" }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No worker files yet. Put one TOML file per worker in <code>/srv/city/workers/</code>; the dispatcher reads them within seconds.</p>
+{% endif %}
+
+<h2>Projects</h2>
+{% if projects %}
+<ul class="plain">
+  {% for p in projects %}
+  <li><a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ p.status }}</span>
+    <span class="muted">{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review</span></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">No project yet. <a href="{{ base_path }}/projects">Clone a repository or start an empty one.</a></p>
+{% endif %}
 {% endblock %}

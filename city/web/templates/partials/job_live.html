@@ -1,0 +1,38 @@
+<section id="live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  <dl class="facts">
+    <dt>Status</dt><dd><span class="badge {{ job.status }}">{{ job.status | replace("_", " ") }}</span>{% if job.pause_reason %} <span class="muted">paused: {{ job.pause_reason }}</span>{% endif %}
+      {% if job.status in ("ready", "retry") %}<span class="muted"> · waiting for a free worker{% if job.depends_on %} and for jobs {{ job.depends_on | join(", ") }}{% endif %}</span>{% endif %}</dd>
+    <dt>Worker</dt><dd>{{ job.worker_name or "none yet" }}</dd>
+    <dt>Branch</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% if job.base_commit %} <span class="muted">from {{ job.base_commit[:10] }}</span>{% endif %}{% else %}<span class="muted">made when a worker claims it</span>{% endif %}</dd>
+    <dt>Attempts</dt><dd>{{ job.attempts }}{% if job.handoff_count %} · {{ job.handoff_count }} handoffs{% endif %}</dd>
+    {% if job.started_at %}<dt>Started</dt><dd>{{ job.started_at | dt }}{% if job.finished_at %} · finished {{ job.finished_at | dt }}{% endif %}</dd>{% endif %}
+  </dl>
+  {% if job.last_error %}<p class="error">{{ job.last_error }}</p>{% endif %}
+
+  {% set r = job.report %}
+  {% if r %}
+  <section class="panel">
+    <h2>Report</h2>
+    <dl class="facts">
+      {% if r.outcome %}<dt>Outcome</dt><dd><strong>{{ r.outcome | replace("_", " ") }}</strong>{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
+      {% if r.model %}<dt>Model</dt><dd>{{ r.model }}</dd>{% endif %}
+      {% if r.duration_s is not none %}<dt>Duration</dt><dd>{{ r.duration_s }} s, exit code {{ r.exit_code }}{% if r.oom_killed %}, out of memory{% endif %}</dd>{% endif %}
+      {% if r.tests %}<dt>Tests</dt><dd>{{ r.tests }}</dd>{% endif %}
+      {% if r.confidence %}<dt>Confidence</dt><dd>{{ r.confidence }}</dd>{% endif %}
+    </dl>
+    {% set v = r.verified %}
+    {% if v and v.branch_found %}
+    <h3>Changes on <code>{{ job.branch }}</code> <span class="muted">(checked by the city: {{ v.commits }} commit{{ "s" if v.commits != 1 }}, +{{ v.insertions }} −{{ v.deletions }})</span></h3>
+    {% if v.files %}<ul class="plain files">{% for f in v.files %}<li><code>{{ f.path }}</code> <span class="muted">+{{ f.added if f.added is not none else "bin" }} −{{ f.deleted if f.deleted is not none else "bin" }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No file changed.</p>{% endif %}
+    {% elif v and v.error %}<p class="error">Could not read the job's branch: {{ v.error }}</p>{% endif %}
+    {% if r.questions %}<h3>Questions</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+    {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary }}</pre>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if job.log_tail %}
+  <h2>{{ "Live log" if job.status == "claimed" else "Log" }} <span class="muted">(last lines)</span></h2>
+  <pre class="log">{{ job.log_tail }}</pre>
+  {% endif %}
+</section>

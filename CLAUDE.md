@@ -34,9 +34,14 @@ city/
   config.py      settings.toml + /run/secrets/*
   db.py          psycopg 3 async pool, numbered SQL migrations in city/migrations/
   auth/          passwords.py (rule + Argon2), sessions.py, throttle.py, csrf.py
-  web/           app.py (mounted at base_path), routes/{login,health}.py, templates/, static/ (htmx vendored)
-  dispatcher/ workers/ projects/ mcp/ security/ tester/    later phases
-images/          worker and service images (phase 2+)
+  web/           app.py (mounted at base_path), routes/{login,health,projects,jobs}.py, templates/, static/ (htmx vendored)
+  records.py     projects, jobs, workers, events, git tasks (SQL); the SKIP LOCKED claim
+  dispatcher/    service.py (the loop), docker.py (Engine API client, hardened container specs)
+  workers/       files.py: worker TOML files, cost classes, the Paid locks
+  projects/      urls.py (git URL allowlist), gittask.py (git work, run in short-lived containers)
+  adapters/      runs inside job containers, stdlib only: common.py, aider.py
+  mcp/ security/ tester/    later phases
+images/          ollama/ (CPU-only Ollama), worker-aider/; built with docker compose (--profile workers)
 ops/             install-host.sh, make-secrets.sh, status.py (stdlib only), systemd/, nginx/city.location.conf, pre-push
 tests/           pytest
 ```

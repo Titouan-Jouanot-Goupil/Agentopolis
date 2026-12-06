@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,6 +26,7 @@ from city.auth.sessions import SessionManager
 from city.auth.throttle import Throttle
 from city.config import Settings
 from city.store import Store
+from city.web import pages
 
 log = logging.getLogger("city.web")
 HERE = Path(__file__).parent
@@ -72,6 +73,7 @@ def create_app(
     store: Store,
     session_key: str,
     *,
+    records=None,
     clock: Callable[[], datetime] = utcnow,
     on_startup: Callable | None = None,
     on_shutdown: Callable | None = None,
@@ -81,6 +83,7 @@ def create_app(
     inner = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     inner.state.settings = settings
     inner.state.store = store
+    inner.state.records = records        # city.records.Records: projects, jobs, workers
     inner.state.clock = clock
     inner.state.sessions = SessionManager(store, session_key, timedelta(hours=settings.session_idle_hours))
     inner.state.throttle = Throttle(
@@ -89,12 +92,27 @@ def create_app(
     inner.state.csrf = PreSessionCsrf(session_key)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
+    templates.env.filters["dt"] = pages.fmt_dt
+    templates.env.filters["ago"] = pages.fmt_ago
     inner.state.templates = templates
 
-    from city.web.routes import health, login
+    from city.web.routes import health, jobs, login, projects
 
     inner.include_router(health.router)
     inner.include_router(login.router)
+    if records is not None:
+        inner.include_router(projects.router)
+        inner.include_router(jobs.router)
+
+    @inner.exception_handler(pages.LoginRequired)
+    async def login_required(request: Request, _exc) -> Response:
+        if request.headers.get("hx-request"):
+            return Response(status_code=401, headers={"HX-Redirect": base + "/"})
+        return RedirectResponse(base + "/", status_code=303)
+
+    @inner.exception_handler(pages.CsrfFailed)
+    async def csrf_failed(_request: Request, _exc) -> Response:
+        return Response("Invalid CSRF token. Reload the page and try again.", status_code=403)
     inner.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
     async def to_base(request: Request) -> RedirectResponse:

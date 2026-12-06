@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 1 of 10** (VM setup, admin CLI, login page, status reporter).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 2 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a free local-model worker).
 
 ## Technologies
 
@@ -9,6 +9,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Language | Python 3.13 |
 | Framework | FastAPI, Uvicorn, Jinja, htmx |
 | Database | PostgreSQL 18 |
+| Workers | Aider with a local model served by Ollama (CPU only) |
 | Runtime | Docker Engine with Compose, rootless |
 | Front door | nginx with SSL, the city on `127.0.0.1:3032` under `/city` |
 
@@ -25,10 +26,13 @@ git clone https://github.com/Titouan-Jouanot-Goupil/Agentopolis.git /srv/city/ap
 
 # as city (machinectl shell city@)
 cd /srv/city/app
-./ops/make-secrets.sh                              # secrets and settings.toml in /srv/city, outside the repo
+./ops/make-secrets.sh                              # secrets, settings, folders and worker files in /srv/city
+systemctl --user restart docker                    # applies the socket group set by make-secrets.sh
 ./ops/status.py init git@github.com:<you>/<city-name>-status.git   # add the printed deploy key, with write access
 ./ops/status.py test
+docker compose --profile workers build             # worker images
 docker compose up -d --build
+docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model, once
 docker compose exec web city admin create <your-name> --generate
 ```
 
@@ -44,8 +48,8 @@ docker compose up -d --build && docker compose logs -f web
 ### Test
 
 ```bash
-docker compose run --rm web pytest       # includes the PostgreSQL tests
-.venv/bin/python -m pytest               # without a database: those tests are skipped
+docker compose run --rm web pytest             # includes the PostgreSQL tests
+.venv/bin/python -m pytest                     # without a database: those tests are skipped
 ```
 
 Full documentation: [README-LARGE.md](README-LARGE.md). Design: [PLAN.md](PLAN.md). License: [MIT](LICENSE).

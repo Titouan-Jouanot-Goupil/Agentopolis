@@ -1,7 +1,9 @@
 #!/bin/sh
-# Run once as the city user: random secrets and a settings file, outside the repo.
-# Existing files are kept. Secret files are 640 inside a 700 folder: group-readable
-# so the containers' non-root users (group 0 under rootless Docker) can read them.
+# Run once as the city user (machinectl shell city@), and again after an update:
+# random secrets, the settings file, the city's folders, the example worker files,
+# and the Docker socket's group. Existing files are kept.
+# Secret files are 640 inside a 700 folder: group-readable so the containers'
+# non-root users (group 0 under rootless Docker) can read them.
 set -eu
 CITY=/srv/city
 APP="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,5 +28,46 @@ else
   echo "created $CITY/settings.toml (edit it there, never in the repo)"
 fi
 chmod 640 "$CITY/settings.toml"
+
+# Projects: written by the dispatcher and the job containers (user 10001, group 0
+# inside = the city group outside), so the folder is group-writable.
+mkdir -p "$CITY/projects" && chmod 770 "$CITY/projects"
+# Worker files: read by the dispatcher (group 0 inside).
+mkdir -p "$CITY/workers" && chmod 750 "$CITY/workers"
+if [ -z "$(ls -A "$CITY/workers")" ]; then
+  for f in "$APP"/ops/workers/*.toml; do
+    install -m 640 "$f" "$CITY/workers/"
+    echo "created $CITY/workers/$(basename "$f")"
+  done
+else
+  echo "kept    $CITY/workers/ (not empty)"
+fi
+
+# The rootless Docker socket must belong to the city's own group, which is group 0
+# inside containers: the dispatcher (user 10001, group 0) can then use it. By
+# default dockerd gives it the host's "docker" group when one exists.
+CONF="$HOME/.config/docker/daemon.json"
+mkdir -p "$(dirname "$CONF")"
+python3 - "$CONF" <<'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        conf = json.load(f)
+except FileNotFoundError:
+    conf = {}
+if conf.get("group") != "0":
+    conf["group"] = "0"
+    with open(path, "w") as f:
+        json.dump(conf, f, indent=2)
+        f.write("\n")
+    print(f"updated {path}: socket group 0 (applies at the next Docker start)")
+else:
+    print(f"kept    {path}")
+PY
+SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+if [ -S "$SOCK" ]; then
+  chgrp "$(id -g)" "$SOCK" && echo "set     the group of $SOCK (until Docker restarts)"
+fi
 
 ln -sf ../../ops/pre-push "$APP/.git/hooks/pre-push" 2>/dev/null && echo "installed the pre-push secret check" || true

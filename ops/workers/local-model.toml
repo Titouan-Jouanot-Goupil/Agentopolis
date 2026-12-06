@@ -1,0 +1,23 @@
+# The local-model worker: Aider with a small model served by the ollama
+# container, on the VM's CPU. Free, and it never runs out of quota.
+# Copied to /srv/city/workers/ by ops/make-secrets.sh; edit it there.
+# Pull the model once: docker compose exec ollama ollama pull qwen2.5-coder:3b
+name         = "Local model (Qwen2.5-Coder 3B)"
+adapter      = "aider"
+capabilities = ["cheap", "code"]
+max_running  = 1                   # one CPU model at a time
+enabled      = true
+network      = "models"            # reaches ollama only, no internet
+
+[cost]
+class = "free"                     # free | included | paid (required; missing or unknown means paid)
+note  = "Runs on this VM's CPU through the ollama container"
+
+[model]
+name        = "ollama_chat/qwen2.5-coder:3b"
+endpoint    = "http://ollama:11434"
+edit_format = "whole"              # the most reliable format for small models
+
+[limits]
+reset       = "backoff"
+job_minutes = 45

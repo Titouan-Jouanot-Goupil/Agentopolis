@@ -114,3 +114,53 @@ def client(store, clock, settings):
     # https: the session cookie is Secure, so the client only sends it over https.
     with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
         yield c
+
+
+# ---- PostgreSQL in a throwaway schema (phase 2 tests) ----
+
+def _test_dsn() -> str | None:
+    import os
+
+    from city.config import ConfigError, load_settings
+
+    if os.environ.get("CITY_TEST_DSN"):
+        return os.environ["CITY_TEST_DSN"]
+    try:
+        return load_settings().dsn()
+    except ConfigError:
+        return None
+
+
+TEST_DSN = _test_dsn()
+needs_pg = pytest.mark.skipif(TEST_DSN is None, reason="no database (set CITY_TEST_DSN or run in the web container)")
+
+
+@pytest.fixture
+def pg_dsn():
+    """A DSN whose search_path is a fresh schema, dropped afterwards."""
+    import secrets
+
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    if TEST_DSN is None:
+        pytest.skip("no database")
+    schema = "test_" + secrets.token_hex(6)
+    with psycopg.connect(TEST_DSN, autocommit=True) as conn:
+        conn.execute(f'CREATE SCHEMA "{schema}"')
+    try:
+        yield make_conninfo(TEST_DSN, options=f"-c search_path={schema}")
+    finally:
+        with psycopg.connect(TEST_DSN, autocommit=True) as conn:
+            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+async def open_records(dsn):
+    from city.db import make_pool, migrate
+    from city.records import Records
+
+    pool = make_pool(dsn, min_size=1, max_size=6)
+    await pool.open(wait=True)
+    async with pool.connection() as conn:
+        await migrate(conn)
+    return Records(pool), pool

@@ -11,6 +11,7 @@ from city.auth import passwords
 from city.auth.csrf import FORM_FIELD, PRE_COOKIE_NAME, session_token_valid
 from city.auth.sessions import COOKIE_NAME
 from city.store import Session
+from city.web.pages import render
 
 router = APIRouter()
 
@@ -55,11 +56,12 @@ async def index(request: Request) -> Response:
     session = await current_session(request)
     if session is None:
         return _login_page(request)
-    resp = request.app.state.templates.TemplateResponse(
-        request, "home.html", {"admin": session.admin_name, "csrf": session.csrf}
-    )
-    resp.headers["cache-control"] = "no-store"
-    return resp
+    records = request.app.state.records
+    ctx: dict = {"workers": [], "counts": {}, "projects": []}
+    if records is not None:
+        ctx = {"workers": await records.workers_list(), "counts": await records.job_counts(),
+               "projects": await records.project_list(include_archived=False)}
+    return render(request, "home.html", session, **ctx)
 
 
 @router.get("/login")

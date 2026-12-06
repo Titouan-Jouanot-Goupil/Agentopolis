@@ -1,0 +1,20 @@
+{% if jobs %}
+<table>
+  <thead><tr><th>#</th><th>Job</th>{% if show_project %}<th>Project</th>{% endif %}<th>Status</th><th>Worker</th><th>Attempts</th><th>Updated</th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+  <tr>
+    <td>{{ j.id }}</td>
+    <td><a href="{{ base_path }}/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="muted">{{ j.capability }}{% if j.priority %} · priority {{ j.priority }}{% endif %}{% if j.depends_on %} · after {{ j.depends_on | join(", ") }}{% endif %}</span></td>
+    {% if show_project %}<td><a href="{{ base_path }}/projects/{{ j.project_id }}">{{ j.project_name }}</a></td>{% endif %}
+    <td><span class="badge {{ j.status }}">{{ j.status | replace("_", " ") }}</span>{% if j.pause_reason %} <span class="muted">({{ j.pause_reason }})</span>{% endif %}</td>
+    <td>{{ j.worker_name or "" }}</td>
+    <td>{{ j.attempts }}</td>
+    <td class="muted">{{ j.updated_at | ago }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No jobs.</p>
+{% endif %}

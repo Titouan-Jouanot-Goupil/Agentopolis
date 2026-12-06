@@ -1,0 +1,248 @@
+"""Git work, run inside a short-lived container started by the dispatcher.
+
+    python -m city.projects.gittask      (the task is in $CITY_TASK, as JSON)
+
+The container mounts at most one project folder, runs as a non-root user with
+no capabilities, and has network access only for check, clone and fetch. Hooks
+are off in every repository. Progress goes to stderr; the last stdout line is
+"CITY-RESULT <json>" on success or "CITY-ERROR <message>" on failure.
+
+Operations:
+  check    git ls-remote: the branches and the default branch of a URL
+  clone    clone a URL into <project>/repo
+  init     start an empty repository in <project>/repo
+  prepare  fetch, then make the job's workspace <project>/work/<id> on its own branch
+  collect  bring the job's branch back into <project>/repo and measure it
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from city.projects.urls import UrlError, parse_git_url
+
+PROJECTS_ROOT = os.environ.get("CITY_PROJECTS_DIR", "/srv/city/projects")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+IDENTITY = ["-c", "user.name=Agentopolis", "-c", "user.email=city@example.invalid"]
+NO_HOOKS = ["-c", "core.hooksPath=/dev/null"]
+MAX_FILES = 300
+
+
+class TaskError(Exception):
+    pass
+
+
+def git_env(network: bool) -> dict:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "LANG": "C.UTF-8",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "/bin/false",
+        "SSH_ASKPASS": "/bin/false",
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+                           " -o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=20",
+        "GIT_ALLOW_PROTOCOL": "https:ssh" if network else "file",
+    }
+    return env
+
+
+def git(*args: str, cwd: str | None = None, network: bool = False, timeout: int = 600,
+        progress: bool = False) -> str:
+    cmd = ["git", *NO_HOOKS, *args]
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=git_env(network), timeout=timeout, text=True,
+                           stdout=subprocess.PIPE, stderr=None if progress else subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        raise TaskError(f"git {args[0]} timed out after {timeout} s") from None
+    if p.returncode != 0:
+        detail = (p.stderr or "").strip().splitlines()[-3:] if not progress else []
+        raise TaskError(f"git {args[0]} failed" + (": " + " / ".join(detail) if detail else ""))
+    return p.stdout
+
+
+def project_dir(spec: dict) -> Path:
+    raw = spec.get("project_dir", "")
+    root = Path(PROJECTS_ROOT).resolve()
+    d = Path(raw).resolve()
+    if d.parent != root or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", d.name):
+        raise TaskError("project folder outside the projects root")
+    return d
+
+
+def checked_url(spec: dict) -> str:
+    try:
+        return parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", [])).url
+    except UrlError as exc:
+        raise TaskError(str(exc)) from None
+
+
+def checked_branch(name: str) -> str:
+    if not name or not BRANCH_RE.match(name) or ".." in name or name.startswith(("-", "/")) or name.endswith("/"):
+        raise TaskError(f"invalid branch name: {name!r}")
+    return name
+
+
+# ---------- operations ----------
+
+def op_check(spec: dict) -> dict:
+    url = checked_url(spec)
+    out = git("ls-remote", "--symref", "--", url, network=True, timeout=90)
+    branches, default = [], None
+    for line in out.splitlines():
+        if line.startswith("ref: ") and line.endswith("\tHEAD"):
+            ref = line[5:].split("\t")[0]
+            if ref.startswith("refs/heads/"):
+                default = ref[len("refs/heads/"):]
+        else:
+            parts = line.split("\t")
+            if len(parts) == 2 and parts[1].startswith("refs/heads/"):
+                branches.append(parts[1][len("refs/heads/"):])
+    return {"branches": branches[:200], "branch_count": len(branches), "default_branch": default}
+
+
+def op_clone(spec: dict) -> dict:
+    url = checked_url(spec)
+    d = project_dir(spec)
+    repo, partial = d / "repo", d / "repo.partial"
+    if repo.exists():
+        raise TaskError("this project already has a repository")
+    d.mkdir(exist_ok=True)
+    for sub in ("work", "logs"):
+        (d / sub).mkdir(exist_ok=True)
+    if partial.exists():
+        shutil.rmtree(partial)
+    args = ["clone", "--progress", "--no-recurse-submodules", "--config", "core.hooksPath=/dev/null"]
+    if spec.get("branch"):
+        args += ["--branch", checked_branch(spec["branch"])]
+    git(*args, "--", url, str(partial), network=True, timeout=1800, progress=True)
+    partial.rename(repo)
+    branch = git("symbolic-ref", "--short", "HEAD", cwd=str(repo)).strip()
+    head = git("rev-parse", "HEAD", cwd=str(repo)).strip()
+    return {"default_branch": branch, "head": head}
+
+
+def op_init(spec: dict) -> dict:
+    d = project_dir(spec)
+    repo = d / "repo"
+    if repo.exists():
+        raise TaskError("this project already has a repository")
+    branch = checked_branch(spec.get("branch") or "main")
+    d.mkdir(exist_ok=True)
+    for sub in ("work", "logs"):
+        (d / sub).mkdir(exist_ok=True)
+    git("init", "--quiet", "-b", branch, str(repo))
+    git("config", "core.hooksPath", "/dev/null", cwd=str(repo))
+    git(*IDENTITY, "commit", "--quiet", "--allow-empty", "-m", "Start", cwd=str(repo))
+    head = git("rev-parse", "HEAD", cwd=str(repo)).strip()
+    return {"default_branch": branch, "head": head}
+
+
+def op_prepare(spec: dict) -> dict:
+    d = project_dir(spec)
+    repo = d / "repo"
+    job_id = int(spec["job_id"])
+    branch = checked_branch(spec["branch"])
+    default = checked_branch(spec.get("default_branch") or "main")
+    work = d / "work" / str(job_id)
+    for sub in ("work", "logs"):
+        (d / sub).mkdir(exist_ok=True)
+    (d / "logs" / str(job_id)).mkdir(exist_ok=True)
+
+    remotes = git("remote", cwd=str(repo)).split()
+    fetched = False
+    if "origin" in remotes and spec.get("fetch", True):
+        # Each new job starts from the latest default branch of the remote.
+        git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
+        fetched = True
+    base_ref = f"refs/remotes/origin/{default}" if "origin" in remotes else f"refs/heads/{default}"
+    try:
+        base = git("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", cwd=str(repo)).strip()
+    except TaskError:
+        base = git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(repo)).strip()
+
+    if work.exists() and any(work.iterdir()):
+        # A later attempt continues in the same workspace, with its commits and handoff.
+        return {"created": False, "fetched": fetched, "workdir": str(work), "base_commit": None}
+    if work.exists():
+        work.rmdir()
+    # A full copy (no hardlinks): a job can never alter the main repository's objects.
+    git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(repo), str(work), timeout=600)
+    git(*IDENTITY, "checkout", "--quiet", "-b", branch, base, cwd=str(work))
+    git("remote", "remove", "origin", cwd=str(work))
+    git("config", "core.hooksPath", "/dev/null", cwd=str(work))
+    return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base}
+
+
+def op_collect(spec: dict) -> dict:
+    """Fetch the job's branch from its workspace into the main repository, then
+    measure it there. Fetching from an untrusted repository is safe: git runs
+    upload-pack in it, which ignores the repository's hooks and risky settings."""
+    d = project_dir(spec)
+    repo, work = d / "repo", d / "work" / str(int(spec["job_id"]))
+    branch = checked_branch(spec["branch"])
+    base = spec.get("base_commit") or ""
+    if not re.fullmatch(r"[0-9a-f]{40,64}", base):
+        raise TaskError("missing base commit")
+    if not (work / ".git").exists():
+        return {"branch_found": False, "commits": 0, "files": []}
+    try:
+        git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", str(work),
+            f"+refs/heads/{branch}:refs/heads/{branch}", cwd=str(repo), timeout=300)
+    except TaskError as exc:
+        return {"branch_found": False, "commits": 0, "files": [], "error": str(exc)}
+    head = git("rev-parse", f"refs/heads/{branch}", cwd=str(repo)).strip()
+    commits = int(git("rev-list", "--count", f"{base}..{head}", cwd=str(repo)).strip() or 0)
+    files, ins, dels = [], 0, 0
+    raw = git("diff", "--numstat", "-z", "--no-renames", base, head, cwd=str(repo))
+    for entry in raw.split("\0"):
+        parts = entry.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        a, r, path = parts
+        added = int(a) if a.isdigit() else None
+        removed = int(r) if r.isdigit() else None
+        ins += added or 0
+        dels += removed or 0
+        if len(files) < MAX_FILES:
+            files.append({"path": path[:300], "added": added, "deleted": removed})
+    return {"branch_found": True, "head": head, "commits": commits, "files": files,
+            "file_count": len([e for e in raw.split("\0") if e.count("\t") >= 2]),
+            "insertions": ins, "deletions": dels}
+
+
+OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect}
+
+
+def run(spec: dict) -> dict:
+    op = OPS.get(spec.get("op", ""))
+    if op is None:
+        raise TaskError(f"unknown operation {spec.get('op')!r}")
+    return op(spec)
+
+
+def main() -> int:
+    os.umask(0o007)  # group-writable: the city user on the host shares group 0 with the containers
+    try:
+        spec = json.loads(os.environ.get("CITY_TASK", "{}"))
+        result = run(spec)
+    except TaskError as exc:
+        print("CITY-ERROR " + str(exc)[:1000], flush=True)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - report, never hang
+        print(f"CITY-ERROR {type(exc).__name__}: {str(exc)[:500]}", flush=True)
+        return 1
+    print("CITY-RESULT " + json.dumps(result), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

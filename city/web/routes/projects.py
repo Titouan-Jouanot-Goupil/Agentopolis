@@ -1,0 +1,189 @@
+"""Projects: clone a repository from its URL or start empty, start, pause,
+archive, delete; the git work itself runs in the dispatcher's containers."""
+
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, Response
+
+from city.projects.urls import UrlError, check_name, parse_git_url
+from city.web.pages import admin, checked_form, go, render
+
+router = APIRouter()
+
+CAPABILITIES = ("code", "cheap", "research", "long_context", "hard")
+
+
+def _records(request: Request):
+    return request.app.state.records
+
+
+async def _projects_page(request: Request, session, *, error: str | None = None, form: dict | None = None,
+                         status: int = 200) -> HTMLResponse:
+    projects = await _records(request).project_list()
+    return render(request, "projects.html", session, status=status, projects=projects, error=error,
+                  form=form or {}, hosts=request.app.state.settings.git_hosts)
+
+
+@router.get("/projects", response_class=HTMLResponse)
+async def projects(request: Request) -> Response:
+    session = await admin(request)
+    return await _projects_page(request, session)
+
+
+@router.post("/projects/check", response_class=HTMLResponse)
+async def project_check(request: Request) -> Response:
+    """Ask the dispatcher for git ls-remote; the answer is polled with htmx."""
+    session = await admin(request)
+    form = await checked_form(request, session)
+    try:
+        url = parse_git_url(str(form.get("url", "")), request.app.state.settings.git_hosts)
+    except UrlError as exc:
+        return render(request, "partials/task.html", session, task=None, error=str(exc))
+    task_id = await _records(request).task_create("check", {"url": url.url})
+    task = await _records(request).task_get(task_id)
+    return render(request, "partials/task.html", session, task=task, suggested=url.suggested_name)
+
+
+@router.get("/tasks/{task_id}", response_class=HTMLResponse)
+async def task_status(request: Request, task_id: int) -> Response:
+    session = await admin(request)
+    task = await _records(request).task_get(task_id)
+    if task is None:
+        return Response("Not found", status_code=404)
+    return render(request, "partials/task.html", session, task=task)
+
+
+@router.post("/projects")
+async def project_create(request: Request) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    settings = request.app.state.settings
+    records = _records(request)
+    raw_url = str(form.get("url", "")).strip()
+    values = {"url": raw_url, "name": str(form.get("name", "")).strip()}
+    try:
+        url = parse_git_url(raw_url, settings.git_hosts) if raw_url else None
+        name = check_name(values["name"] or (url.suggested_name if url else ""))
+    except UrlError as exc:
+        return await _projects_page(request, session, error=str(exc), form=values, status=400)
+    project_id = await records.project_create(name, f"{settings.projects_dir}/{name}", url.url if url else None)
+    if project_id is None:
+        return await _projects_page(request, session, error=f"a project named {name} already exists",
+                                    form=values, status=409)
+    if url:
+        await records.task_create("clone", {}, project_id)
+    else:
+        await records.task_create("init", {"branch": "main"}, project_id)
+    return go(request, f"/projects/{project_id}")
+
+
+@router.get("/projects/{project_id}", response_class=HTMLResponse)
+async def project_page(request: Request, project_id: int) -> Response:
+    session = await admin(request)
+    records = _records(request)
+    project = await records.project_get(project_id)
+    if project is None:
+        return Response("Not found", status_code=404)
+    jobs = await records.job_list(project_id=project_id)
+    task = await records.task_latest(project_id)
+    return render(request, "project.html", session, project=project, jobs=jobs, task=task,
+                  capabilities=CAPABILITIES, error=request.query_params.get("error"))
+
+
+@router.get("/projects/{project_id}/repo", response_class=HTMLResponse)
+async def project_repo(request: Request, project_id: int) -> Response:
+    """The repository block, polled while a clone runs."""
+    session = await admin(request)
+    records = _records(request)
+    project = await records.project_get(project_id)
+    if project is None:
+        return Response("Not found", status_code=404)
+    task = await records.task_latest(project_id)
+    resp = render(request, "partials/repo.html", session, project=project, task=task)
+    if project["repo_state"] != "pending" and request.headers.get("hx-request"):
+        resp.headers["HX-Refresh"] = "true"     # settled: reload once so Start appears
+    return resp
+
+
+@router.post("/projects/{project_id}/{action}")
+async def project_action(request: Request, project_id: int, action: str) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    records = _records(request)
+    project = await records.project_get(project_id)
+    if project is None:
+        return Response("Not found", status_code=404)
+    here = f"/projects/{project_id}"
+
+    def back(message: str) -> Response:
+        return go(request, f"{here}?error={quote(message)}")
+
+    if action == "start":
+        if project["repo_state"] != "ready":
+            return back("The repository is not ready yet.")
+        await records.project_set_status(project_id, "active")
+    elif action == "pause":
+        await records.project_set_status(project_id, "paused")
+    elif action == "archive":
+        await records.project_set_status(project_id, "archived")
+    elif action == "unarchive":
+        await records.project_set_status(project_id, "paused")
+    elif action == "reclone":
+        if project["repo_state"] != "failed":
+            return go(request, here)
+        await records.project_set_repo(project_id, "pending")
+        await records.task_create("clone" if project["repo_url"] else "init", {"branch": "main"}, project_id)
+    elif action == "delete":
+        if str(form.get("confirm", "")).strip() != project["name"]:
+            return back("Type the project name to delete it.")
+        if any(j["status"] == "claimed" for j in await records.job_list(project_id=project_id)):
+            return back("A job is running: pause the project and wait for it to finish.")
+        await records.project_delete(project_id)
+        await records.task_create("delete", {"name": project["name"]})
+        return go(request, "/projects")
+    elif action == "jobs":
+        return await _job_create(request, session, form, project)
+    else:
+        return Response("Not found", status_code=404)
+    return go(request, here)
+
+
+async def _job_create(request: Request, session, form, project: dict) -> Response:
+    records = _records(request)
+    title = str(form.get("title", "")).strip()
+    goal = str(form.get("goal", "")).strip()
+    context = str(form.get("context", "")).strip()
+    done = str(form.get("done_criteria", "")).strip()
+    capability = str(form.get("capability", "code"))
+    problems = []
+    if not 1 <= len(title) <= 200:
+        problems.append("a title of 1 to 200 characters")
+    if not 1 <= len(goal) <= 20_000:
+        problems.append("a goal of 1 to 20,000 characters")
+    if len(context) > 50_000 or len(done) > 10_000:
+        problems.append("a shorter context or done criteria")
+    if capability not in CAPABILITIES:
+        problems.append("a known capability")
+    try:
+        priority = int(form.get("priority") or 0)
+        if not -100 <= priority <= 100:
+            raise ValueError
+    except ValueError:
+        problems.append("a priority from -100 to 100")
+        priority = 0
+    depends: list[int] = []
+    raw_deps = str(form.get("depends_on", "")).replace(",", " ").split()
+    project_jobs = {j["id"] for j in await records.job_list(project_id=project["id"], limit=10_000)}
+    for d in raw_deps:
+        if not d.isdigit() or int(d) not in project_jobs:
+            problems.append(f"dependencies that are jobs of this project ({d} is not)")
+            break
+        depends.append(int(d))
+    if problems:
+        msg = "The job needs " + "; ".join(problems) + "."
+        return go(request, f"/projects/{project['id']}?error={quote(msg)}")
+    job_id = await records.job_create(project["id"], title, goal, context, done, capability, depends, priority)
+    return go(request, f"/jobs/{job_id}")

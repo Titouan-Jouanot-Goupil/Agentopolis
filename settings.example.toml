@@ -14,10 +14,15 @@ login_lock_minutes = 15
 # Paid workers stay locked unless this is true AND confirmed by typing PAID on the website.
 allow_paid_workers = false
 
-# Upper bound of job containers running at once (phase 2+).
+# Upper bound of job containers running at once.
 max_running = 4
 
-# Hosts the city may clone from (phase 2+).
+# Memory cap of each job container, and what must stay free after it: a job
+# starts only when the VM has job_memory_mb + memory_reserve_mb available.
+job_memory_mb = 1200
+memory_reserve_mb = 500
+
+# Hosts the city may clone from (HTTPS or SSH).
 git_hosts = ["github.com", "gitlab.com"]
 
 # Other public ports on this VM, so the tester's health check does not report them (phase 8).

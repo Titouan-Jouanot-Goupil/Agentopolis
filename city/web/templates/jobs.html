@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Jobs · Agentopolis{% endblock %}
+{% block content %}
+<h1>Jobs</h1>
+<nav class="filters">
+  <a href="{{ base_path }}/jobs"{% if not current %} aria-current="page"{% endif %}>All</a>
+  {% for s in statuses %}
+  <a href="{{ base_path }}/jobs?status={{ s }}"{% if current == s %} aria-current="page"{% endif %}>{{ s | replace("_", " ") }} <span class="muted">{{ counts.get(s, 0) }}</span></a>
+  {% endfor %}
+</nav>
+{% set show_project = true %}
+{% include "partials/job_table.html" %}
+<p class="muted">New jobs are created from a project's page.</p>
+{% endblock %}

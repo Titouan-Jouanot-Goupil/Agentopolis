@@ -1,4 +1,6 @@
-"""city web | city health | city migrate | city admin create|list|reset-password|delete
+"""city web | city dispatcher | city health [--dispatcher] | city migrate
+city admin create|list|reset-password|delete
+city project list|clone|new
 
 The admin commands are the only way to create or change an admin.
 """
@@ -9,6 +11,7 @@ import argparse
 import asyncio
 import getpass
 import logging
+import os
 import re
 import sys
 from datetime import UTC, datetime
@@ -122,17 +125,84 @@ def print_generated(pw: str) -> None:
     print(pw)
 
 
+# ---- project commands ----
+
+async def open_records(settings: Settings):
+    from city.db import make_pool, migrate
+    from city.records import Records
+
+    pool = make_pool(settings.dsn(), min_size=1, max_size=2)
+    await pool.open(wait=True, timeout=30)
+    async with pool.connection() as conn:
+        await migrate(conn)
+    return Records(pool), pool.close
+
+
+async def project_list(records, settings: Settings, args) -> int:
+    rows = await records.project_list()
+    if not rows:
+        print("No projects yet. Clone one with: city project clone <url>")
+    for p in rows:
+        print(f"{p['name']}\t{p['status']}\trepo {p['repo_state']}\t{p['jobs_total']} jobs\t{p['repo_url'] or 'empty'}")
+    return 0
+
+
+async def project_clone(records, settings: Settings, args) -> int:
+    from city.projects.urls import UrlError, check_name, parse_git_url
+
+    try:
+        url = parse_git_url(args.url, settings.git_hosts)
+        name = check_name(args.name or url.suggested_name)
+    except UrlError as exc:
+        raise CliError(str(exc)) from None
+    pid = await records.project_create(name, f"{settings.projects_dir}/{name}", url.url)
+    if pid is None:
+        raise CliError(f"a project named {name} already exists")
+    await records.task_create("clone", {"branch": args.branch} if args.branch else {}, pid)
+    print(f"Project {name!r} created; the dispatcher is cloning {url.url}. It starts paused:"
+          f" press Start on its page when jobs may run.")
+    return 0
+
+
+async def project_new(records, settings: Settings, args) -> int:
+    from city.projects.urls import UrlError, check_name
+
+    try:
+        name = check_name(args.name)
+    except UrlError as exc:
+        raise CliError(str(exc)) from None
+    pid = await records.project_create(name, f"{settings.projects_dir}/{name}", None)
+    if pid is None:
+        raise CliError(f"a project named {name} already exists")
+    await records.task_create("init", {"branch": "main"}, pid)
+    print(f"Empty project {name!r} created (paused).")
+    return 0
+
+
+PROJECT_COMMANDS = {"list": project_list, "clone": project_clone, "new": project_new}
+
+
+async def run_project(settings: Settings, args) -> int:
+    records, close = await open_records(settings)
+    try:
+        return await PROJECT_COMMANDS[args.project_command](records, settings, args)
+    finally:
+        await close()
+
+
 # ---- web ----
 
 def run_web(settings: Settings) -> int:
     import uvicorn
 
     from city.db import PgStore, make_pool, migrate
+    from city.records import Records
     from city.web.app import create_app
 
     session_key = settings.secret("session_key")
     pool = make_pool(settings.dsn(), min_size=1, max_size=10)
     store = PgStore(pool)
+    records = Records(pool)
 
     async def startup():
         await pool.open(wait=True, timeout=60)
@@ -141,14 +211,60 @@ def run_web(settings: Settings) -> int:
         if applied:
             logging.getLogger("city").info("migrations applied: %s", ", ".join(applied))
 
-    app = create_app(settings, store, session_key, on_startup=startup, on_shutdown=pool.close)
+    app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)
     # 0.0.0.0 inside the container only: compose publishes it on 127.0.0.1 alone.
     uvicorn.run(app, host="0.0.0.0", port=settings.port, proxy_headers=False, server_header=False,
                 access_log=True, log_level="info")
     return 0
 
 
+# ---- dispatcher ----
+
+def run_dispatcher(settings: Settings) -> int:
+    import signal
+
+    from city.db import make_pool, migrate
+    from city.dispatcher.docker import Docker
+    from city.dispatcher.service import Dispatcher
+    from city.records import Records
+
+    async def main() -> None:
+        os.umask(0o007)   # project folders stay writable for the city group on the host
+        pool = make_pool(settings.dsn(), min_size=1, max_size=6)
+        await pool.open(wait=True, timeout=120)
+        async with pool.connection() as conn:
+            await migrate(conn)
+        docker = Docker(os.environ.get("CITY_DOCKER_SOCKET", "/var/run/docker.sock"))
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stop.set)
+        try:
+            await Dispatcher(settings, Records(pool), docker, dsn=settings.dsn()).run(stop)
+        finally:
+            await docker.close()
+            await pool.close()
+
+    asyncio.run(main())
+    return 0
+
+
 # ---- health check (used by Docker) ----
+
+def run_dispatcher_health(max_age: float = 90.0) -> int:
+    import time
+    from pathlib import Path
+
+    from city.dispatcher.service import HEARTBEAT
+
+    try:
+        age = time.time() - Path(HEARTBEAT).stat().st_mtime
+    except OSError:
+        print("unhealthy: no heartbeat yet", file=sys.stderr)
+        return 1
+    print(f"heartbeat {age:.0f} s ago")
+    return 0 if age < max_age else 1
+
 
 def run_health(settings: Settings) -> int:
     import json
@@ -176,8 +292,20 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--port", type=int)
     web.add_argument("--base-path")
 
+    sub.add_parser("dispatcher", help="run the dispatcher (claims jobs, starts job containers)")
     sub.add_parser("migrate", help="apply database migrations")
-    sub.add_parser("health", help="exit 0 if the website and its database answer")
+    h = sub.add_parser("health", help="exit 0 if the website and its database answer")
+    h.add_argument("--dispatcher", action="store_true", help="check the dispatcher's heartbeat instead")
+
+    proj = sub.add_parser("project", help="manage projects")
+    psub = proj.add_subparsers(dest="project_command", required=True)
+    psub.add_parser("list", help="list projects")
+    pc = psub.add_parser("clone", help="clone a repository into a new project (it starts paused)")
+    pc.add_argument("url")
+    pc.add_argument("--name")
+    pc.add_argument("--branch")
+    pn = psub.add_parser("new", help="start an empty project")
+    pn.add_argument("name")
 
     admin = sub.add_parser("admin", help="manage admins")
     asub = admin.add_subparsers(dest="admin_command", required=True)
@@ -220,16 +348,23 @@ async def run_migrate(settings: Settings) -> int:
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("psycopg.pool").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)     # one line per Docker API call otherwise
     args = build_parser().parse_args(argv)
     try:
         if args.command == "web":
             settings = load_settings(args.settings, port=args.port, base_path=args.base_path)
             return run_web(settings)
+        if args.command == "health" and args.dispatcher:
+            return run_dispatcher_health()
         settings = load_settings(args.settings)
         if args.command == "health":
             return run_health(settings)
+        if args.command == "dispatcher":
+            return run_dispatcher(settings)
         if args.command == "migrate":
             return asyncio.run(run_migrate(settings))
+        if args.command == "project":
+            return asyncio.run(run_project(settings, args))
         return asyncio.run(run_admin(settings, args))
     except (CliError, ConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)

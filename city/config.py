@@ -45,11 +45,21 @@ class Settings:
     git_hosts: list[str] = field(default_factory=lambda: ["github.com", "gitlab.com"])
     expected_ports: list[int] = field(default_factory=list)
     secrets_dir: str = DEFAULT_SECRETS_DIR
+    # Phase 2: where projects and worker files live, and how job containers run.
+    projects_dir: str = "/srv/city/projects"
+    workers_dir: str = "/srv/city/workers"
+    compose_project: str = "city"           # prefix of the Docker networks: city_egress, city_models
+    git_image: str = "city-app:latest"      # image of the short-lived git containers
+    job_memory_mb: int = 1200               # memory cap of each job container
+    memory_reserve_mb: int = 500            # a job starts only if this much is left after its cap
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
         if not 1 <= int(self.port) <= 65535:
             raise ConfigError(f"invalid port: {self.port}")
+        if not 0 <= int(self.max_running) <= 32:
+            raise ConfigError(f"invalid max_running: {self.max_running}")
+        self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
 
     def secret(self, name: str) -> str:
         return read_secret(name, self.secrets_dir)

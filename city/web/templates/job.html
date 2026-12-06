@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Job {{ job.id }} · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/projects/{{ job.project_id }}">{{ job.project_name }}</a> / job {{ job.id }}</p>
+<h1>{{ job.title }}</h1>
+
+{% include "partials/job_live.html" %}
+
+<div class="cols">
+  <section class="panel">
+    <h2>Goal</h2>
+    <div class="text">{{ job.goal }}</div>
+    {% if job.context %}<h3>Context</h3><div class="text">{{ job.context }}</div>{% endif %}
+    {% if job.done_criteria %}<h3>Done when</h3><div class="text">{{ job.done_criteria }}</div>{% endif %}
+    {% if job.planner_feedback %}<h3>Feedback</h3><div class="text">{{ job.planner_feedback }}</div>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>Actions</h2>
+    {% if job.status in ("in_review", "failed", "cancelled") %}
+    <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/retry">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="fb">Retry with feedback <span class="muted">(optional)</span></label>
+      <textarea id="fb" name="feedback" rows="3" maxlength="10000"></textarea>
+      <button type="submit">Retry</button>
+    </form>
+    {% endif %}
+    {% if job.status in ("ready", "retry", "waiting_input", "claimed") %}
+    <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/cancel">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="secondary">{{ "Stop and cancel" if job.status == "claimed" else "Cancel" }}</button>
+    </form>
+    {% endif %}
+    <p class="muted">Accepting a job and merging its branch arrives with the planner (phase 4).</p>
+    <h3>Events</h3>
+    <ul class="plain events">
+      {% for e in events %}
+      <li><span class="muted">{{ e.at | dt }}</span> {{ e.kind }}{% if e.worker_name %} · {{ e.worker_name }}{% endif %}{% if e.payload %} <span class="muted">{{ e.payload | tojson }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,344 @@
+"""Projects, jobs, workers, events and git tasks in PostgreSQL.
+
+Shared by the website and the dispatcher. Rows come back as dicts.
+A change the dispatcher must act on sends NOTIFY city_dispatch.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from psycopg.types.json import Jsonb
+from psycopg_pool import AsyncConnectionPool
+
+CHANNEL = "city_dispatch"
+LEASE_MINUTES = 10
+
+JOB_COLUMNS = """
+    j.id, j.project_id, j.parent_id, j.title, j.goal, j.context, j.done_criteria, j.depends_on,
+    j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
+    j.lease_expires_at, j.attempts, j.handoff_count, j.token_budget, j.branch, j.base_commit,
+    j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
+    j.created_at, j.updated_at, p.name AS project_name, w.name AS worker_name, w.slug AS worker_slug
+"""
+JOB_FROM = "FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
+
+
+class Records:
+    def __init__(self, pool: AsyncConnectionPool):
+        self.pool = pool
+
+    async def _one(self, sql: str, params: Any = None) -> dict | None:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return await cur.fetchone()
+
+    async def _all(self, sql: str, params: Any = None) -> list[dict]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return await cur.fetchall()
+
+    async def _exec(self, sql: str, params: Any = None) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return cur.rowcount
+
+    async def notify(self, what: str = "") -> None:
+        await self._exec("SELECT pg_notify(%s, %s)", (CHANNEL, what))
+
+    # ---------- projects ----------
+
+    async def project_create(self, name: str, path: str, repo_url: str | None) -> int | None:
+        row = await self._one(
+            "INSERT INTO projects (name, path, repo_url) VALUES (%s, %s, %s)"
+            " ON CONFLICT (name) DO NOTHING RETURNING id",
+            (name, path, repo_url),
+        )
+        return row["id"] if row else None
+
+    async def project_get(self, project_id: int) -> dict | None:
+        return await self._one("SELECT * FROM projects WHERE id = %s", (project_id,))
+
+    async def project_by_name(self, name: str) -> dict | None:
+        return await self._one("SELECT * FROM projects WHERE name = %s", (name,))
+
+    async def project_list(self, include_archived: bool = True) -> list[dict]:
+        return await self._all(
+            "SELECT p.*,"
+            " count(j.id) AS jobs_total,"
+            " count(j.id) FILTER (WHERE j.status IN ('ready', 'retry')) AS jobs_ready,"
+            " count(j.id) FILTER (WHERE j.status = 'claimed') AS jobs_running,"
+            " count(j.id) FILTER (WHERE j.status = 'in_review') AS jobs_in_review,"
+            " count(j.id) FILTER (WHERE j.status = 'accepted') AS jobs_accepted"
+            " FROM projects p LEFT JOIN jobs j ON j.project_id = p.id"
+            " WHERE %s OR p.status <> 'archived'"
+            " GROUP BY p.id ORDER BY p.status = 'archived', p.name",
+            (include_archived,),
+        )
+
+    async def project_set_status(self, project_id: int, status: str) -> bool:
+        n = await self._exec(
+            "UPDATE projects SET status = %s, updated_at = now() WHERE id = %s", (status, project_id)
+        )
+        if n:
+            await self.notify("project")
+        return n == 1
+
+    async def project_set_repo(self, project_id: int, repo_state: str, default_branch: str | None = None) -> None:
+        await self._exec(
+            "UPDATE projects SET repo_state = %s, default_branch = COALESCE(%s, default_branch),"
+            " updated_at = now() WHERE id = %s",
+            (repo_state, default_branch, project_id),
+        )
+
+    async def project_delete(self, project_id: int) -> bool:
+        return await self._exec("DELETE FROM projects WHERE id = %s", (project_id,)) == 1
+
+    # ---------- git tasks ----------
+
+    async def task_create(self, kind: str, args: dict, project_id: int | None = None) -> int:
+        row = await self._one(
+            "INSERT INTO git_tasks (kind, args, project_id) VALUES (%s, %s, %s) RETURNING id",
+            (kind, Jsonb(args), project_id),
+        )
+        await self.notify("task")
+        return row["id"]
+
+    async def task_get(self, task_id: int) -> dict | None:
+        return await self._one("SELECT * FROM git_tasks WHERE id = %s", (task_id,))
+
+    async def task_latest(self, project_id: int) -> dict | None:
+        return await self._one(
+            "SELECT * FROM git_tasks WHERE project_id = %s ORDER BY id DESC LIMIT 1", (project_id,)
+        )
+
+    async def task_claim(self) -> dict | None:
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE git_tasks SET status = 'running' WHERE id = ("
+                " SELECT id FROM git_tasks WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+                " RETURNING *"
+            )
+            return await cur.fetchone()
+
+    async def task_output(self, task_id: int, output: str) -> None:
+        await self._exec("UPDATE git_tasks SET output = %s WHERE id = %s", (output, task_id))
+
+    async def task_finish(self, task_id: int, ok: bool, output: str, result: dict | None, error: str | None) -> None:
+        await self._exec(
+            "UPDATE git_tasks SET status = %s, output = %s, result = %s, error = %s, finished_at = now()"
+            " WHERE id = %s",
+            ("done" if ok else "failed", output, Jsonb(result) if result is not None else None, error, task_id),
+        )
+
+    async def tasks_interrupted(self) -> int:
+        """At dispatcher start: tasks left running by a crash or a reboot fail, and a
+        project whose clone was interrupted can be cloned again."""
+        n = await self._exec(
+            "UPDATE git_tasks SET status = 'failed', error = 'interrupted by a dispatcher restart',"
+            " finished_at = now() WHERE status = 'running'"
+        )
+        await self._exec(
+            "UPDATE projects SET repo_state = 'failed', updated_at = now() WHERE repo_state = 'pending'"
+            " AND NOT EXISTS (SELECT 1 FROM git_tasks t WHERE t.project_id = projects.id AND t.status = 'pending')"
+        )
+        return n
+
+    # ---------- jobs ----------
+
+    async def job_create(self, project_id: int, title: str, goal: str, context: str = "", done_criteria: str = "",
+                         capability: str = "code", depends_on: list[int] | None = None, priority: int = 0) -> int:
+        row = await self._one(
+            "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, priority)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (project_id, title, goal, context, done_criteria, capability, depends_on or [], priority),
+        )
+        await self.event(row["id"], None, "created", {})
+        await self.notify("job")
+        return row["id"]
+
+    async def job_get(self, job_id: int) -> dict | None:
+        return await self._one(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.id = %s", (job_id,))
+
+    async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
+        return await self._all(
+            f"SELECT {JOB_COLUMNS} {JOB_FROM}"
+            " WHERE (%(p)s::bigint IS NULL OR j.project_id = %(p)s) AND (%(s)s::text IS NULL OR j.status = %(s)s)"
+            " ORDER BY j.id DESC LIMIT %(n)s",
+            {"p": project_id, "s": status, "n": limit},
+        )
+
+    async def job_counts(self) -> dict[str, int]:
+        rows = await self._all("SELECT status, count(*) AS n FROM jobs GROUP BY status")
+        return {r["status"]: r["n"] for r in rows}
+
+    async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES) -> dict | None:
+        """Claim the next ready job for this worker: highest priority, then oldest; its
+        project active; its dependencies all accepted. SKIP LOCKED, so two claims at
+        the same moment never get the same job."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "WITH next AS ("
+                "  SELECT j.id FROM jobs j JOIN projects p ON p.id = j.project_id"
+                "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
+                "    AND j.capability = ANY(%(caps)s)"
+                "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
+                "                    LEFT JOIN jobs dj ON dj.id = d.id WHERE dj.status IS DISTINCT FROM 'accepted')"
+                "  ORDER BY j.priority DESC, j.id LIMIT 1"
+                "  FOR UPDATE OF j SKIP LOCKED)"
+                " UPDATE jobs SET status = 'claimed', worker_id = %(w)s, container_id = NULL,"
+                "   lease_expires_at = now() + make_interval(mins => %(lease)s),"
+                "   attempts = attempts + CASE WHEN pause_reason IS NULL THEN 1 ELSE 0 END,"
+                "   pause_reason = NULL, last_error = NULL, started_at = now(), finished_at = NULL, updated_at = now()"
+                " FROM next WHERE jobs.id = next.id RETURNING jobs.id",
+                {"caps": capabilities, "w": worker_id, "lease": lease_minutes},
+            )
+            row = await cur.fetchone()
+            if not row:
+                return None
+            await conn.execute(
+                "INSERT INTO events (job_id, worker_id, kind) VALUES (%s, %s, 'claimed')", (row["id"], worker_id)
+            )
+        return await self.job_get(row["id"])
+
+    async def job_prepared(self, job_id: int, branch: str, base_commit: str, workdir: str) -> None:
+        await self._exec(
+            "UPDATE jobs SET branch = %s, base_commit = %s, workdir = %s, updated_at = now() WHERE id = %s",
+            (branch, base_commit, workdir, job_id),
+        )
+
+    async def job_started(self, job_id: int, container_id: str) -> None:
+        await self._exec(
+            "UPDATE jobs SET container_id = %s, updated_at = now() WHERE id = %s", (container_id, job_id)
+        )
+
+    async def job_renew_lease(self, job_id: int, log_tail: str | None = None,
+                              lease_minutes: int = LEASE_MINUTES) -> str | None:
+        """Extend the lease of a running job; returns its status (cancelled means stop it)."""
+        row = await self._one(
+            "UPDATE jobs SET lease_expires_at = CASE WHEN status = 'claimed'"
+            "   THEN now() + make_interval(mins => %s) ELSE lease_expires_at END,"
+            " log_tail = COALESCE(%s, log_tail) WHERE id = %s RETURNING status",
+            (lease_minutes, log_tail, job_id),
+        )
+        return row["status"] if row else None
+
+    async def job_finish(self, job_id: int, status: str, *, report: dict | None = None, log_tail: str | None = None,
+                         error: str | None = None) -> bool:
+        """Record the end of a run, unless the job was cancelled meanwhile."""
+        n = await self._exec(
+            "UPDATE jobs SET status = %s, report = COALESCE(%s, report), log_tail = COALESCE(%s, log_tail),"
+            " last_error = %s, lease_expires_at = NULL, finished_at = now(), updated_at = now()"
+            " WHERE id = %s AND status = 'claimed'",
+            (status, Jsonb(report) if report is not None else None, log_tail, error, job_id),
+        )
+        if n:
+            await self.notify("job")
+        return n == 1
+
+    async def job_requeue(self, job_id: int, pause_reason: str, error: str | None = None) -> bool:
+        """A claimed job goes back to ready for any worker, keeping its workspace."""
+        n = await self._exec(
+            "UPDATE jobs SET status = 'ready', pause_reason = %s, last_error = %s, container_id = NULL,"
+            " lease_expires_at = NULL, updated_at = now() WHERE id = %s AND status = 'claimed'",
+            (pause_reason, error, job_id),
+        )
+        if n:
+            await self.notify("job")
+        return n == 1
+
+    async def jobs_claimed(self) -> list[dict]:
+        return await self._all(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'claimed' ORDER BY j.id")
+
+    async def jobs_requeue_expired(self) -> list[int]:
+        rows = await self._all(
+            "UPDATE jobs SET status = 'ready', pause_reason = 'lease_expired', container_id = NULL,"
+            " lease_expires_at = NULL, updated_at = now()"
+            " WHERE status = 'claimed' AND lease_expires_at < now() RETURNING id"
+        )
+        return [r["id"] for r in rows]
+
+    async def next_lease_expiry(self) -> datetime | None:
+        row = await self._one("SELECT min(lease_expires_at) AS t FROM jobs WHERE status = 'claimed'")
+        return row["t"] if row else None
+
+    async def job_retry(self, job_id: int, feedback: str | None = None) -> bool:
+        n = await self._exec(
+            "UPDATE jobs SET status = 'retry', planner_feedback = COALESCE(%s, planner_feedback),"
+            " worker_id = NULL, updated_at = now()"
+            " WHERE id = %s AND status IN ('in_review', 'failed', 'cancelled')",
+            (feedback or None, job_id),
+        )
+        if n:
+            await self.event(job_id, None, "retry", {"feedback": bool(feedback)})
+            await self.notify("job")
+        return n == 1
+
+    async def job_cancel(self, job_id: int) -> bool:
+        n = await self._exec(
+            "UPDATE jobs SET status = 'cancelled', lease_expires_at = NULL, updated_at = now()"
+            " WHERE id = %s AND status IN ('ready', 'retry', 'waiting_input', 'claimed')",
+            (job_id,),
+        )
+        if n:
+            await self.event(job_id, None, "cancelled", {})
+            await self.notify("job")
+        return n == 1
+
+    # ---------- workers ----------
+
+    async def workers_sync(self, entries: list[dict]) -> None:
+        """Upsert the workers read from their files; a worker whose file is gone
+        becomes 'removed' and keeps its history. A working or sleeping worker keeps
+        that state while its file still allows it to run."""
+        slugs = [e["slug"] for e in entries]
+        async with self.pool.connection() as conn, conn.transaction():
+            for e in entries:
+                await conn.execute(
+                    "INSERT INTO workers (slug, name, adapter, image, config_file, config, capabilities,"
+                    "  max_running, cost_class, status, last_error, file_mtime)"
+                    " VALUES (%(slug)s, %(name)s, %(adapter)s, %(image)s, %(config_file)s, %(config)s,"
+                    "  %(capabilities)s, %(max_running)s, %(cost_class)s, %(status)s, %(last_error)s, %(file_mtime)s)"
+                    " ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, adapter = EXCLUDED.adapter,"
+                    "  image = EXCLUDED.image, config_file = EXCLUDED.config_file, config = EXCLUDED.config,"
+                    "  capabilities = EXCLUDED.capabilities, max_running = EXCLUDED.max_running,"
+                    "  cost_class = EXCLUDED.cost_class, file_mtime = EXCLUDED.file_mtime, updated_at = now(),"
+                    "  status = CASE WHEN EXCLUDED.status = 'idle' AND workers.status IN ('working', 'sleeping')"
+                    "                THEN workers.status ELSE EXCLUDED.status END,"
+                    "  last_error = CASE WHEN EXCLUDED.status = 'idle' AND workers.status IN ('working', 'sleeping')"
+                    "                THEN workers.last_error ELSE EXCLUDED.last_error END",
+                    {**e, "config": Jsonb(e["config"])},
+                )
+            await conn.execute(
+                "UPDATE workers SET status = 'removed', updated_at = now()"
+                " WHERE status <> 'removed' AND NOT (slug = ANY(%s))",
+                (slugs,),
+            )
+
+    async def workers_list(self) -> list[dict]:
+        return await self._all(
+            "SELECT w.*, (SELECT count(*) FROM jobs j WHERE j.worker_id = w.id AND j.status = 'claimed') AS running"
+            " FROM workers w ORDER BY w.status = 'removed', w.name"
+        )
+
+    async def worker_set_status(self, worker_id: int, status: str, error: str | None = None) -> None:
+        await self._exec(
+            "UPDATE workers SET status = %s, last_error = %s, updated_at = now() WHERE id = %s",
+            (status, error, worker_id),
+        )
+
+    # ---------- events ----------
+
+    async def event(self, job_id: int | None, worker_id: int | None, kind: str, payload: dict) -> None:
+        await self._exec(
+            "INSERT INTO events (job_id, worker_id, kind, payload) VALUES (%s, %s, %s, %s)",
+            (job_id, worker_id, kind, Jsonb(payload)),
+        )
+
+    async def events_for_job(self, job_id: int, limit: int = 100) -> list[dict]:
+        return await self._all(
+            "SELECT e.*, w.name AS worker_name FROM events e LEFT JOIN workers w ON w.id = e.worker_id"
+            " WHERE e.job_id = %s ORDER BY e.id DESC LIMIT %s",
+            (job_id, limit),
+        )

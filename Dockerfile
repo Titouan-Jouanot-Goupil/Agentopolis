@@ -1,4 +1,5 @@
-# Image for the city's own Python services (web now, dispatcher later).
+# Image for the city's own Python services: web, dispatcher, and the
+# short-lived git containers the dispatcher starts (hence git and ssh).
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,7 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # Security updates for the base image's Debian packages; a non-root user in
 # group 0, so it can read the secret files (mode 640) mounted by rootless Docker.
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get upgrade -y \
+ && apt-get install -y --no-install-recommends git openssh-client \
+ && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin city
 
 WORKDIR /app

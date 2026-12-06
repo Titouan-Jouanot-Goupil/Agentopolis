@@ -4,11 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
   <title>{% block title %}Agentopolis{% endblock %}</title>
   <link rel="stylesheet" href="{{ base_path }}/static/city.css">
   <script src="{{ base_path }}/static/htmx.min.js" defer></script>
 </head>
-<body>
+<body{% if admin %} class="app"{% endif %}>
+  {% if admin %}
+  <header class="top">
+    <a class="brand" href="{{ base_path }}/">Agentopolis</a>
+    <nav>
+      <a href="{{ base_path }}/">City</a>
+      <a href="{{ base_path }}/projects">Projects</a>
+      <a href="{{ base_path }}/jobs">Jobs</a>
+    </nav>
+    <form method="post" action="{{ base_path }}/logout" class="signout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <span class="muted">Signed in as <strong>{{ admin }}</strong></span>
+      <button type="submit" class="link">Sign out</button>
+    </form>
+  </header>
+  {% endif %}
   <main>
     {% block content %}{% endblock %}
   </main>

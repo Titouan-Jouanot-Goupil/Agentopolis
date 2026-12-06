@@ -1,0 +1,161 @@
+"""A small async client for the Docker Engine API over the rootless socket,
+and the hardened specs of the containers the dispatcher starts.
+
+Every container the city starts is read-only, drops all capabilities, cannot
+gain privileges, runs as a non-root user and has memory and process limits.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import struct
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+API = "v1.44"   # oldest API version the city needs; newer daemons accept it
+USER = "10001:0"
+NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+
+
+class DockerError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"Docker API {status}: {message}")
+        self.status = status
+
+
+class Docker:
+    def __init__(self, socket_path: str = "/var/run/docker.sock", *, transport: httpx.AsyncBaseTransport | None = None):
+        self._client = httpx.AsyncClient(
+            transport=transport or httpx.AsyncHTTPTransport(uds=socket_path),
+            base_url=f"http://docker/{API}",
+            timeout=httpx.Timeout(30.0, read=None),
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def _req(self, method: str, path: str, *, ok=(200, 201, 204), timeout: float | None = 30.0, **kw) -> httpx.Response:
+        r = await self._client.request(method, path, timeout=timeout, **kw)
+        if r.status_code not in ok:
+            try:
+                msg = r.json().get("message", r.text)
+            except ValueError:
+                msg = r.text
+            raise DockerError(r.status_code, str(msg)[:500])
+        return r
+
+    async def ping(self) -> bool:
+        r = await self._client.get("/_ping", timeout=5)
+        return r.status_code == 200
+
+    async def image_exists(self, image: str) -> bool:
+        r = await self._req("GET", f"/images/{image}/json", ok=(200, 404))
+        return r.status_code == 200
+
+    async def create(self, name: str, spec: dict) -> str:
+        r = await self._req("POST", "/containers/create", params={"name": name}, json=spec)
+        return r.json()["Id"]
+
+    async def start(self, cid: str) -> None:
+        await self._req("POST", f"/containers/{cid}/start", ok=(204, 304))
+
+    async def wait(self, cid: str, timeout: float | None = None) -> int:
+        r = await self._req("POST", f"/containers/{cid}/wait", timeout=timeout)
+        return int(r.json().get("StatusCode", -1))
+
+    async def inspect(self, cid: str) -> dict | None:
+        r = await self._req("GET", f"/containers/{cid}/json", ok=(200, 404))
+        return r.json() if r.status_code == 200 else None
+
+    async def kill(self, cid: str) -> None:
+        await self._req("POST", f"/containers/{cid}/kill", ok=(204, 404, 409))
+
+    async def remove(self, cid: str) -> None:
+        await self._req("DELETE", f"/containers/{cid}", params={"force": "true", "v": "true"}, ok=(204, 404, 409))
+
+    async def logs(self, cid: str, tail: int | str = "all") -> tuple[str, str]:
+        """(stdout, stderr) of a container started without a TTY."""
+        r = await self._req("GET", f"/containers/{cid}/logs",
+                            params={"stdout": "true", "stderr": "true", "tail": str(tail)})
+        return demux(r.content)
+
+    async def list(self, label: str, all_: bool = True) -> list[dict]:
+        r = await self._req("GET", "/containers/json",
+                            params={"all": "true" if all_ else "false", "filters": json.dumps({"label": [label]})})
+        return r.json()
+
+    async def network_exists(self, name: str) -> bool:
+        r = await self._req("GET", f"/networks/{name}", ok=(200, 404))
+        return r.status_code == 200
+
+
+def demux(raw: bytes) -> tuple[str, str]:
+    """Split Docker's multiplexed log stream: 8-byte headers (stream, 0, 0, 0, size)."""
+    out, err = bytearray(), bytearray()
+    i = 0
+    while i + 8 <= len(raw) and raw[i] in (0, 1, 2) and raw[i + 1:i + 4] == b"\0\0\0":
+        stream, size = raw[i], struct.unpack(">I", raw[i + 4:i + 8])[0]
+        (err if stream == 2 else out).extend(raw[i + 8:i + 8 + size])
+        i += 8 + size
+    if i == 0:                  # not multiplexed (a TTY container): all stdout
+        out.extend(raw)
+    return out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+# ---------- container specs ----------
+
+@dataclass
+class Mount:
+    source: str          # a host path: the daemon reads it on the VM
+    target: str
+    read_only: bool = False
+
+    def bind(self) -> str:
+        return f"{self.source}:{self.target}:{'ro' if self.read_only else 'rw'}"
+
+
+@dataclass
+class RunSpec:
+    image: str
+    cmd: list[str] | None = None
+    env: dict[str, str] = field(default_factory=dict)
+    mounts: list[Mount] = field(default_factory=list)
+    network: str = "none"             # a full network name, or "none"
+    memory_mb: int = 512
+    pids: int = 256
+    tmpfs_mb: int = 256
+    labels: dict[str, str] = field(default_factory=dict)
+    workdir: str | None = None
+
+    def to_api(self) -> dict[str, Any]:
+        mem = self.memory_mb * 1024 * 1024
+        spec: dict[str, Any] = {
+            "Image": self.image,
+            "User": USER,
+            "Env": [f"{k}={v}" for k, v in sorted(self.env.items())],
+            "Labels": {"city.managed": "1", **self.labels},
+            "AttachStdin": False, "Tty": False, "OpenStdin": False,
+            "HostConfig": {
+                "Binds": [m.bind() for m in self.mounts],
+                "NetworkMode": self.network,
+                "ReadonlyRootfs": True,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges:true"],
+                "Memory": mem,
+                "MemorySwap": mem,            # no swap: the cap is the cap
+                "PidsLimit": self.pids,
+                "Tmpfs": {"/tmp": f"rw,nosuid,nodev,size={self.tmpfs_mb}m,mode=1777"},
+                "Init": True,
+                "Privileged": False,
+                "LogConfig": {"Type": "json-file", "Config": {"max-size": "10m", "max-file": "2"}},
+                "RestartPolicy": {"Name": "no"},
+            },
+        }
+        if self.cmd is not None:
+            spec["Cmd"] = self.cmd
+        if self.workdir:
+            spec["WorkingDir"] = self.workdir
+        return spec

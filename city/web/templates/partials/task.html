@@ -1,0 +1,16 @@
+{% if error %}<p class="error" role="alert">{{ error }}</p>
+{% elif task %}
+<div class="task"{% if task.status in ("pending", "running") %} hx-get="{{ base_path }}/tasks/{{ task.id }}" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
+  {% if task.status in ("pending", "running") %}
+  <p><span class="dot amber"></span> {{ "Waiting for the dispatcher" if task.status == "pending" else "Working" }}…</p>
+  {% elif task.status == "failed" %}
+  <p class="error">{{ task.error }}</p>
+  {% elif task.kind == "check" %}
+  <p><span class="dot idle"></span> Reachable. Default branch: <strong>{{ task.result.default_branch or "unknown" }}</strong>,
+    {{ task.result.branch_count }} branch{{ "es" if task.result.branch_count != 1 }}{% if task.result.branches %}: {{ task.result.branches[:12] | join(", ") }}{% if task.result.branch_count > 12 %}, …{% endif %}{% endif %}.</p>
+  {% else %}
+  <p><span class="dot idle"></span> Done.</p>
+  {% endif %}
+  {% if task.output %}<pre class="log short">{{ task.output }}</pre>{% endif %}
+</div>
+{% endif %}
