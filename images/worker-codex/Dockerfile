@@ -1,6 +1,7 @@
 # Worker image for the codex adapter: the Codex CLI and its code-mode host (a
-# pinned release, each SHA-256 checked), ripgrep, which Codex searches with, and
-# the city's adapter code (standard library only).
+# pinned release, each SHA-256 checked), ripgrep, which Codex searches with, a C
+# toolchain (gcc, make) so jobs can build and check C code, and the city's
+# adapter code (standard library only).
 # Build context: the repo root.   docker compose --profile workers build
 # Pick releases at least 7 days old (the city's cool-down for third-party updates).
 FROM python:3.13-slim AS fetch
@@ -22,7 +23,7 @@ RUN if [ "$TARGETARCH" = "arm64" ]; then SUM="$CODEX_SHA256_ARM64"; HOST="$HOST_
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends git ca-certificates ripgrep \
+ && apt-get install -y --no-install-recommends git ca-certificates ripgrep gcc libc6-dev make \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --gid 0 --home-dir /tmp/home --no-create-home --shell /usr/sbin/nologin worker \
  && mkdir -m 770 /login && chown 10001:0 /login

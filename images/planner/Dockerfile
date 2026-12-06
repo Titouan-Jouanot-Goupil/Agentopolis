@@ -30,10 +30,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DISABLE_ERROR_REPORTING=1 \
     CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
 
-# tmux for the session, git to review and merge job branches. The user is in
+# tmux for the session, git to review and merge job branches, gcc and make to
+# check C code the workers wrote. The user is in
 # group 0, like every city container, to share the socket with the web container.
 RUN apt-get update && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends tmux git ca-certificates less procps \
+ && apt-get install -y --no-install-recommends tmux git ca-certificates less procps gcc libc6-dev make \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --gid 0 --home-dir /home/planner --shell /bin/bash planner \
  && mkdir -p /home/planner /run/planner /etc/claude-code \

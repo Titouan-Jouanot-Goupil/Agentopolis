@@ -26,8 +26,8 @@ Not built yet: saved git credentials and API keys (only public repositories can 
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
-| Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, in `city-worker-codex`) | Coding with a free ChatGPT login |
-| Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
+| Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, gcc and make, in `city-worker-codex`) | Coding with a free ChatGPT login |
+| Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), git, gcc and make, in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
 | Terminal relay | websockets 17 | Uvicorn serves the browser's WebSocket; the proxy reaches ttyd's unix socket |
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
