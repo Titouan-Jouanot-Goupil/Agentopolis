@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from city.config import Settings
+from city.dispatcher import service
 from city.dispatcher.service import WAKE_CHECK, Dispatcher
 
 from .conftest import needs_pg, open_records
@@ -84,12 +85,16 @@ class Phase5Docker(FakeDocker):
         self.env: dict[str, dict] = {}
         self.kill: set[str] = set()
         self.remove_fails = False
+        self.remove_hangs: asyncio.Event | None = None   # Docker itself shutting down
 
     async def remove(self, cid):
         proc = self.procs.get(cid, {}).get("proc")
         if proc is not None and proc.returncode is None:
             proc.kill()
             await proc.wait()
+        if self.remove_hangs is not None:
+            await self.remove_hangs.wait()
+            raise RuntimeError("ReadError: the Docker daemon closed the connection")
         if self.remove_fails:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
 
@@ -367,6 +372,51 @@ def test_a_stop_mid_job_never_fails_the_job(pg_dsn, tmp_path):
             await Dispatcher(settings, records, docker).recover()
             job = await records.job_get(job_id)
             assert (job["status"], job["pause_reason"]) == ("ready", "reboot")
+        finally:
+            await pool.close()
+
+    asyncio.run(body())
+
+
+def test_a_stop_that_outlasts_the_database_ends_quietly(pg_dsn, tmp_path, monkeypatch):
+    """A VM reboot stops Docker too: removing the job's container hung past
+    SHUTDOWN_SECONDS, `city dispatcher` closed the database pool, and the job's own
+    cleanup then queried it ("Task exception was never retrieved ... PoolClosed").
+    A stop's cleanup leaves the database alone; the job stays claimed for recover()."""
+    monkeypatch.setattr(service, "SHUTDOWN_SECONDS", 0.5)
+    settings, fake = setup(tmp_path, {"alpha": "Alpha"})
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        docker = Phase5Docker(fake)
+        d = Dispatcher(settings, records, docker)
+        try:
+            pid = await start_city(records, d, tmp_path)
+            docker.env = {"alpha": {"FAKE_MODE": "slow"}}
+            job_id = await records.job_create(pid, "Greet", "Write GREETING.md", capability="cheap")
+            stop = asyncio.Event()
+            runner = asyncio.create_task(d.run(stop))
+            for _ in range(200):
+                if any(p.get("proc") and p["spec"]["Labels"].get("city.role") == "job" for p in docker.procs.values()):
+                    break
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.5)
+            task = d.jobs[job_id]
+            release = asyncio.Event()
+            docker.remove_hangs = release
+            stop.set()
+            await asyncio.wait_for(runner, 15)
+            assert not task.done()                      # still removing its container
+        finally:
+            await pool.close()                          # what `city dispatcher` does next
+        release.set()
+        await asyncio.wait([task], timeout=10)
+        assert task.done() and task.exception() is None
+
+        records, pool = await open_records(pg_dsn)
+        try:
+            job = await records.job_get(job_id)
+            assert job["status"] == "claimed" and job["last_error"] is None
         finally:
             await pool.close()
 

@@ -490,9 +490,13 @@ class Dispatcher:
         finally:
             self.jobs.pop(job_id, None)
             self.job_worker.pop(job_id, None)
-            w = next((x for x in await self.records.workers_list() if x["id"] == worker["id"]), None)
-            if w:
-                await self.refresh_worker_state(w)
+            # During a stop the database may be closed already: a reboot stops Docker
+            # too, and removing the container can outlast SHUTDOWN_SECONDS. The next
+            # start's recover() sets the worker's state right.
+            if not self.stopping:
+                w = next((x for x in await self.records.workers_list() if x["id"] == worker["id"]), None)
+                if w:
+                    await self.refresh_worker_state(w)
             self.wake.set()
 
     async def _run_job(self, job: dict, worker: dict) -> None:
