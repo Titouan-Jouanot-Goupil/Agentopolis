@@ -26,6 +26,7 @@ from city.auth.sessions import SessionManager
 from city.auth.throttle import Throttle
 from city.config import Settings
 from city.store import Store
+from city.version import version_text
 from city.web import pages
 
 log = logging.getLogger("city.web")
@@ -92,6 +93,7 @@ def create_app(
     inner.state.csrf = PreSessionCsrf(session_key)
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
+    templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
     templates.env.filters["dt"] = pages.fmt_dt
     templates.env.filters["ago"] = pages.fmt_ago
     templates.env.filters["plain"] = pages.plain

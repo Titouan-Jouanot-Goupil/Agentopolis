@@ -3,6 +3,7 @@
     loop:
       reload worker files that changed (at once on NOTIFY 'workers')
       return jobs with expired leases to ready
+      wake sleeping workers whose quota reset has come (after back-off: a test request first)
       run the git tasks the website asked for (check, clone, init)
       run the worker tasks the website asked for (test, login, logout)
       for each idle or working worker with free slots:
@@ -10,6 +11,16 @@
           claim the next ready job matching its capabilities (SKIP LOCKED)
           if a job: prepare its workspace, start a container from the worker's image
       wait for NOTIFY city_dispatch, or 5 seconds
+
+When a run ends:
+- a report: in review; a report with outcome "quota": the worker sleeps until its
+  reset (city.dispatcher.quota) and the job, its work committed, goes back to
+  ready for any worker with one more handoff;
+- killed from outside (exit 137 or 143, no report): back to ready, the same
+  workspace, unless it was the third time in a row;
+- a time limit, out of memory or any other exit without a report: failed.
+After a restart, recover() removes leftover containers and returns claimed jobs
+to ready.
 
 Git work runs in short-lived containers (city.projects.gittask), never in this
 process, which holds the Docker socket. Files written by jobs are read with
@@ -33,6 +44,7 @@ from pathlib import Path
 from city.adapters.common import strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
+from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.records import CHANNEL, Records
 from city.workers.files import cap_status, file_status, scan
@@ -47,6 +59,10 @@ MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300}
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
+WAKE_CHECK = "dispatcher: wake-up check"      # requested_by of the test sent after a quota back-off
+KILLED_CODES = (137, 143)                       # SIGKILL, SIGTERM: stopped from outside
+MAX_INTERRUPTIONS = 3                           # killed that many times in a row: failed
+SHUTDOWN_SECONDS = 6                            # how long a stop waits for the runs' cleanup
 LOGIN_DIR = "/login"
 _SECRET_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)?|\b(sk|rk)-[A-Za-z0-9_-]{16,}")
 
@@ -118,6 +134,17 @@ def write_file_safely(directory: Path, name: str, data: bytes) -> None:
         os.close(dfd)
 
 
+def remove_file_safely(directory: Path, name: str) -> None:
+    """Remove directory/name (a planted symlink is removed itself, never its target)."""
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.unlink(name, dir_fd=dfd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(dfd)
+
+
 def read_file_safely(directory: Path, name: str, max_bytes: int) -> bytes | None:
     """A regular file only, no symlink, at most max_bytes; None if absent or refused."""
     try:
@@ -161,6 +188,12 @@ def clean_report(raw: bytes | None) -> dict | None:
             out[k] = data[k]
     if isinstance(data.get("questions"), list):
         out["questions"] = [str(q)[:1000] for q in data["questions"][:20]]
+    if data.get("quota") is True:
+        out["quota"] = True
+        reset = parse_utc(data.get("resets_at"))
+        out["resets_at"] = reset.isoformat(timespec="seconds") if reset else None
+        if isinstance(data.get("quota_message"), str):
+            out["quota_message"] = data["quota_message"][:500]
     return out
 
 
@@ -182,6 +215,7 @@ class Dispatcher:
         self._force_sync = False
         self._warned: set[str] = set()
         self._images_seen: dict[str, float] = {}         # image -> when it was last found
+        self.stopping = False                            # shutting down: interrupted runs are not failures
         self.projects_root = Path(settings.projects_dir)
 
     def net(self, name: str) -> str:
@@ -237,11 +271,19 @@ class Dispatcher:
                 waiter.cancel()
                 stopper.cancel()
         finally:
+            # A stop (docker compose restart, a reboot) cancels the runs and waits a
+            # little for their cleanup, while the Docker client and the database are
+            # still open. A cancelled job stays claimed: recover() at the next start
+            # returns it to ready. Docker gives the container 10 s before SIGKILL.
+            self.stopping = True
             for t in (listener, sampler):
                 if t:
                     t.cancel()
-            for t in list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values()):
+            running = list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
+            for t in running:
                 t.cancel()
+            if running:
+                await asyncio.wait(running, timeout=SHUTDOWN_SECONDS)
 
     async def sample_stats(self) -> None:
         """The Status page's numbers, every minute. Never stops the dispatcher."""
@@ -282,6 +324,7 @@ class Dispatcher:
         for job_id in await self.records.jobs_requeue_expired():
             if job_id not in self.jobs:
                 log.info("job %s: lease expired, back to ready", job_id)
+        await self.wake_workers()
         await self.start_git_tasks()
         await self.start_worker_tasks()
         await self.start_jobs()
@@ -434,8 +477,14 @@ class Dispatcher:
         try:
             await self._run_job(job, worker)
         except asyncio.CancelledError:
+            if self.stopping:
+                log.info("job %s: interrupted by the dispatcher's stop; it returns to ready at the next start", job_id)
+                return
             raise
         except Exception as exc:  # noqa: BLE001
+            if self.stopping:          # not the job's fault: leave it claimed for recover()
+                log.info("job %s: interrupted by the dispatcher's stop (%s)", job_id, type(exc).__name__)
+                return
             log.exception("job %s: dispatcher error", job_id)
             await self.records.job_finish(job_id, "failed", error=f"dispatcher error: {type(exc).__name__}: {exc}"[:2000])
         finally:
@@ -475,8 +524,12 @@ class Dispatcher:
             "context": job["context"], "done_criteria": job["done_criteria"], "capability": job["capability"],
             "branch": branch, "base_commit": base, "attempt": job["attempts"],
             "handoff_count": job["handoff_count"], "planner_feedback": job.get("planner_feedback"),
+            "resumed_from": job.get("resumed_from"),
         }
         write_file_safely(logs_dir, "job.json", json.dumps(task, indent=2).encode())
+        # The last run's report (kept in the database) must not pass for this run's
+        # if this container dies before it writes one.
+        remove_file_safely(logs_dir, "report.json")
 
         # 2. The job container.
         minutes = int(cfg.get("limits", {}).get("job_minutes", 60))
@@ -505,9 +558,12 @@ class Dispatcher:
             code, timed_out, cancelled = await self.watch(job_id, cid, minutes)
             info = await self.docker.inspect(cid) or {}
             oom = bool(info.get("State", {}).get("OOMKilled"))
-            stdout, stderr = await self.docker.logs(cid, tail=LOG_TAIL_LINES * 2)
+            try:
+                stdout, stderr = await self.docker.logs(cid, tail=LOG_TAIL_LINES * 2)
+            except DockerError:                  # removed from outside (docker rm -f): its log is gone
+                stdout, stderr = "", "(the container was removed before its log could be read)"
         finally:
-            await self.docker.remove(cid)
+            await self.remove_quietly(cid)
         log_tail = tail_lines(stdout + ("\n" + stderr if stderr.strip() else ""))
 
         # 3. The report, and the branch brought back into the main repository.
@@ -523,7 +579,11 @@ class Dispatcher:
             await self.records.job_renew_lease(job_id, log_tail)
             await self.records.event(job_id, worker["id"], "stopped", {"reason": "cancelled"})
             return
+        if report is not None and report.get("quota") and not timed_out:
+            await self.quota_hit(job_id, worker, report, log_tail, verified)
+            return
         if report is not None and not timed_out:
+            await self.records.worker_quota_ok(worker["id"])
             report.update({"exit_code": code, "oom_killed": oom, "verified": verified})
             await self.records.job_finish(job_id, "in_review", report=report, log_tail=log_tail)
             await self.records.event(job_id, worker["id"], "report", {
@@ -531,6 +591,9 @@ class Dispatcher:
                 "commits": (verified or {}).get("commits"), "files": len((verified or {}).get("files") or []),
             })
             log.info("job %s: report written (%s), in review", job_id, report.get("outcome"))
+            return
+        if report is None and not timed_out and not oom and code in KILLED_CODES:
+            await self.job_killed(job_id, worker, code, log_tail)
             return
         if timed_out:
             error = f"stopped after its {minutes}-minute time limit"
@@ -543,6 +606,93 @@ class Dispatcher:
         await self.records.event(job_id, worker["id"], "failed", {"error": error, "exit_code": code})
         log.info("job %s failed: %s", job_id, error)
 
+    async def remove_quietly(self, cid: str) -> None:
+        """Remove a container in a cleanup step: a failure (the Docker client closing
+        during a stop) is logged, and never hides why the step ended. A container
+        left behind is removed by recover() at the next start."""
+        try:
+            await self.docker.remove(cid)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not remove container %s: %s: %s", cid[:12], type(exc).__name__, exc)
+
+    async def quota_hit(self, job_id: int, worker: dict, report: dict, log_tail: str, verified: dict | None) -> None:
+        """The worker sleeps until its quota resets; the job, its work committed by the
+        adapter, goes back to ready for any other worker at once."""
+        now = datetime.now(UTC)
+        fresh = await self.records.worker_get(worker["id"]) or worker
+        until, source = wake_time(report, (worker.get("config") or {}).get("limits") or {},
+                                  fresh.get("quota_hits") or 0, now)
+        note = f"quota reached: sleeping until {until:%Y-%m-%d %H:%M} UTC ({SOURCES[source]})"
+        await self.records.worker_sleep(worker["id"], until, source == "backoff", note)
+        await self.records.job_handoff(job_id, "quota", f"{worker['slug']}: {note}", log_tail)
+        await self.records.event(job_id, worker["id"], "quota_hit", {
+            "until": until.isoformat(timespec="seconds"), "source": source,
+            "message": report.get("quota_message") or "", "commits": (verified or {}).get("commits"),
+        })
+        log.info("job %s: %s hit its quota; it sleeps until %s (%s), the job is back to ready",
+                 job_id, worker["slug"], until.isoformat(timespec="minutes"), source)
+
+    async def job_killed(self, job_id: int, worker: dict, code: int, log_tail: str) -> None:
+        """Stopped from outside (docker kill, the host's OOM killer, a daemon restart):
+        the job is not at fault, so it runs again in the same workspace."""
+        status = await self.records.job_interrupted(
+            job_id,
+            f"its container was stopped from outside (exit {code}) before it wrote a report: back to ready",
+            f"its container was stopped from outside {MAX_INTERRUPTIONS} times in a row (last exit {code})",
+            MAX_INTERRUPTIONS, log_tail)
+        if status == "ready":
+            await self.records.event(job_id, worker["id"], "requeued", {"reason": "killed", "exit_code": code})
+            log.info("job %s: container killed (exit %s), back to ready", job_id, code)
+        elif status == "failed":
+            await self.records.event(job_id, worker["id"], "failed", {
+                "error": f"killed {MAX_INTERRUPTIONS} times in a row", "exit_code": code})
+            log.info("job %s failed: its container was killed %s times in a row", job_id, MAX_INTERRUPTIONS)
+
+    # ----- sleeping workers -----
+
+    async def wake_workers(self) -> None:
+        """Sleeping workers whose time has come: a known reset time wakes them; after a
+        back-off they first send one tiny test request (a wake-up check)."""
+        for w in await self.records.workers_due():
+            if not w["wake_check"]:
+                if await self.records.worker_wake(w["id"], quota_ok=False):
+                    await self.records.event(None, w["id"], "awake", {"reason": "quota reset time reached"})
+                    log.info("worker %s: its quota reset time has come, it takes jobs again", w["slug"])
+                continue
+            latest = await self.records.wtask_latest(w["id"], ("test",))
+            if latest and latest["status"] in ("pending", "running"):
+                continue                                   # a test is on its way: its result decides
+            if not self.memory_ok():
+                continue
+            await self.records.wtask_create(w["id"], "test", WAKE_CHECK)
+            log.info("worker %s: back-off over, sending a test request before it takes jobs again", w["slug"])
+
+    async def after_test(self, task: dict) -> None:
+        """A test of a sleeping worker. Passed: awake. A quota error: sleep again, with the
+        next back-off. Failed otherwise (a wake-up check only): awake, so the problem
+        shows on its next job instead of hiding behind a sleep."""
+        t = await self.records.wtask_get(task["id"])
+        w = await self.records.worker_get(task["worker_id"])
+        if not t or not w or w["status"] != "sleeping":
+            return
+        result = t.get("result") or {}
+        wake_check = task.get("requested_by") == WAKE_CHECK
+        if t["status"] == "done":
+            await self.records.worker_wake(w["id"], quota_ok=True)
+            await self.records.event(None, w["id"], "awake", {"reason": "a test request went through"})
+            log.info("worker %s: test passed, it takes jobs again", w["slug"])
+        elif result.get("quota") and t["status"] == "failed":
+            now = datetime.now(UTC)
+            until, source = wake_time(result, (w.get("config") or {}).get("limits") or {}, w["quota_hits"], now)
+            note = f"quota still reached: sleeping until {until:%Y-%m-%d %H:%M} UTC ({SOURCES[source]})"
+            await self.records.worker_sleep(w["id"], until, source == "backoff", note)
+            log.info("worker %s: %s", w["slug"], note)
+        elif wake_check:
+            await self.records.worker_wake(w["id"], quota_ok=False)
+            await self.records.event(None, w["id"], "awake", {"reason": "the wake-up check failed: "
+                                                                        + str(t.get("error") or "")[:300]})
+            log.warning("worker %s: wake-up check failed (%s); awake anyway", w["slug"], t.get("error"))
+
     async def watch(self, job_id: int, cid: str, minutes: int) -> tuple[int, bool, bool]:
         """Wait for the container; renew the lease and save the log tail every 15 s.
         Returns (exit code, timed out, cancelled)."""
@@ -553,7 +703,13 @@ class Dispatcher:
             while True:
                 done, _ = await asyncio.wait({waiter}, timeout=15)
                 if done:
-                    return waiter.result(), timed_out, cancelled
+                    try:
+                        return waiter.result(), timed_out, cancelled
+                    except DockerError as exc:
+                        if exc.status != 404:
+                            raise
+                        log.info("job %s: its container was removed from outside", job_id)
+                        return 137, timed_out, cancelled        # as killed: the job runs again
                 try:
                     out, err = await self.docker.logs(cid, tail=60)
                     status = await self.records.job_renew_lease(job_id, tail_lines(out + err, 60))
@@ -591,6 +747,12 @@ class Dispatcher:
             await self.records.wtask_finish(tid, False, "", None, f"{type(exc).__name__}: {exc}"[:1000])
         finally:
             self.worker_tasks.pop(tid, None)
+        if task["kind"] == "test":
+            try:
+                await self.after_test(task)
+            except Exception:  # noqa: BLE001 - the next wake-up check tries again
+                log.exception("worker task %s: could not update the sleeping worker", tid)
+            self.wake.set()
 
     async def _run_worker_task(self, task: dict) -> None:
         tid, kind = task["id"], task["kind"]

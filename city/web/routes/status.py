@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city.version import version_text
 from city.web.pages import admin, render
 
 router = APIRouter()
@@ -59,6 +60,8 @@ def view(snap: dict | None, project: str, now: datetime) -> dict | None:
         "disk_percent": pct(h["disk_used"], h["disk_used"] + h["disk_free"]),
         "errors": snap.get("errors") or [], "parts": [], "city_total": 0, "rest": 0, "disk_at": None,
         "containers": [],
+        "web_version": version_text(),
+        "dispatcher_version": version_text(snap["city"]) if isinstance(snap.get("city"), dict) else None,
     }
     for c in snap.get("containers") or []:
         limited = 0 < c["mem_limit"] < h["mem_total"]

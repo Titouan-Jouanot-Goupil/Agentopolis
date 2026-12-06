@@ -21,6 +21,8 @@ You run in the `planner` container. The admin talks to you through the website t
 
    A job starts once its dependencies are accepted. Its workspace starts from `<project>/repo`'s default branch, your merges included, and the city merges in the branches of the jobs it depends on that are not merged yet. So dependent jobs can go in the same batch.
 2. Workers run the jobs in containers while nobody watches. They are other models, often small free ones. They cannot ask you questions in the middle of a job, so write everything they need into the job.
+
+   A worker that runs out of quota sleeps until its reset, and its job, with the commits so far, goes back to `ready` by itself (`pause_reason` quota, one more `handoff_count`): another worker continues it. A job whose container was killed, or that was running during a restart, also comes back by itself. Nothing to do for you. Split a job whose `handoff_count` passes 5.
 3. Review the jobs in review:
    - list them with `list_jobs(status="in_review")`;
    - read each one with `get_report`;

@@ -1,4 +1,4 @@
-.git
+# .git stays in the context: the main Dockerfile reads the commit in a build stage.
 .venv
 .env
 settings.toml

@@ -12,9 +12,12 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 2 | Tables, the `SKIP LOCKED` claim, the dispatcher starting one container per job, the local-model worker (Aider + Ollama), the Projects and Jobs pages with cloning from a URL | Built |
 | 3 | Workers page (cards, Add worker form with a live preview, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
 | 4 | The planner container (Claude Code in tmux, ttyd on a unix socket), the website terminal, the city MCP server and the planner's API, `CLAUDE.md`, clone approval, Accept | Built |
-| 5 to 10 | Leases and quotas, handoffs, security service, tester, city map, first project | Not started |
+| 5 | Quotas (workers sleep until their reset, the job goes to another worker at once), killed containers and restarts that never lose a job, the planner reopening its last conversation, the city's version on the website | Built |
+| 6 to 10 | Handoffs, security service, tester, city map, first project | Not started |
 
-Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), quota detection and sleeping workers (phase 5: adapters already recognise quota errors in their reports), handoffs between workers (phase 6; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
+Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), written handoffs between workers (phase 6: today the next worker gets the committed work and a note to check it; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
+
+The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
 
 ## Technologies
 
@@ -38,7 +41,8 @@ Not built yet: saved git credentials and API keys (only public repositories can 
 
 ```
 pyproject.toml          package "city"; console script `city`
-Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers
+Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers;
+                        a build stage reads the commit from .git into /app/build.json (only that file reaches the image)
 compose.yaml            db, web, dispatcher, ollama, planner (+ worker-aider, worker-codex: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
@@ -47,9 +51,10 @@ city/
   store.py              admin and session storage interface (PgStore in db.py, an in-memory one in tests)
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
+  version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,status,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), stats.py (the Status page's numbers)
+  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, aider.py, codex.py
@@ -189,14 +194,29 @@ Job statuses: `ready`, `claimed` (a container runs it), `in_review` (a report is
 
 The `dispatcher` service claims jobs and starts containers. It is the only service with the Docker socket; it has no internet access itself.
 
-1. Every 5 seconds, or at once on `NOTIFY city_dispatch` (a new job, a project started, a git task): reload worker files that changed, return jobs whose lease expired to `ready`, run pending git tasks, then for each idle or working worker with a free slot, claim a job.
+1. Every 5 seconds, or at once on `NOTIFY city_dispatch` (a new job, a project started, a git task): reload worker files that changed, return jobs whose lease expired to `ready`, wake sleeping workers whose time has come, run pending git tasks, then for each idle or working worker with a free slot, claim a job.
 2. **Claim:** one transaction, `SELECT … FOR UPDATE SKIP LOCKED`, on the highest-priority then oldest `ready` or `retry` job whose project is active, whose dependencies are all accepted and whose capability the worker has. It gets a 10-minute lease, renewed every 15 seconds while its container runs. A job starts only if `max_running` and the worker's `max_running` allow it and the VM has the memory.
 3. **Workspace:** a git container fetches the remote, then makes `work/<id>` a full copy of `repo` (no hardlinks, so a job can never change the main repository's objects) on branch `job/<id>-<slug>`, with no remote. A later attempt reuses the workspace.
    - **Start point:** `repo`'s own default branch, where the planner merges accepted jobs, even when nothing was pushed. Only if the remote moved ahead and the local branch has no commits of its own does the job start from the remote's latest commit.
    - **Dependencies:** the branches of the jobs it depends on (all accepted) that the start point lacks are merged into the workspace, because the planner may accept a job before merging it. Their work is in the job's base, and the job's own diff starts after them (`base_commit`). The job's events show "dependencies merged". If they conflict, the job fails with the reason: merge them in `repo` by hand, then retry.
 4. **Job container:** from the worker's image, as user 10001, read-only, all capabilities dropped, `no-new-privileges`, a memory cap without swap, 256 processes, `/tmp` as tmpfs, and only two mounts: `work/<id>` on `/work` and `logs/<id>` on `/logs`. Network: the worker file's `network` (`models` reaches only Ollama, with no internet). It never sees the database or the Docker socket.
-5. **End:** the dispatcher reads `report.json` (no symlinks, at most 256 KiB, known fields only), then a git container fetches the job's branch from the workspace into `repo` and measures it (commits, files, lines). The job goes to `in_review` with the report, or to `failed` with the reason.
-6. **After a restart** (or a reboot): leftover containers are removed, claimed jobs return to `ready` with `pause_reason = reboot`, interrupted git tasks fail and their project can be cloned again.
+5. **End:** the dispatcher reads `report.json` (no symlinks, at most 256 KiB, known fields only; the previous run's file is deleted before each start, so it can never pass for this run's), then a git container fetches the job's branch from the workspace into `repo` and measures it (commits, files, lines). Then:
+   - a report: `in_review`;
+   - a report with outcome `quota`: the worker sleeps and the job goes back to `ready` for any worker (below);
+   - **killed from outside** with no report (exit 137 or 143: `docker kill`, a removed container, the host's OOM killer, a Docker restart): back to `ready` with `pause_reason = killed`, same attempt, same workspace. The third kill in a row fails the job instead of looping; Retry starts the count again;
+   - a time limit, out of memory (the container's own cap) or any other exit without a report: `failed` with the reason.
+6. **After a restart** (or a reboot): leftover containers are removed, claimed jobs return to `ready` with `pause_reason = reboot`, interrupted git tasks fail and their project can be cloned again. Sleeping workers keep their wake-up time; those whose time has passed wake on the first round. With `restart: unless-stopped` and the rootless daemon started at boot, a reboot needs nobody.
+
+A job paused this way (`quota`, `killed`, `reboot`, `lease_expired`) keeps its attempt number, and its next run's `job.json` says `resumed_from`. The prompt then tells the worker that an earlier run stopped, to read `git log <base>..HEAD` and `git status` first, and to finish without redoing the done steps.
+
+**Quotas and sleeping workers.** The adapters read the CLI's own message: Codex's "You've hit your usage limit" (at any exit code), litellm's `RateLimitError` from Aider (which may still exit 0), or a generic rate-limit line when the CLI failed. They commit the work so far and write outcome `quota` with `resets_at` when the message gives a time ("Try again at 3:12 PM", "Try again at Dec 9th, 2026 3:12 PM", "try again in 4 days 2 hours", "retry in 37s", `Retry-After`, `retryDelay`; times without a zone are UTC, as in the containers). The dispatcher then:
+1. puts the worker to sleep (`sleeping`, `available_at = resets_at`) until, in this order: the time in the error (at least 1 minute, at most 8 days); the next daily reset when its file says `[limits] reset = "daily"` (at `reset_time`, UTC, 00:00 by default); otherwise a back-off of 15, 30, 60, then 120 minutes, counted by quota errors in a row (`quota_hits`);
+2. returns the job to `ready` with `pause_reason = quota`, the same attempt and one more `handoff_count`, so any other worker takes it at once, with the commits;
+3. at the time, wakes the worker. After a back-off it first sends one test request (a **wake-up check**): if it passes, the worker is awake and the back-off starts over; another quota error means the next back-off step; any other failure wakes it anyway, so the problem shows on its next job. No job spends a handoff on a quota that has not reset.
+
+A passing Test from the Workers page wakes a sleeping worker early. A quota never switches a worker to a paid path: it only sleeps.
+
+**The Status page** also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
 
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher.
 
@@ -223,6 +243,7 @@ How the terminal reaches you:
 - Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
 - Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.
 - After `exit` in the shell that follows Claude Code, the next visit starts a new session.
+- **After a restart** (a reboot, a new image), the first session runs `claude --continue`, which reopens the last conversation in `/srv/city/projects` (when there is one; otherwise a new one starts). `/clear` starts a new conversation.
 - **Text size:** small, medium or large at the top of the page (`/city/planner?text=small`). Phones get small by default, for a few more columns. ttyd reads its `fontSize` from its own URL, so no script is involved. "Own tab" opens the terminal alone, which on a phone gives it the whole screen.
 - The website logs every terminal opened, refused (with the reason: wrong origin, no session) or closed (by the browser, by ttyd, or because the session ended), in `docker compose logs web`.
 
@@ -249,11 +270,15 @@ edit_format = "whole"
 
 [limits]
 job_minutes = 45                   # the container is stopped after this
+reset       = "backoff"            # after a quota error with no time in it: from_error | daily | backoff
+# reset_time = "07:00"             # with reset = "daily": when the quota resets, UTC
 ```
+
+The time in a quota error always wins; `daily` suits providers with a daily quota (most free API tiers); `from_error` and `backoff` both fall back to the back-off.
 
 ### The Workers page
 
-- **Cards:** each worker's state (a dot and a word: working on job N, idle, sleeping until, disabled, locked, error), its cost badge, capabilities, jobs running, last Test and, for Codex, whether it is signed in. Refreshed every 3 seconds.
+- **Cards:** each worker's state (a dot and a word: working on job N, idle, sleeping until, disabled, locked, error), its cost badge, capabilities, jobs running, last Test and, for Codex, whether it is signed in. Refreshed every 3 seconds. A sleeping worker's page says why and until when (UTC), and when its quota resets.
 - **Add a worker:** pick Aider or Codex, fill the form. Before you save, a preview shows the exact file, its badge and the state it will get (for example "Locked" for a Paid worker). The file is written atomically, mode 660; an existing file is never replaced.
 - **Test:** the dispatcher starts the worker's image once, with no project folder. It checks the CLI starts, the login, the model and the quota. Aider workers are asked "What is 17 + 25?". Codex workers must read a random code from a file with a shell command, with the worker's own sandbox setting, as a job would: a plain question passed even when every command failed (for example without `codex-code-mode-host` in the image). The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
 - **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
@@ -268,7 +293,7 @@ Test and login run as `worker_tasks`, like git tasks: the website files one, the
 | Class | Badge | What the city does |
 |---|---|---|
 | `free` | Free (green) | Runs normally |
-| `included` | Included in Pro (blue) | Runs; sleeps when the allowance is used up (phase 5) |
+| `included` | Included in Pro (blue) | Runs; sleeps when the allowance is used up |
 | `paid` | Paid (red) | Refused unless all three locks are open |
 
 A file with no `[cost] class`, or one the city does not know, or that is not valid TOML, is treated as **paid**. The badge shows on the worker's card, in the Add worker preview and on every job the worker touched.
@@ -283,7 +308,7 @@ Aider reports its cost in USD; the city records the same number of euros, which 
 
 ### Adapters
 
-The adapter (`python -m city.adapters`, the entry point of every worker image) has three modes. **run** (a job) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`), exit code, duration, commits, files with line counts, the CLI's summary, and its cost when it reports one. **test** and **login** print one `CITY-RESULT {json}` or `CITY-ERROR` line for the dispatcher.
+The adapter (`python -m city.adapters`, the entry point of every worker image) has three modes. **run** (a job) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`, `quota` with `resets_at`), exit code, duration, commits, files with line counts, the CLI's summary, and its cost when it reports one. **test** and **login** print one `CITY-RESULT {json}` or `CITY-ERROR` line for the dispatcher.
 
 Every adapter refuses to start when a key that would bill an API is set: `ANTHROPIC_API_KEY` for claude; `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for codex.
 
@@ -360,6 +385,9 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_stats.py` and `test_status_pg.py`: the Status page's collector against a fake `/proc` and a fake Docker API (CPU and container rates from two readings, file cache left out, disk every 10 minutes, errors kept), its view (labels, parts, stale), and the page against PostgreSQL.
 - `test_planner.py`: the city MCP server over real stdio against a fake API (handshake, tool list, every tool's request and token, argument checks, errors, handoffs), and the planner entrypoint (API keys and `apiKeyHelper` refused, notes written once, ttyd only on the socket, health).
 - `test_phase4_pg.py`: the planner API (token required, clone requests that wait for approval, empty projects, batches with `#n` dependencies, bad batches refused whole, accept, retry, split with dependents rewired, workers), Approve and Reject, Accept on the Jobs page, and the Planner page's proxy to a fake ttyd on a unix socket (session, origin, CSP, WebSocket relay).
+- `test_phase5.py`: reading reset times from quota messages (Codex's clock times and dates, durations such as "7m12.5s", `Retry-After`, ISO times; none from "Try again later" or Aider's own short retries), which lines count as a quota stop, wake time (error, daily, back-off steps, bounds), quota fields in reports, the pickup note in the prompt, worker file `reset` and `reset_time`, the planner's `--continue`, and the version.
+- `test_phase5_pg.py`: the Done-when drills against PostgreSQL with a fake Docker running the real adapter: a quota stop hands the job and its commit to the other worker, which finishes it, while the first sleeps until the reset in the message; a quota with no time backs off, then wake-up checks decide (no job spent); a killed container goes back to ready, an old report does not count, the third kill fails the job; a sleeping worker stays asleep across file reloads and restarts.
+- `test_status_pg.py` also checks the version (signed-in pages and the Status page only, a dispatcher on another version flagged) and the favicon files.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
@@ -385,4 +413,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - The Planner page says "The planner is not running": `docker compose up -d --build planner`, then `docker compose logs planner`. "refusing to start, this could bill an API" names the variable or setting to remove.
 - `bind source path does not exist: /srv/city/secrets/planner_token`: run `./ops/make-secrets.sh` (phase 4 added that secret).
 - The planner's tools answer "a valid planner token is required": the token changed; `docker compose restart web planner`.
+- A worker is "Sleeping until …": it hit its quota (its page shows the message's time or the back-off). Its jobs went back to Ready for the other workers. Nothing to do: it wakes by itself. A passing Test wakes it early.
+- A job is back in Ready with "killed" after a container was stopped by hand or by the host: it runs again by itself. A job that keeps getting killed (3 times in a row) fails: check `docker compose logs dispatcher` and the VM's memory (Status page).
+- The Status page says the dispatcher's version differs from the website's: `docker compose up -d dispatcher` (it runs the same `city-app` image).
 - The terminal shows "Press ⏎ to Reconnect": `docker compose logs web | grep "planner terminal"` says whether the website refused it, and why. If nothing is logged at that moment, the browser's connection never reached the city: try a private window, or another browser or network (an extension, a proxy or a VPN can block WebSockets).

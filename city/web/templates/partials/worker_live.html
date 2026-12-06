@@ -1,7 +1,8 @@
 <div hx-get="{{ base_path }}/workers/{{ slug }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
 {% if w %}
   <p class="state">{% include "partials/worker_state.html" %}{% if waiting %} <span class="muted">· reloading its file…</span>{% endif %}</p>
-  {% if w.last_error %}<p class="{{ 'muted' if w.status == 'locked' else 'error' }}">{{ w.last_error }}</p>{% endif %}
+  {% if w.last_error %}<p class="{{ 'muted' if w.status in ('locked', 'sleeping') else 'error' }}">{{ w.last_error }}</p>{% endif %}
+  {% if w.status == "sleeping" %}<p class="muted small">It takes no job until then; its job went back to Ready for the other workers. A passing Test wakes it early.</p>{% endif %}
   <dl class="facts">
     <dt>Cost</dt><dd>{% include "partials/cost.html" %} {% if w.config.cost.note %}<span class="muted">{{ w.config.cost.note }}</span>{% endif %}{% if w.cost_class == "paid" %} <span class="muted">cap {{ w.config.cost.monthly_cap_eur or "none" }} EUR a month</span>{% endif %}</dd>
     <dt>Runs</dt><dd>{{ w.adapter }} in <code>{{ w.image }}</code>{% if w.config.model.name %}, model <code>{{ w.config.model.name }}</code>{% endif %}{% if w.config.options.sandbox %}, sandbox {{ w.config.options.sandbox }}{% endif %}</dd>

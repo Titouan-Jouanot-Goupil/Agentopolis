@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import threading
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -262,7 +263,10 @@ def test_codex_job_options_quota_and_missing_login(job_dirs, codex):  # noqa: F8
     run_job(work, logs, {**env, "CITY_OPTIONS": '{"sandbox": "codex"}', "CITY_MODEL": "gpt-5-codex",
                          "FAKE_QUOTA": "1"})
     report = json.loads((logs / "report.json").read_text())
-    assert report["outcome"] == "error" and "usage limit" in report["error"] and report["quota"] == "yes"
+    assert report["outcome"] == "quota" and "usage limit" in report["error"] and report["quota"] is True
+    assert report["resets_at"] and "hit your usage limit" in report["quota_message"]
+    reset = datetime.fromisoformat(report["resets_at"])
+    assert timedelta(hours=2, minutes=59) < reset - datetime.now(UTC) <= timedelta(hours=3)
     args = calls(login)[-1]
     assert args[args.index("--sandbox") + 1] == "workspace-write" and args[args.index("--model") + 1] == "gpt-5-codex"
     fake_key = {"OPENAI_API_KEY": "x"}

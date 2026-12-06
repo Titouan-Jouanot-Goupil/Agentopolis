@@ -2,7 +2,9 @@
 
 run (the default): reads $CITY_ADAPTER, runs that adapter on /work, and always
 tries to leave a report in /logs. Exit 0 when the report is written, 1 when
-even that failed.
+even that failed. A quota stop is outcome "quota" with "resets_at" (UTC, or
+null when the CLI gave no time): the dispatcher puts the worker to sleep and
+gives the job, with its commits, to another worker.
 
 test: a tiny request that checks the login, the model and the quota, in a
 scratch folder: "what is 17 + 25?" for aider; for codex, reading a random code
@@ -71,7 +73,11 @@ def run_job(name: str, worker: str) -> int:
         common.commit_leftovers(job["id"])
         report.update(common.diff_summary(job.get("base_commit")))
         changed = bool(report.get("commits")) or bool(report.get("files"))
-        if code == 124:
+        if report.get("quota"):
+            # The work so far is committed: the dispatcher hands the job to another worker.
+            report["outcome"] = "quota"
+            progress(f"quota reached; it resets at {report.get('resets_at') or 'an unknown time'}")
+        elif code == 124:
             report["outcome"] = "timeout"
         elif code != 0:
             report["outcome"] = "error"

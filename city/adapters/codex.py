@@ -29,7 +29,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from city.adapters.common import AdapterError, LOGS, build_prompt, progress, run_streaming
+from city.adapters.common import AdapterError, LOGS, build_prompt, progress, quota_fields, run_streaming
 
 CODEX = shlex.split(os.environ.get("CITY_CODEX_BIN") or shutil.which("codex") or "/usr/local/bin/codex")
 
@@ -47,6 +47,10 @@ enabled = false
 persistence = "none"
 """
 
+# Codex 0.172.0 says "You’ve hit your usage limit." (curly apostrophe), then
+# " Try again at 3:12 PM." or " Try again at Dec 7th, 2026 3:12 PM." (container time, UTC)
+# when it knows the reset, or " Try again later." when it does not.
+USAGE_LIMIT_RE = re.compile(r"you['’]?ve hit your usage limit", re.I)
 QUOTA_RE = re.compile(r"(usage limit|rate limit|quota|429|too many requests|try again (in|at))", re.I)
 
 
@@ -123,9 +127,9 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
         answer = ""
     if answer:
         extra["summary"] = answer[-8000:]
-    if code not in (0, 124) and any(QUOTA_RE.search(ln) for ln in lines[-40:]):
-        extra["error"] = "Codex refused the request: usage limit of the ChatGPT plan (see the log)"
-        extra["quota"] = "yes"
+    quota = quota_fields(lines, USAGE_LIMIT_RE, QUOTA_RE, code)
+    if quota:
+        extra.update(quota, error="Codex stopped: usage limit of the ChatGPT plan (see the log)")
     return code, lines, extra
 
 
@@ -154,10 +158,10 @@ def test() -> dict:
     result: dict = {"model": os.environ.get("CITY_MODEL") or "codex default", "answer": " ".join(answer.split())[:200],
                     "answer_seconds": round(time.monotonic() - started), "login": "ChatGPT",
                     "question": f"read a random code from a file with a shell command ({sandbox} sandbox)"}
-    if code != 0:
-        quota = any(QUOTA_RE.search(ln) for ln in lines[-40:])
+    quota = quota_fields(lines, USAGE_LIMIT_RE, QUOTA_RE, code)
+    if quota or code != 0:
         tail = " ".join(" ".join(lines[-6:]).split())[:400]
-        return {**result, "ok": False, "quota": quota,
+        return {**result, "ok": False, "quota": False, **quota,
                 "error": ("usage limit of the ChatGPT plan: " if quota else f"codex exited with code {code}: ") + tail}
     ok = code_word in answer
     result["ok"] = ok

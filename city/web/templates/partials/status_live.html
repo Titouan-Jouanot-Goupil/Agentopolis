@@ -57,5 +57,12 @@
     </tbody>
   </table>
 </section>
+<section class="panel">
+  <h2>City version</h2>
+  <dl class="facts">
+    <dt>Website</dt><dd>{{ v.web_version }}</dd>
+    <dt>Dispatcher</dt><dd>{{ v.dispatcher_version or "not reported yet" }}{% if v.dispatcher_version and v.dispatcher_version != v.web_version %} <span class="error">differs from the website: one of them runs an older image</span>{% endif %}</dd>
+  </dl>
+</section>
 <p class="muted small">Measured by the dispatcher {{ v.saved_at | ago }}, every minute; this page refreshes every 30 seconds. CPU is a share of the whole VM ({{ v.cpus }} CPUs). Memory leaves out the file cache the kernel can reclaim, as <code>docker stats</code> does.</p>
 {% endif %}

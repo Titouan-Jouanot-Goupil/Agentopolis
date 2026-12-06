@@ -26,6 +26,9 @@ CAPABILITIES = ("code", "research", "long_context", "hard", "cheap")
 ADAPTERS = ("claude", "codex", "aider", "command")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
+# After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
+RESETS = ("from_error", "daily", "backoff")
+RESET_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$")
 MAX_FILE_BYTES = 64 * 1024
@@ -210,7 +213,17 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 24 * 60:
         err("job_minutes must be a whole number of minutes, at most 1440")
         minutes = 60
-    wf.limits = {"reset": str(limits.get("reset", "backoff"))[:20], "job_minutes": minutes}
+    reset = limits.get("reset", "backoff")
+    if reset not in RESETS:
+        err(f"[limits] reset must be one of {', '.join(RESETS)}")
+        reset = "backoff"
+    wf.limits = {"reset": reset, "job_minutes": minutes}
+    reset_time = limits.get("reset_time")
+    if reset_time is not None:
+        if not isinstance(reset_time, str) or not RESET_TIME_RE.match(reset_time):
+            err('[limits] reset_time must be "HH:MM" in UTC, for example "07:00"')
+        else:
+            wf.limits["reset_time"] = reset_time
 
     if wf.adapter == "codex":
         codex = data.get("codex", {})

@@ -37,6 +37,7 @@ th { font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; color: 
 textarea, select { width: 100%; padding: .6rem; margin-top: .25rem; border: 1px solid var(--muted); border-radius: 6px; font: inherit; background: transparent; color: inherit; }
 .panel { background: var(--card); padding: 1rem 1.25rem 1.25rem; border-radius: 10px; margin-top: 1.25rem; box-shadow: 0 1px 6px rgb(0 0 0 / .05); }
 body.app .panel h2 { margin-top: .2rem; }
+footer.version { max-width: 72rem; margin: -3rem auto 0; padding: 0 1.25rem 1.5rem; font-size: .8rem; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.25rem; }
 .cols.three { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; }
 .row { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; }

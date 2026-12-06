@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Agentopolis</title>
+  <rect width="64" height="64" rx="14" fill="#2f6fde"/>
+  <g fill="#fff">
+    <rect x="31" y="7" width="2" height="8"/>
+    <rect x="9" y="30" width="12" height="24" rx="1.5"/>
+    <rect x="24" y="14" width="16" height="40" rx="1.5"/>
+    <rect x="43" y="24" width="12" height="30" rx="1.5"/>
+  </g>
+  <g fill="#2f6fde">
+    <rect x="12" y="35" width="2.5" height="4"/><rect x="15.5" y="35" width="2.5" height="4"/>
+    <rect x="12" y="42" width="2.5" height="4"/><rect x="15.5" y="42" width="2.5" height="4"/>
+    <rect x="28" y="19" width="3" height="4"/><rect x="33" y="19" width="3" height="4"/>
+    <rect x="28" y="26" width="3" height="4"/><rect x="33" y="26" width="3" height="4"/>
+    <rect x="28" y="33" width="3" height="4"/><rect x="33" y="33" width="3" height="4"/>
+    <rect x="28" y="40" width="3" height="4"/><rect x="33" y="40" width="3" height="4"/>
+    <rect x="46" y="29" width="2.5" height="4"/><rect x="49.5" y="29" width="2.5" height="4"/>
+    <rect x="46" y="36" width="2.5" height="4"/><rect x="49.5" y="36" width="2.5" height="4"/>
+    <rect x="46" y="43" width="2.5" height="4"/><rect x="49.5" y="43" width="2.5" height="4"/>
+  </g>
+</svg>

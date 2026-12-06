@@ -1,6 +1,6 @@
 # Image for the city's own Python services: web, dispatcher, and the
 # short-lived git containers the dispatcher starts (hence git and ssh).
-FROM python:3.13-slim
+FROM python:3.13-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,11 +14,23 @@ RUN apt-get update && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --gid 0 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin city
 
+# The commit the image is built from, for the website (city/version.py). Only
+# this throwaway stage sees the repository's .git; the image gets one small file.
+FROM base AS version
+COPY . /src
+RUN cd /src && if git rev-parse --verify -q HEAD >/dev/null 2>&1; then \
+      changes=false; [ -z "$(git status --porcelain --untracked-files=no)" ] || changes=true; \
+      git log -1 --format="{\"commit\": \"%h\", \"date\": \"%cs\", \"changes\": $changes}" HEAD > /build.json; \
+    else echo '{}' > /build.json; fi
+
+FROM base
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY city ./city
 RUN pip install ".[test]"
 COPY tests ./tests
+COPY --from=version /build.json /app/build.json
+ENV CITY_BUILD_INFO=/app/build.json
 
 USER 10001:0
 EXPOSE 3032

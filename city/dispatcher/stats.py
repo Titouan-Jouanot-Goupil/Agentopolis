@@ -19,6 +19,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from city.version import city_version
+
 log = logging.getLogger("city.dispatcher.stats")
 
 SAMPLE_SECONDS = 60
@@ -158,7 +160,7 @@ class Sampler:
 
     async def snapshot(self) -> dict:
         snap: dict = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "host": self.host(),
-                      "containers": [], "disk": self.disk, "errors": []}
+                      "containers": [], "disk": self.disk, "errors": [], "city": city_version()}
         try:
             snap["containers"] = await self.containers()
         except Exception as exc:  # noqa: BLE001 - the host part is still worth saving

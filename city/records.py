@@ -18,7 +18,7 @@ LEASE_MINUTES = 10
 JOB_COLUMNS = """
     j.id, j.project_id, j.parent_id, j.title, j.goal, j.context, j.done_criteria, j.depends_on,
     j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
-    j.lease_expires_at, j.attempts, j.handoff_count, j.token_budget, j.branch, j.base_commit,
+    j.lease_expires_at, j.attempts, j.handoff_count, j.interruptions, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
     j.created_at, j.updated_at, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
     w.slug AS worker_slug,
@@ -196,11 +196,13 @@ class Records:
     async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES) -> dict | None:
         """Claim the next ready job for this worker: highest priority, then oldest; its
         project active; its dependencies all accepted. SKIP LOCKED, so two claims at
-        the same moment never get the same job."""
+        the same moment never get the same job. A job paused by a quota, a killed
+        container or a restart keeps its attempt number, and comes back with
+        resumed_from set to that reason."""
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "WITH next AS ("
-                "  SELECT j.id FROM jobs j JOIN projects p ON p.id = j.project_id"
+                "  SELECT j.id, j.pause_reason AS was_paused FROM jobs j JOIN projects p ON p.id = j.project_id"
                 "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
                 "    AND j.capability = ANY(%(caps)s)"
                 "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
@@ -211,16 +213,20 @@ class Records:
                 "   lease_expires_at = now() + make_interval(mins => %(lease)s),"
                 "   attempts = attempts + CASE WHEN pause_reason IS NULL THEN 1 ELSE 0 END,"
                 "   pause_reason = NULL, last_error = NULL, started_at = now(), finished_at = NULL, updated_at = now()"
-                " FROM next WHERE jobs.id = next.id RETURNING jobs.id",
+                " FROM next WHERE jobs.id = next.id RETURNING jobs.id, next.was_paused",
                 {"caps": capabilities, "w": worker_id, "lease": lease_minutes},
             )
             row = await cur.fetchone()
             if not row:
                 return None
             await conn.execute(
-                "INSERT INTO events (job_id, worker_id, kind) VALUES (%s, %s, 'claimed')", (row["id"], worker_id)
+                "INSERT INTO events (job_id, worker_id, kind, payload) VALUES (%s, %s, 'claimed', %s)",
+                (row["id"], worker_id, Jsonb({"resumes": row["was_paused"]} if row["was_paused"] else {})),
             )
-        return await self.job_get(row["id"])
+        job = await self.job_get(row["id"])
+        if job is not None:
+            job["resumed_from"] = row["was_paused"]
+        return job
 
     async def job_prepared(self, job_id: int, branch: str, base_commit: str, workdir: str) -> None:
         await self._exec(
@@ -249,7 +255,7 @@ class Records:
         """Record the end of a run, unless the job was cancelled meanwhile."""
         n = await self._exec(
             "UPDATE jobs SET status = %s, report = COALESCE(%s, report), log_tail = COALESCE(%s, log_tail),"
-            " last_error = %s, lease_expires_at = NULL, finished_at = now(), updated_at = now()"
+            " last_error = %s, lease_expires_at = NULL, interruptions = 0, finished_at = now(), updated_at = now()"
             " WHERE id = %s AND status = 'claimed'",
             (status, Jsonb(report) if report is not None else None, log_tail, error, job_id),
         )
@@ -267,6 +273,39 @@ class Records:
         if n:
             await self.notify("job")
         return n == 1
+
+    async def job_handoff(self, job_id: int, pause_reason: str, error: str, log_tail: str | None = None) -> bool:
+        """A run that stopped with its work committed (a quota): the job goes back to
+        ready for any worker, with one more handoff and the same attempt number."""
+        n = await self._exec(
+            "UPDATE jobs SET status = 'ready', pause_reason = %s, last_error = %s, handoff_count = handoff_count + 1,"
+            " interruptions = 0, log_tail = COALESCE(%s, log_tail), container_id = NULL, lease_expires_at = NULL,"
+            " updated_at = now() WHERE id = %s AND status = 'claimed'",
+            (pause_reason, error, log_tail, job_id),
+        )
+        if n:
+            await self.notify("job")
+        return n == 1
+
+    async def job_interrupted(self, job_id: int, requeue_error: str, fail_error: str, max_in_a_row: int,
+                              log_tail: str | None = None) -> str | None:
+        """A container killed from outside, with no report: back to ready (pause_reason
+        'killed'), unless that is the max_in_a_row-th time in a row, then failed.
+        Returns the job's new status, or None if it was no longer claimed."""
+        row = await self._one(
+            "UPDATE jobs SET"
+            " status = CASE WHEN interruptions + 1 >= %(max)s THEN 'failed' ELSE 'ready' END,"
+            " pause_reason = CASE WHEN interruptions + 1 >= %(max)s THEN NULL ELSE 'killed' END,"
+            " last_error = CASE WHEN interruptions + 1 >= %(max)s THEN %(fail)s ELSE %(requeue)s END,"
+            " finished_at = CASE WHEN interruptions + 1 >= %(max)s THEN now() ELSE finished_at END,"
+            " interruptions = CASE WHEN interruptions + 1 >= %(max)s THEN 0 ELSE interruptions + 1 END,"
+            " log_tail = COALESCE(%(tail)s, log_tail), container_id = NULL, lease_expires_at = NULL, updated_at = now()"
+            " WHERE id = %(id)s AND status = 'claimed' RETURNING status",
+            {"max": max_in_a_row, "fail": fail_error, "requeue": requeue_error, "tail": log_tail, "id": job_id},
+        )
+        if row:
+            await self.notify("job")
+        return row["status"] if row else None
 
     async def jobs_claimed(self) -> list[dict]:
         return await self._all(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'claimed' ORDER BY j.id")
@@ -286,7 +325,7 @@ class Records:
     async def job_retry(self, job_id: int, feedback: str | None = None) -> bool:
         n = await self._exec(
             "UPDATE jobs SET status = 'retry', planner_feedback = COALESCE(%s, planner_feedback),"
-            " worker_id = NULL, updated_at = now()"
+            " worker_id = NULL, interruptions = 0, updated_at = now()"
             " WHERE id = %s AND status IN ('in_review', 'failed', 'cancelled')",
             (feedback or None, job_id),
         )
@@ -438,6 +477,41 @@ class Records:
             "UPDATE workers SET status = %s, last_error = %s, updated_at = now() WHERE id = %s",
             (status, error, worker_id),
         )
+
+    async def worker_sleep(self, worker_id: int, until: datetime, wake_check: bool, note: str) -> None:
+        """A quota error: the worker takes no job before `until`. A disabled, locked or
+        removed worker keeps that status, but still waits for its quota."""
+        await self._exec(
+            "UPDATE workers SET available_at = %(until)s, resets_at = %(until)s, quota_hits = quota_hits + 1,"
+            " wake_check = %(check)s,"
+            " last_error = CASE WHEN status IN ('idle', 'working', 'sleeping') THEN %(note)s ELSE last_error END,"
+            " status = CASE WHEN status IN ('idle', 'working', 'sleeping') THEN 'sleeping' ELSE status END,"
+            " updated_at = now() WHERE id = %(id)s",
+            {"until": until, "check": wake_check, "note": note, "id": worker_id},
+        )
+        await self.notify("worker")
+
+    async def worker_wake(self, worker_id: int, quota_ok: bool) -> bool:
+        """A sleeping worker may take jobs again. quota_ok: a request just went through,
+        so the back-off starts again from its first step next time."""
+        n = await self._exec(
+            "UPDATE workers SET status = 'idle', last_error = NULL, available_at = LEAST(available_at, now()),"
+            " resets_at = NULL, wake_check = false,"
+            " quota_hits = CASE WHEN %s THEN 0 ELSE quota_hits END, updated_at = now()"
+            " WHERE id = %s AND status = 'sleeping'",
+            (quota_ok, worker_id),
+        )
+        if n:
+            await self.notify("worker")
+        return n == 1
+
+    async def worker_quota_ok(self, worker_id: int) -> None:
+        """A run ended without a quota error: the next one backs off from 15 minutes again."""
+        await self._exec("UPDATE workers SET quota_hits = 0 WHERE id = %s AND quota_hits > 0", (worker_id,))
+
+    async def workers_due(self) -> list[dict]:
+        """Sleeping workers whose time has come."""
+        return await self._all("SELECT * FROM workers WHERE status = 'sleeping' AND available_at <= now() ORDER BY id")
 
     # ---------- worker tasks: test, login, logout ----------
 

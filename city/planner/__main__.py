@@ -9,6 +9,9 @@ so nothing on a Docker network can reach the terminal. Each browser that opens
 the Planner page runs `tmux new-session -A -s planner`: the first one starts the
 session (and Claude Code), the next ones attach to it.
 
+After a restart (a reboot, a new image), the first session reopens the last
+conversation with `claude --continue`, so nothing needs /resume.
+
 Never an API key: the container refuses to start, and the session refuses to
 run Claude Code, while a variable or setting that would bill an API is present.
 Claude Code's managed settings (/etc/claude-code) force the claude.ai login.
@@ -18,9 +21,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PROJECTS = Path(os.environ.get("CITY_PROJECTS_DIR", "/srv/city/projects"))
@@ -61,6 +66,20 @@ def write_projects_notes(projects: Path = PROJECTS) -> None:
     notes = projects / "CLAUDE.md"
     if not notes.exists():
         notes.write_text((HERE / "projects-notes.md").read_text())
+
+
+def has_conversation(home: Path, projects: Path = PROJECTS) -> bool:
+    """Claude Code keeps each folder's conversations in ~/.claude/projects/<folder
+    with every other character than letters and digits turned into '-'>/*.jsonl."""
+    folder = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(projects))
+    try:
+        return any(folder.glob("*.jsonl"))
+    except OSError:
+        return False
+
+
+def claude_command(home: Path, projects: Path = PROJECTS) -> list[str]:
+    return ["claude", "--continue"] if has_conversation(home, projects) else ["claude"]
 
 
 def tmux_command(projects: Path = PROJECTS) -> list[str]:
@@ -106,8 +125,15 @@ def session() -> None:
         print("Remove it, then type `exit` and reopen the Planner page.", flush=True)
     else:
         print(BANNER, flush=True)
+        cmd = claude_command(Path(os.environ.get("HOME", "/home/planner")))
+        if "--continue" in cmd:
+            print("Continuing the last conversation: /clear starts a new one.\n", flush=True)
         try:
-            subprocess.call(["claude"], cwd=str(PROJECTS))
+            started = time.monotonic()
+            code = subprocess.call(cmd, cwd=str(PROJECTS))
+            if code != 0 and "--continue" in cmd and time.monotonic() - started < 10:
+                print("Could not continue the last conversation: starting a new one.", flush=True)
+                subprocess.call(["claude"], cwd=str(PROJECTS))
         except OSError as exc:
             print(f"claude does not start: {exc}", flush=True)
         print("\nClaude Code exited. Type `claude` to start it again, or `exit` to end the session.", flush=True)

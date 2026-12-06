@@ -18,8 +18,8 @@ import time
 import urllib.error
 import urllib.request
 
-from city.adapters.common import (AdapterError, LOGS, build_prompt, mentioned_files, progress, run_streaming,
-                                  summary_from)
+from city.adapters.common import (AdapterError, LOGS, build_prompt, mentioned_files, progress, quota_fields,
+                                  run_streaming, summary_from)
 
 AIDER = shlex.split(os.environ.get("CITY_AIDER_BIN") or shutil.which("aider") or "/opt/aider/bin/aider")
 
@@ -66,6 +66,12 @@ def command(job: dict, model: str, prompt_file: str) -> list[str]:
 
 
 COST_RE = re.compile(r"Cost: \$(\d+(?:\.\d+)?) message, \$(\d+(?:\.\d+)?) session")
+# Aider prints litellm's exception, then its own hint, and exits 0 after giving up.
+# litellm names a 429 RateLimitError for most providers, but APIConnectionError for
+# an Ollama-style server: any litellm error line that says rate limit or quota counts.
+RATE_LIMITED_RE = re.compile(r"litellm\.RateLimitError|API provider has rate limited you"
+                             r"|litellm\.\w+Error:.*\b(rate.?limit|quota|429|resource.?exhausted|too many requests)",
+                             re.I)
 QUOTA_RE = re.compile(r"(rate.?limit|quota|429|resource.?exhausted|too many requests)", re.I)
 
 
@@ -85,7 +91,9 @@ def aider_env() -> tuple[str, str, dict]:
     if not model:
         raise AdapterError("no model: set [model] name in the worker file")
     env = dict(os.environ)
-    env.update({"LITELLM_LOCAL_MODEL_COST_MAP": "True", "AIDER_ANALYTICS": "false"})
+    # COLUMNS: Aider wraps its output at 80 columns otherwise, splitting the
+    # messages the city reads (a quota error and its reset time) across lines.
+    env.update({"LITELLM_LOCAL_MODEL_COST_MAP": "True", "AIDER_ANALYTICS": "false", "COLUMNS": "4000"})
     if endpoint:
         env["OLLAMA_API_BASE"] = endpoint
     return model, endpoint, env
@@ -109,8 +117,9 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     progress("running aider: " + " ".join(a for a in cmd[len(AIDER):] if not a.startswith("/tmp/")))
     code, lines = run_streaming(cmd, env, timeout)
     extra = {"model": model, **cost_fields(lines)}
-    if code not in (0, 124) and any(QUOTA_RE.search(ln) for ln in lines[-40:]):
-        extra["error"] = "the provider refused the request: quota or rate limit (see the log)"
+    quota = quota_fields(lines, RATE_LIMITED_RE, QUOTA_RE, code)
+    if quota:
+        extra.update(quota, error="the provider refused the request: quota or rate limit (see the log)")
     return code, lines, extra
 
 
@@ -153,9 +162,9 @@ def test() -> dict:
                "--chat-history-file", "/tmp/test.chat.md", "--input-history-file", "/tmp/test.input"]
         code, lines = run_streaming(cmd, env, 240, cwd=scratch, echo=lambda *a, **k: None)
         extra.update(cost_fields(lines))
-        if code != 0:
-            quota = any(QUOTA_RE.search(ln) for ln in lines[-40:])
-            return {"ok": False, "quota": quota, "model": model, **extra,
+        quota = quota_fields(lines, RATE_LIMITED_RE, QUOTA_RE, code)
+        if quota or code != 0:
+            return {"ok": False, "quota": False, "model": model, **extra, **quota,
                     "error": ("quota or rate limit: " if quota else f"aider exited with code {code}: ")
                     + " ".join(" ".join(lines[-5:]).split())[:300]}
         answer = summary_from(lines[-12:])       # without banners and the "Tokens: ... Cost:" line

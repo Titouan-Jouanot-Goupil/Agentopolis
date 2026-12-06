@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 WORK = Path(os.environ.get("CITY_WORK", "/work"))
@@ -110,6 +110,14 @@ def diff_summary(base: str | None) -> dict:
     return {"commits": commits, "files": files[:300]}
 
 
+RESUME_REASONS = {
+    "quota": "its worker ran out of quota",
+    "killed": "its container was stopped",
+    "reboot": "the city restarted",
+    "lease_expired": "its worker stopped answering",
+}
+
+
 def build_prompt(job: dict) -> str:
     parts = [f"# Job {job['id']}: {job['title']}", "", "## Goal", job["goal"].strip()]
     if (job.get("context") or "").strip():
@@ -118,6 +126,14 @@ def build_prompt(job: dict) -> str:
         parts += ["", "## Done when", job["done_criteria"].strip()]
     if (job.get("planner_feedback") or "").strip():
         parts += ["", "## Feedback on the previous attempt", job["planner_feedback"].strip()]
+    if job.get("resumed_from"):
+        why = RESUME_REASONS.get(job["resumed_from"], "it was stopped")
+        base = job.get("base_commit") or ""
+        log_cmd = f"git log --stat {base[:12]}..HEAD" if re.fullmatch(r"[0-9a-f]{40,64}", base) else "git log --stat"
+        parts += ["", "## Earlier work on this job",
+                  f"An earlier run started this job and stopped before the end ({why}). Its work is in this"
+                  f" repository, committed or not. First run `{log_cmd}` and `git status`, and check what is"
+                  " already done. Then finish the job without redoing the finished steps."]
     parts += [
         "",
         "## Rules",
@@ -217,3 +233,94 @@ def summary_from(lines: list[str]) -> str:
 
 def fail(message: str) -> None:
     print(f"adapter error: {message}", file=sys.stderr, flush=True)
+
+
+# ---------- quotas: when may the worker try again? ----------
+#
+# Read from the CLI's own message. Times without a zone are UTC: worker
+# containers set no TZ, so Codex prints its "Try again at 3:12 PM" in UTC too.
+
+_UNIT = r"(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s|ms)"
+_SPAN = rf"(?:\d+(?:\.\d+)?\s*{_UNIT}(?![a-z])[\s,]*(?:and\s+)?)+"      # also "7m12.5s"
+_IN_RE = re.compile(rf"\b(?:try again|retry|resets?)\s+(?:in|after)\s+({_SPAN})", re.I)
+_PART_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z])", re.I)
+_RETRY_AFTER_RE = re.compile(r"retry-after[\"']?\s*[:=]\s*[\"']?(\d{1,7})(?!\d|\s*[:.]\d)", re.I)
+_RETRY_DELAY_RE = re.compile(r"[\"']?retryDelay[\"']?\s*:\s*[\"'](\d+(?:\.\d+)?)s[\"']", re.I)
+_ISO_RE = re.compile(r"\b(?:try again|retry|resets?)\s+(?:at|after|on)\s+"
+                     r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)", re.I)
+_AT_RE = re.compile(r"\b(?:try again|retry|resets?)\s+at\s+"
+                    r"(?:(?P<mon>[A-Za-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<year>\d{4}),?\s+)?"
+                    r"(?P<h>\d{1,2}):(?P<mi>\d{2})\s*(?P<ap>[AaPp]\.?[Mm]\.?)?", re.I)
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+                                       "dec"), 1)}
+_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def _span_seconds(text: str) -> float:
+    total = 0.0
+    for number, unit in _PART_RE.findall(text):
+        u = unit.lower()
+        total += float(number) * (0.001 if u == "ms" else _SECONDS["m" if u.startswith("mi") else u[0]])
+    return total
+
+
+def _clock_time(m: re.Match, now: datetime) -> datetime | None:
+    hour, minute = int(m["h"]), int(m["mi"])
+    if m["ap"]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if m["ap"][0].lower() == "p" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    try:
+        if m["mon"]:
+            month = _MONTHS.get(m["mon"][:3].lower())
+            return datetime(int(m["year"]), month, int(m["day"]), hour, minute, tzinfo=UTC) if month else None
+        at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return None
+    return at if at > now else at + timedelta(days=1)       # a clock time already past means tomorrow
+
+
+def quota_reset(lines: list[str], now: datetime | None = None) -> datetime | None:
+    """When the quota or rate limit in these lines ends (UTC), from the latest line
+    that says so: "try again in 2 hours 13 minutes", "retry in 37.5s", "Retry-After:
+    120", "retryDelay": "37s", "Try again at 3:12 PM", "Try again at Dec 7th, 2026
+    3:12 PM", "resets at 2026-12-07T10:00:00Z". None if no line gives a time."""
+    now = now or datetime.now(UTC)
+    for line in reversed(lines):
+        if m := _ISO_RE.search(line):
+            try:
+                at = datetime.fromisoformat(m[1].replace(" ", "T").replace("Z", "+00:00"))
+            except ValueError:
+                at = None
+            if at:
+                return at if at.tzinfo else at.replace(tzinfo=UTC)
+        for rx in (_IN_RE, _RETRY_DELAY_RE):
+            if m := rx.search(line):
+                seconds = _span_seconds(m[1]) if rx is _IN_RE else float(m[1])
+                if seconds > 0:
+                    return now + timedelta(seconds=seconds)
+        if m := _RETRY_AFTER_RE.search(line):
+            return now + timedelta(seconds=int(m[1]))
+        if (m := _AT_RE.search(line)) and (at := _clock_time(m, now)):
+            return at
+    return None
+
+
+def quota_fields(lines: list[str], hit: re.Pattern, generic: re.Pattern | None, code: int,
+                 window: int = 60) -> dict:
+    """The report fields of a quota stop, or {} when the output shows none.
+    hit: a message only a quota stop prints, trusted at any exit code; generic: a
+    looser pattern, trusted only when the CLI failed (a job's own output may
+    mention rate limits)."""
+    tail = lines[-window:]
+    hits = [ln for ln in reversed(tail) if hit.search(ln)]
+    if not hits and generic is not None and code not in (0, 124):
+        hits = [ln for ln in reversed(tail) if generic.search(ln)]
+    if not hits:
+        return {}
+    line = next((ln for ln in hits if quota_reset([ln])), hits[0])      # the line that gives the time, if any
+    at = quota_reset(tail)
+    return {"quota": True, "resets_at": at.isoformat(timespec="seconds") if at else None,
+            "quota_message": " ".join(line.split())[:300]}

@@ -6,6 +6,9 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
   <title>{% block title %}Agentopolis{% endblock %}</title>
+  <link rel="icon" href="{{ base_path }}/static/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="{{ base_path }}/static/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{{ base_path }}/static/apple-touch-icon.png">
   <link rel="stylesheet" href="{{ base_path }}/static/city.css">
   <script src="{{ base_path }}/static/htmx.min.js" defer></script>
 </head>
@@ -29,5 +32,6 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  {% if admin %}<footer class="version muted">Agentopolis {{ city_version }}</footer>{% endif %}
 </body>
 </html>
