@@ -84,7 +84,13 @@ systemctl enable --now unattended-upgrades
 
 step "7. 4 GB swap file"
 if [ "$SWAP" = 1 ] && ! swapon --show=NAME --noheadings | grep -q .; then
-  [ -f /swapfile ] || { fallocate -l 4G /swapfile; chmod 600 /swapfile; mkswap /swapfile; }
+  if [ "$(blkid -o value -s TYPE /swapfile 2>/dev/null)" != swap ]; then
+    rm -f /swapfile   # left by a run that stopped half-way: no swap signature, so not usable
+    install -m 600 /dev/null /swapfile
+    fallocate -l 4G /swapfile || { rm -f /swapfile; echo "fallocate failed: is the disk full? (df -h /)" >&2; exit 1; }
+    mkswap /swapfile
+  fi
+  chmod 600 /swapfile
   swapon /swapfile
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 else
