@@ -356,7 +356,7 @@ def test_header_marks_the_current_page(city):
     assert '<a href="/city/jobs" aria-current="page">Jobs</a>' in jobs
     assert '<a href="/city/" aria-current' not in jobs
     home = city.get("/city/").text
-    assert '<a href="/city/" aria-current="page">City</a>' in home
+    assert '<a href="/city/" class="home" aria-current="page">City</a>' in home
     pid = ready_project(city)
     project = city.get(f"/city/projects/{pid}").text
     assert '<a href="/city/projects" aria-current="page">Projects</a>' in project

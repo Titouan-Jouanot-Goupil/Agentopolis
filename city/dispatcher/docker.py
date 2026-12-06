@@ -87,6 +87,22 @@ class Docker:
                             params={"all": "true" if all_ else "false", "filters": json.dumps({"label": [label]})})
         return r.json()
 
+    async def running(self) -> list[dict]:
+        """Every running container of this (rootless, city-only) daemon."""
+        r = await self._req("GET", "/containers/json")
+        return r.json()
+
+    async def stats(self, cid: str) -> dict:
+        """One reading of a container's counters (no wait for a second sample)."""
+        r = await self._req("GET", f"/containers/{cid}/stats", params={"stream": "false", "one-shot": "true"},
+                            timeout=20)
+        return r.json()
+
+    async def disk_usage(self) -> dict:
+        """GET /system/df: images, containers, volumes and build cache sizes."""
+        r = await self._req("GET", "/system/df", timeout=180)
+        return r.json()
+
     async def network_exists(self, name: str) -> bool:
         r = await self._req("GET", f"/networks/{name}", ok=(200, 404))
         return r.status_code == 200

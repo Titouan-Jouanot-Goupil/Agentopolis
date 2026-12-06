@@ -499,6 +499,20 @@ class Records:
             " WHERE status = 'running' OR (status = 'cancelled' AND finished_at IS NULL)"
         )
 
+    # ---------- the VM's state (Status page) ----------
+
+    async def stats_save(self, snapshot: dict) -> None:
+        await self._exec(
+            "INSERT INTO city_state (key, value) VALUES ('vm_stats', %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (Jsonb(snapshot),),
+        )
+
+    async def stats_get(self) -> dict | None:
+        """The dispatcher's last snapshot, with when it was saved."""
+        row = await self._one("SELECT value, updated_at FROM city_state WHERE key = 'vm_stats'")
+        return {**row["value"], "saved_at": row["updated_at"]} if row else None
+
     # ---------- the paid lock and spend ----------
 
     async def paid_confirmation(self) -> dict | None:

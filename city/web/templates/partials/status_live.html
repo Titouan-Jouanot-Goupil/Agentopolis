@@ -1,0 +1,61 @@
+{% if not v %}
+<p class="muted">No measurement yet: the dispatcher saves one every minute. If this stays, see <code>docker compose logs dispatcher</code>.</p>
+{% else %}
+{% if v.stale %}<p class="error" role="alert">The last measurement is from {{ v.saved_at | ago }}: the dispatcher is not reporting. See <code>docker compose ps dispatcher</code>.</p>{% endif %}
+{% for e in v.errors %}<p class="error small">Not measured: {{ e }}</p>{% endfor %}
+<div class="gauges">
+  <section class="gauge">
+    <h2>CPU</h2>
+    <p class="big">{% if v.cpu is none %}measuring…{% else %}{{ v.cpu }} %{% endif %}</p>
+    <meter min="0" max="100" low="60" high="85" optimum="0" value="{{ v.cpu or 0 }}">{{ v.cpu or 0 }} %</meter>
+    <p class="muted small">{{ v.cpus }} CPUs · load {{ v.load | join(" / ") }} (1, 5, 15 min) · up {{ v.uptime }}</p>
+  </section>
+  <section class="gauge">
+    <h2>Memory</h2>
+    <p class="big">{{ v.mem_used | size }} <span class="muted">of {{ v.mem_total | size }}</span></p>
+    <meter min="0" max="100" low="70" high="90" optimum="0" value="{{ v.mem_percent }}">{{ v.mem_percent }} %</meter>
+    <p class="muted small">{{ v.mem_available | size }} available{% if v.swap_total %} · swap {{ v.swap_used | size }} of {{ v.swap_total | size }}{% else %} · no swap{% endif %}</p>
+  </section>
+  <section class="gauge">
+    <h2>Disk</h2>
+    <p class="big">{{ v.disk_used | size }} <span class="muted">of {{ v.disk_total | size }}</span></p>
+    <meter min="0" max="100" low="75" high="90" optimum="0" value="{{ v.disk_percent }}">{{ v.disk_percent }} %</meter>
+    <p class="muted small">{{ v.disk_free | size }} free on the VM's disk, which <code>/srv/city</code> shares with the system</p>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Disk used by the city{% if v.parts %} <span class="muted">{{ v.city_total | size }}</span>{% endif %}</h2>
+  {% if v.parts %}
+  <table class="stack parts">
+    <thead><tr><th>What</th><th>Size</th><th>Holds</th></tr></thead>
+    <tbody>
+    {% for p in v.parts %}
+    <tr><td class="lead"><strong>{{ p.label }}</strong></td><td class="size">{{ p.size | size }}</td><td class="muted note-cell">{{ p.note }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">The rest of the used disk ({{ v.rest | size }}) is the system, the city's code, backups and whatever else is on the VM. Measured {{ v.disk_at | ago }}, every 10 minutes.</p>
+  {% else %}
+  <p class="muted">Not measured yet: Docker's disk usage is read every 10 minutes.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Containers <span class="muted">{{ v.containers | length }} running</span></h2>
+  <table class="stack">
+    <thead><tr><th>Container</th><th>CPU</th><th>Memory</th><th>Limit</th></tr></thead>
+    <tbody>
+    {% for c in v.containers %}
+    <tr>
+      <td class="lead"><strong>{{ c.what }}</strong><br><span class="muted small">{{ c.name }}</span></td>
+      <td data-label="CPU">{% if c.cpu_percent is none %}<span class="muted">…</span>{% else %}{{ c.cpu_percent }} %{% endif %}</td>
+      <td data-label="Memory">{{ c.mem_used | size }}<meter min="0" max="100" low="75" high="90" optimum="0" value="{{ c.mem_percent }}">{{ c.mem_percent }} %</meter></td>
+      <td data-label="Limit">{% if c.limited %}{{ c.mem_limit | size }}{% else %}<span class="muted">none</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<p class="muted small">Measured by the dispatcher {{ v.saved_at | ago }}, every minute; this page refreshes every 30 seconds. CPU is a share of the whole VM ({{ v.cpus }} CPUs). Memory leaves out the file cache the kernel can reclaim, as <code>docker stats</code> does.</p>
+{% endif %}

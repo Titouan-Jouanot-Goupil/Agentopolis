@@ -48,8 +48,8 @@ city/
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs)
+  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,status,api}.py, templates/, static/
+  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), stats.py (the Status page's numbers)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, aider.py, codex.py
@@ -195,6 +195,8 @@ The `dispatcher` service claims jobs and starts containers. It is the only servi
 4. **Job container:** from the worker's image, as user 10001, read-only, all capabilities dropped, `no-new-privileges`, a memory cap without swap, 256 processes, `/tmp` as tmpfs, and only two mounts: `work/<id>` on `/work` and `logs/<id>` on `/logs`. Network: the worker file's `network` (`models` reaches only Ollama, with no internet). It never sees the database or the Docker socket.
 5. **End:** the dispatcher reads `report.json` (no symlinks, at most 256 KiB, known fields only), then a git container fetches the job's branch from the workspace into `repo` and measures it (commits, files, lines). The job goes to `in_review` with the report, or to `failed` with the reason.
 6. **After a restart** (or a reboot): leftover containers are removed, claimed jobs return to `ready` with `pause_reason = reboot`, interrupted git tasks fail and their project can be cloned again.
+
+**The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher.
 
 Git work (check, clone, init, prepare, collect) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone and fetch get network access.
 
@@ -352,6 +354,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
 - `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option) the test mode (Codex must run a command; a missing code-mode host is named) with a fake Ollama server and a fake Aider.
 - `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
+- `test_stats.py` and `test_status_pg.py`: the Status page's collector against a fake `/proc` and a fake Docker API (CPU and container rates from two readings, file cache left out, disk every 10 minutes, errors kept), its view (labels, parts, stale), and the page against PostgreSQL.
 - `test_planner.py`: the city MCP server over real stdio against a fake API (handshake, tool list, every tool's request and token, argument checks, errors, handoffs), and the planner entrypoint (API keys and `apiKeyHelper` refused, notes written once, ttyd only on the socket, health).
 - `test_phase4_pg.py`: the planner API (token required, clone requests that wait for approval, empty projects, batches with `#n` dependencies, bad batches refused whole, accept, retry, split with dependents rewired, workers), Approve and Reject, Accept on the Jobs page, and the Planner page's proxy to a fake ttyd on a unix socket (session, origin, CSP, WebSocket relay).
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable. The web image does not include `ops/`, so these run in the venv.

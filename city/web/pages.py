@@ -64,6 +64,16 @@ def plain(text: object) -> str:
     return strip_ansi(str(text)) if text else ""
 
 
+def fmt_size(n: float | None) -> str:
+    """Bytes in binary units, as df -h counts them."""
+    n = float(n or 0)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if abs(n) < 1024:
+            return f"{n:.0f} {unit}" if unit in ("B", "KiB") else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TiB"
+
+
 def fmt_ago(value: datetime | None) -> str:
     if not value:
         return ""

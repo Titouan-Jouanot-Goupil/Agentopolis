@@ -15,8 +15,8 @@
     <a class="brand" href="{{ base_path }}/">Agentopolis</a>
     {% set here = request.url.path[base_path | length:] %}
     <nav aria-label="Main">
-      {% for href, label in [("/", "City"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/settings", "Settings")] %}
-      <a href="{{ base_path }}{{ href }}"{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% for href, label in [("/", "City"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/status", "Status"), ("/settings", "Settings")] %}
+      <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
     <form method="post" action="{{ base_path }}/logout" class="signout">

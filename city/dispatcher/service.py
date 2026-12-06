@@ -33,6 +33,7 @@ from pathlib import Path
 from city.adapters.common import strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
+from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.records import CHANNEL, Records
 from city.workers.files import cap_status, file_status, scan
 
@@ -220,6 +221,7 @@ class Dispatcher:
         self.projects_root.mkdir(mode=0o770, exist_ok=True)
         await self.recover()
         listener = asyncio.create_task(self.listen()) if self.dsn else None
+        sampler = asyncio.create_task(self.sample_stats()) if self.docker is not None else None
         log.info("dispatcher running: max_running=%s", self.settings.max_running)
         try:
             while not stop.is_set():
@@ -235,10 +237,27 @@ class Dispatcher:
                 waiter.cancel()
                 stopper.cancel()
         finally:
-            if listener:
-                listener.cancel()
+            for t in (listener, sampler):
+                if t:
+                    t.cancel()
             for t in list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values()):
                 t.cancel()
+
+    async def sample_stats(self) -> None:
+        """The Status page's numbers, every minute. Never stops the dispatcher."""
+        sampler = Sampler(self.docker, self.projects_root)
+        failing = False
+        while True:
+            try:
+                await self.records.stats_save(await sampler.snapshot())
+                failing = False
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if not failing:
+                    log.warning("status sample failed: %s: %s", type(exc).__name__, exc)
+                failing = True
+            await asyncio.sleep(SAMPLE_SECONDS)
 
     async def listen(self) -> None:
         import psycopg

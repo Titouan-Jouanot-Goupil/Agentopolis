@@ -19,6 +19,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
+import anyio
 import httpx
 from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -177,18 +178,28 @@ async def tty_ws(ws: WebSocket) -> None:
             if not ok:
                 return
 
-    tasks = [asyncio.create_task(t()) for t in (browser_to_tty, tty_to_browser, session_watch)]
+    # One anyio task group: the first side to end stops the others, and a server
+    # that cancels this handler (shutdown) cancels all three cleanly.
+    ended: list[str] = []
+    sides = ((browser_to_tty, "the browser closed it", "ttyd stopped taking input"),
+             (tty_to_browser, "ttyd closed it", "the browser stopped taking output"),
+             (session_watch, "the admin session ended", "the session check failed"))
     try:
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        ended = {tasks[0]: "the browser closed it", tasks[1]: "ttyd closed it",
-                 tasks[2]: "the admin session ended"}
-        log.info("planner terminal closed for %s: %s", session.admin_name,
-                 ", ".join(ended[t] for t in tasks if t in done))
+        async with anyio.create_task_group() as tg:
+            async def side(fn, done: str, failed: str) -> None:
+                try:
+                    await fn()
+                    ended.append(done)
+                except Exception as exc:  # noqa: BLE001 - one side failing ends the terminal
+                    ended.append(f"{failed} ({type(exc).__name__})")
+                tg.cancel_scope.cancel()
+
+            for fn, done, failed in sides:
+                tg.start_soon(side, fn, done, failed)
+        log.info("planner terminal closed for %s: %s", session.admin_name, ", ".join(ended))
     finally:
-        for t in tasks:
-            t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            await upstream.close()
-        with contextlib.suppress(Exception):
-            await ws.close()
+        with anyio.move_on_after(5, shield=True):
+            with contextlib.suppress(Exception):
+                await upstream.close()
+            with contextlib.suppress(Exception):
+                await ws.close()
