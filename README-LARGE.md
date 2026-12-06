@@ -218,6 +218,8 @@ How the terminal reaches you:
 - Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
 - Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.
 - After `exit` in the shell that follows Claude Code, the next visit starts a new session.
+- **Text size:** small, medium or large at the top of the page (`/city/planner?text=small`). Phones get small by default, for a few more columns. ttyd reads its `fontSize` from its own URL, so no script is involved. "Own tab" opens the terminal alone, which on a phone gives it the whole screen.
+- The website logs every terminal opened, refused (with the reason: wrong origin, no session) or closed (by the browser, by ttyd, or because the session ended), in `docker compose logs web`.
 
 ## Workers
 
@@ -376,3 +378,4 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - The Planner page says "The planner is not running": `docker compose up -d --build planner`, then `docker compose logs planner`. "refusing to start, this could bill an API" names the variable or setting to remove.
 - `bind source path does not exist: /srv/city/secrets/planner_token`: run `./ops/make-secrets.sh` (phase 4 added that secret).
 - The planner's tools answer "a valid planner token is required": the token changed; `docker compose restart web planner`.
+- The terminal shows "Press ⏎ to Reconnect": `docker compose logs web | grep "planner terminal"` says whether the website refused it, and why. If nothing is logged at that moment, the browser's connection never reached the city: try a private window, or another browser or network (an extension, a proxy or a VPN can block WebSockets).

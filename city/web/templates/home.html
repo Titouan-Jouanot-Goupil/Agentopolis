@@ -9,17 +9,17 @@
 
 <h2><a href="{{ base_path }}/workers">Workers</a></h2>
 {% if workers %}
-<table>
+<table class="stack">
   <thead><tr><th>Worker</th><th>Cost</th><th>State</th><th>Capabilities</th><th>Running</th><th>Note</th></tr></thead>
   <tbody>
   {% for w in workers %}
   <tr>
-    <td><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
-    <td>{% include "partials/cost.html" %}</td>
-    <td><span class="dot {{ w.status }}"></span> {{ w.status }}</td>
-    <td>{{ w.capabilities | join(", ") }}</td>
-    <td>{{ w.running }} / {{ w.max_running }}</td>
-    <td class="muted">{{ w.last_error or "" }}</td>
+    <td class="lead"><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
+    <td data-label="Cost">{% include "partials/cost.html" %}</td>
+    <td data-label="State"><span class="dot {{ w.status }}"></span> {{ w.status }}</td>
+    <td data-label="Capabilities">{{ w.capabilities | join(", ") }}</td>
+    <td data-label="Running">{{ w.running }} / {{ w.max_running }}</td>
+    <td class="muted note-cell">{{ w.last_error or "" }}</td>
   </tr>
   {% endfor %}
   </tbody>

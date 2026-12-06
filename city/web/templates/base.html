@@ -13,17 +13,15 @@
   {% if admin %}
   <header class="top">
     <a class="brand" href="{{ base_path }}/">Agentopolis</a>
-    <nav>
-      <a href="{{ base_path }}/">City</a>
-      <a href="{{ base_path }}/projects">Projects</a>
-      <a href="{{ base_path }}/jobs">Jobs</a>
-      <a href="{{ base_path }}/workers">Workers</a>
-      <a href="{{ base_path }}/planner">Planner</a>
-      <a href="{{ base_path }}/settings">Settings</a>
+    {% set here = request.url.path[base_path | length:] %}
+    <nav aria-label="Main">
+      {% for href, label in [("/", "City"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/settings", "Settings")] %}
+      <a href="{{ base_path }}{{ href }}"{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
     </nav>
     <form method="post" action="{{ base_path }}/logout" class="signout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <span class="muted">Signed in as <strong>{{ admin }}</strong></span>
+      <span class="muted who">Signed in as <strong>{{ admin }}</strong></span>
       <button type="submit" class="link">Sign out</button>
     </form>
   </header>

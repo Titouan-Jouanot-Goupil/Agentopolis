@@ -5,16 +5,16 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
 {% if projects %}
-<table>
+<table class="stack">
   <thead><tr><th>Project</th><th>Source</th><th>Repository</th><th>Status</th><th>Jobs</th></tr></thead>
   <tbody>
   {% for p in projects %}
   <tr>
-    <td><a href="{{ base_path }}/projects/{{ p.id }}"><strong>{{ p.name }}</strong></a></td>
-    <td class="muted">{{ p.repo_url or "empty" }}</td>
-    <td>{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
-    <td><span class="badge {{ p.status }}">{{ p.status }}</span></td>
-    <td>{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review · {{ p.jobs_total }} total</td>
+    <td class="lead"><a href="{{ base_path }}/projects/{{ p.id }}"><strong>{{ p.name }}</strong></a></td>
+    <td class="muted url" data-label="Source">{{ p.repo_url or "empty" }}</td>
+    <td data-label="Repository">{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
+    <td data-label="Status"><span class="badge {{ p.status }}">{{ p.status }}</span></td>
+    <td data-label="Jobs">{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review · {{ p.jobs_total }} total</td>
   </tr>
   {% endfor %}
   </tbody>

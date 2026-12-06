@@ -287,6 +287,58 @@ def test_planner_page_without_the_planner(city):
     assert r.status_code == 503 and r.headers["x-frame-options"] == "SAMEORIGIN"
 
 
+def test_planner_terminal_text_size(city):
+    """ttyd reads fontSize from its URL: small on phones by default, ?text= picks."""
+    with FakeTtyd(city.settings.planner_socket):
+        admin_session(city)
+        desktop = city.get("/city/planner", headers={"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"}).text
+        assert 'src="/city/planner/tty/?fontSize=14"' in desktop
+        phone = city.get("/city/planner", headers={"user-agent": "Mozilla/5.0 (Linux; Android 15) Mobile Safari/537.36"}).text
+        assert 'src="/city/planner/tty/?fontSize=11"' in phone
+        assert '?text=small" aria-current="true"' in phone
+        large = city.get("/city/planner?text=large").text
+        assert 'src="/city/planner/tty/?fontSize=17"' in large
+        odd = city.get("/city/planner?text=%22%3E%3Cscript%3E").text
+        assert "fontSize=14" in odd and "<script>" not in odd
+        assert city.get("/city/planner/tty/?fontSize=11").status_code == 200   # the page ignores the query
+        with city.websocket_connect(WS + "?fontSize=11", subprotocols=["tty"],
+                                    headers={"origin": "https://testserver"}) as ws:
+            assert ws.accepted_subprotocol == "tty"
+
+
+def test_planner_terminal_logs_why(city, caplog):
+    """A refused or closed terminal says why in the web log: the browser only sees 1006."""
+    from starlette.websockets import WebSocketDisconnect
+    caplog.set_level("INFO", logger="city.web.planner")
+    with FakeTtyd(city.settings.planner_socket):
+        with pytest.raises(WebSocketDisconnect):
+            with city.websocket_connect(WS, headers={"origin": "https://testserver"}):
+                pass
+        assert "refused: no admin session" in caplog.text
+        admin_session(city)
+        with pytest.raises(WebSocketDisconnect):
+            with city.websocket_connect(WS, headers={"origin": "https://other.example.com"}):
+                pass
+        assert "refused: origin 'https://other.example.com' is not the page's host 'testserver'" in caplog.text
+        with city.websocket_connect(WS, subprotocols=["tty"], headers={"origin": "https://testserver"}):
+            pass
+    assert "planner terminal opened for alice" in caplog.text
+    assert "cookie" not in caplog.text.lower()
+
+
+def test_header_marks_the_current_page(city):
+    admin_session(city)
+    jobs = city.get("/city/jobs").text
+    assert '<a href="/city/jobs" aria-current="page">Jobs</a>' in jobs
+    assert '<a href="/city/" aria-current' not in jobs
+    home = city.get("/city/").text
+    assert '<a href="/city/" aria-current="page">City</a>' in home
+    pid = ready_project(city)
+    project = city.get(f"/city/projects/{pid}").text
+    assert '<a href="/city/projects" aria-current="page">Projects</a>' in project
+    assert '<table class="stack">' in city.get("/city/projects").text      # cards on phones
+
+
 def test_planner_terminal_needs_a_session_and_the_same_origin(city):
     with FakeTtyd(city.settings.planner_socket):
         assert city.get("/city/planner").status_code == 303                       # signed out

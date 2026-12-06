@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import re
 import stat
@@ -26,6 +27,7 @@ from city.auth.sessions import COOKIE_NAME
 from city.web.pages import admin, render
 
 router = APIRouter()
+log = logging.getLogger("city.web.planner")
 
 TTY_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';"
            " img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'{ws}; worker-src 'self' blob:;"
@@ -57,10 +59,25 @@ def planner_up(path: str) -> bool:
         return False
 
 
+# Terminal text sizes (xterm.js fontSize). ttyd's page reads its client options
+# from its own URL query, so the iframe's URL picks the size; no script needed.
+TEXT_SIZES = {"small": 11, "medium": 14, "large": 17}
+
+
+def text_size(request: Request) -> str:
+    """The size asked for in ?text=, else small on phones (a few more columns)."""
+    asked = request.query_params.get("text", "")
+    if asked in TEXT_SIZES:
+        return asked
+    return "small" if "Mobi" in request.headers.get("user-agent", "") else "medium"
+
+
 @router.get("/planner", response_class=HTMLResponse)
 async def planner_page(request: Request) -> Response:
     session = await admin(request)
-    return render(request, "planner.html", session, up=planner_up(socket_path(request)))
+    size = text_size(request)
+    return render(request, "planner.html", session, up=planner_up(socket_path(request)),
+                  text=size, sizes=list(TEXT_SIZES), font_size=TEXT_SIZES[size])
 
 
 @router.get("/planner/tty")
@@ -92,6 +109,14 @@ def same_origin(conn) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.netloc) and parts.netloc == conn.headers.get("host")
 
 
+def refusal(conn, has_session: bool) -> str:
+    """Why a terminal connection is refused, for the log (no cookie, no address)."""
+    if not same_origin(conn):
+        return (f"origin {conn.headers.get('origin', '(none)')[:200]!r} is not the page's host "
+                f"{conn.headers.get('host', '(none)')[:200]!r}")
+    return "" if has_session else "no admin session (signed out or expired)"
+
+
 async def _session(ws: WebSocket):
     state = ws.app.state
     return await state.sessions.load(ws.cookies.get(COOKIE_NAME), state.clock())
@@ -102,15 +127,20 @@ async def tty_ws(ws: WebSocket) -> None:
     from websockets.asyncio.client import unix_connect
     from websockets.exceptions import ConnectionClosed, WebSocketException
 
-    if not same_origin(ws) or await _session(ws) is None:
+    session = await _session(ws) if same_origin(ws) else None
+    why = refusal(ws, session is not None)
+    if why:
+        log.warning("planner terminal refused: %s", why)
         await ws.close(code=1008)          # refused before the handshake: the browser sees a 403
         return
     try:
         upstream = await unix_connect(socket_path(ws), "ws://ttyd/ws", subprotocols=["tty"], open_timeout=10,
                                       max_size=1 << 22, compression=None)
-    except (OSError, WebSocketException, asyncio.TimeoutError):
+    except (OSError, WebSocketException, asyncio.TimeoutError) as exc:
+        log.warning("planner terminal: ttyd unreachable on its socket (%s)", type(exc).__name__)
         await ws.close(code=1011)
         return
+    log.info("planner terminal opened for %s", session.admin_name)
     wanted = ws.scope.get("subprotocols") or []
     await ws.accept(subprotocol="tty" if "tty" in wanted else None)
 
@@ -149,7 +179,11 @@ async def tty_ws(ws: WebSocket) -> None:
 
     tasks = [asyncio.create_task(t()) for t in (browser_to_tty, tty_to_browser, session_watch)]
     try:
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        ended = {tasks[0]: "the browser closed it", tasks[1]: "ttyd closed it",
+                 tasks[2]: "the admin session ended"}
+        log.info("planner terminal closed for %s: %s", session.admin_name,
+                 ", ".join(ended[t] for t in tasks if t in done))
     finally:
         for t in tasks:
             t.cancel()

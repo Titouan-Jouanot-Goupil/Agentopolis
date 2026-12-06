@@ -27,12 +27,12 @@
   {% endif %}
   {% if paid_workers %}
   <h3>Paid worker files</h3>
-  <table>
+  <table class="stack">
     <thead><tr><th>Worker</th><th>State</th><th>Spent this month</th><th>Cap</th></tr></thead>
     <tbody>{% for w in paid_workers %}
-      <tr><td><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> {% include "partials/cost.html" %}</td>
-        <td>{% include "partials/worker_state.html" %}</td>
-        <td>{{ "%.2f" | format(w.spent) }} EUR</td><td>{{ w.config.cost.monthly_cap_eur or "none" }}{% if w.config.cost.monthly_cap_eur %} EUR{% endif %}</td></tr>
+      <tr><td class="lead"><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> {% include "partials/cost.html" %}</td>
+        <td data-label="State">{% include "partials/worker_state.html" %}</td>
+        <td data-label="Spent this month">{{ "%.2f" | format(w.spent) }} EUR</td><td data-label="Cap">{{ w.config.cost.monthly_cap_eur or "none" }}{% if w.config.cost.monthly_cap_eur %} EUR{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
   {% else %}
