@@ -97,7 +97,7 @@ def create_app(
     templates.env.filters["plain"] = pages.plain
     inner.state.templates = templates
 
-    from city.web.routes import health, jobs, login, projects, settings as settings_routes, workers
+    from city.web.routes import api, health, jobs, login, planner, projects, settings as settings_routes, workers
 
     inner.include_router(health.router)
     inner.include_router(login.router)
@@ -106,12 +106,18 @@ def create_app(
         inner.include_router(jobs.router)
         inner.include_router(workers.router)
         inner.include_router(settings_routes.router)
+        inner.include_router(planner.router)
+        inner.include_router(api.router)
 
     @inner.exception_handler(pages.LoginRequired)
     async def login_required(request: Request, _exc) -> Response:
         if request.headers.get("hx-request"):
             return Response(status_code=401, headers={"HX-Redirect": base + "/"})
         return RedirectResponse(base + "/", status_code=303)
+
+    @inner.exception_handler(api.ApiError)
+    async def api_error(_request: Request, exc: api.ApiError) -> Response:
+        return api.error_response(exc)
 
     @inner.exception_handler(pages.CsrfFailed)
     async def csrf_failed(_request: Request, _exc) -> Response:

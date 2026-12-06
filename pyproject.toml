@@ -17,6 +17,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.2",
     "argon2-cffi>=23.1",
     "httpx>=0.27",
+    "websockets>=17.1",      # the Planner page's terminal: uvicorn serves it, the proxy reaches ttyd
 ]
 
 [project.optional-dependencies]
@@ -29,7 +30,7 @@ city = "city.cli:main"
 include = ["city*"]
 
 [tool.setuptools.package-data]
-city = ["migrations/*.sql", "web/templates/*.html", "web/templates/partials/*.html", "web/static/*"]
+city = ["migrations/*.sql", "web/templates/*.html", "web/templates/partials/*.html", "web/static/*", "planner/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run once as the city user (machinectl shell city@), and again after an update:
-# random secrets, the settings file, the city's folders, the example worker files,
-# and the Docker socket's group. Existing files are kept.
+# random secrets (database, sessions, the planner's API token), the settings
+# file, the city's folders, the example worker files, and the Docker socket's
+# group. Existing files are kept.
 # Secret files are 640 inside a 700 folder: group-readable so the containers'
 # non-root users (group 0 under rootless Docker) can read them.
 set -eu
@@ -10,7 +11,7 @@ APP="$(cd "$(dirname "$0")/.." && pwd)"
 umask 077
 
 mkdir -p "$CITY/secrets" && chmod 700 "$CITY/secrets"
-for name in db_password session_key; do
+for name in db_password session_key planner_token; do
   f="$CITY/secrets/$name"
   if [ -s "$f" ]; then
     echo "kept    $f"

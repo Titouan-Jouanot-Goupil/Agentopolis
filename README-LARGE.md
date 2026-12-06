@@ -11,9 +11,10 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 1 | VM setup script, `compose.yaml` with `db` and `web`, admin CLI, login page, status reporter, nginx location | Built |
 | 2 | Tables, the `SKIP LOCKED` claim, the dispatcher starting one container per job, the local-model worker (Aider + Ollama), the Projects and Jobs pages with cloning from a URL | Built |
 | 3 | Workers page (cards, Add worker form with a live preview, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
-| 4 to 10 | Planner, leases and quotas, handoffs, security service, tester, city map, first project | Not started |
+| 4 | The planner container (Claude Code in tmux, ttyd on a unix socket), the website terminal, the city MCP server and the planner's API, `CLAUDE.md`, clone approval, Accept | Built |
+| 5 to 10 | Leases and quotas, handoffs, security service, tester, city map, first project | Not started |
 
-Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), accepting a job and merging its branch (phase 4, with the planner), quota detection and sleeping workers (phase 5: adapters already recognise quota errors in their reports), handoffs between workers (phase 6; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
+Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), quota detection and sleeping workers (phase 5: adapters already recognise quota errors in their reports), handoffs between workers (phase 6; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
 
 ## Technologies
 
@@ -21,11 +22,13 @@ Not built yet: saved git credentials and API keys (only public repositories can 
 |---|---|---|
 | Language | Python 3.13 | One language for the whole city |
 | Web | FastAPI, Uvicorn, Jinja templates, htmx (vendored, 2.0.4) | Server-rendered pages, no build step |
-| Database | PostgreSQL 18 (official image), psycopg 3 async pool | The only channel between the website and the dispatcher (later the planner); `LISTEN/NOTIFY` wakes the dispatcher |
+| Database | PostgreSQL 18 (official image), psycopg 3 async pool | The only channel between the website, the dispatcher and (through the website's API) the planner; `LISTEN/NOTIFY` wakes the dispatcher |
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
 | Worker CLI | Codex CLI 0.172.0 (the official static binary, SHA-256 pinned, in `city-worker-codex`) | Coding with a free ChatGPT login |
+| Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
+| Terminal relay | websockets 17 | Uvicorn serves the browser's WebSocket; the proxy reaches ttyd's unix socket |
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
@@ -36,7 +39,7 @@ Not built yet: saved git credentials and API keys (only public repositories can 
 ```
 pyproject.toml          package "city"; console script `city`
 Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers
-compose.yaml            db, web, dispatcher, ollama (+ worker-aider, worker-codex: build only), all hardened
+compose.yaml            db, web, dispatcher, ollama, planner (+ worker-aider, worker-codex: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
   cli.py                city web | dispatcher | health [--dispatcher] | migrate | admin ... | project list|clone|new
@@ -45,15 +48,18 @@ city/
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,api}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, aider.py, codex.py
+  planner/              runs in the planner container, standard library only: __main__.py (start | session | health), projects-notes.md
+  mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
 images/
   ollama/Dockerfile     CPU-only Ollama, non-root
   worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
   worker-codex/Dockerfile   the Codex CLI (fetch_codex.py checks its SHA-256) + the adapter
+  planner/                  Dockerfile, fetch.py (SHA-256 check), Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md, tmux.conf
 ops/
   install-host.sh       root, once: the host setup (see below)
   make-secrets.sh       as city: secrets, settings.toml, folders, example worker files, Docker socket group
@@ -119,11 +125,11 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 ./ops/status.py test
 docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex)
 docker compose up -d --build
-docker compose ps                      # db, web, dispatcher, ollama: running (healthy)
+docker compose ps                      # db, web, dispatcher, ollama, planner: running (healthy)
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
 ```
 
-`make-secrets.sh` can be run again after an update; it keeps what exists. Besides the secrets and `settings.toml`, it creates `/srv/city/projects` and `/srv/city/workers`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
+`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects` and `/srv/city/workers`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
 
 To use another host port than 3032, put `CITY_PORT=<port>` in `/srv/city/app/.env` (git-ignored) and in your nginx `proxy_pass`.
 
@@ -159,6 +165,7 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `memory_reserve_mb` | 500 | A job starts only if `job_memory_mb + memory_reserve_mb` MB are available on the VM |
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
+| `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
 | `expected_ports` | [] | Used by the tester (phase 8) |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
@@ -172,9 +179,11 @@ Projects page (`/city/projects`):
 - Every project starts **paused**: press **Start** when jobs may run. **Pause** stops new claims, **Archive** hides it, **Delete** (type its name) removes its rows and its folder.
 - From the command line: `docker compose exec web city project clone <url> [--name N] [--branch B]`, `city project new <name>`, `city project list`.
 
-Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Retry** (with feedback) and **Cancel** are there; accepting and merging come with the planner in phase 4.
+Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Accept** (a job in review met its done criteria: jobs that depend on it can start), **Retry** (with feedback) and **Cancel** are there. Merging an accepted branch into the project is the planner's step, in `<project>/repo`.
 
-Job statuses: `ready`, `claimed` (a container runs it), `in_review` (a report is in), `failed` (no report: crash, time limit, out of memory), `cancelled`, `retry` (sent back, ready again), and `accepted`, `split`, `waiting_input` for later phases.
+A clone the planner asks for (`clone_repo`) appears on the Projects page as `awaiting_approval`: nothing is downloaded until you press **Approve and clone** (or **Reject**) on its page.
+
+Job statuses: `ready`, `claimed` (a container runs it), `in_review` (a report is in), `accepted`, `failed` (no report: crash, time limit, out of memory), `cancelled`, `retry` (sent back, ready again), `split` (replaced by smaller jobs; jobs that waited for it wait for all of them), and `waiting_input` for a later phase.
 
 ## The dispatcher
 
@@ -188,6 +197,27 @@ The `dispatcher` service claims jobs and starts containers. It is the only servi
 6. **After a restart** (or a reboot): leftover containers are removed, claimed jobs return to `ready` with `pause_reason = reboot`, interrupted git tasks fail and their project can be cloned again.
 
 Git work (check, clone, init, prepare, collect) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone and fetch get network access.
+
+## The planner
+
+The planner is you working with Claude Code, in a tmux session in the `planner` container, on your Claude Pro subscription. The **Planner** page shows that session as a terminal.
+
+- **Signing in:** open the Planner page. The first visit starts the session and Claude Code, which asks you to sign in with your claude.ai account (copy the link it shows, then paste the code back). The login stays in the `planner-home` volume. `/status` shows the login method.
+- **Never an API key:**
+  - Claude Code's managed settings, baked read-only into the image at `/etc/claude-code/managed-settings.json`, set `forceLoginMethod = "claudeai"` and `allowedProviders = ["anthropic"]`, disable bypass mode, and turn off updates, telemetry and error reports.
+  - The container refuses to start, and the session refuses to run Claude Code, if `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, a Bedrock, Vertex or Foundry switch, or an `apiKeyHelper` setting is present.
+- **Extra usage:** a Pro plan can be billed at API rates after its limits if "extra usage" is on in claude.ai, Settings, Usage. Only the account can turn it off: keep it off.
+- **Its rules:** `/etc/claude-code/CLAUDE.md` (read-only, from `images/planner/CLAUDE.md`) tells the planner to write small jobs with done criteria in batches, review reports, accept, retry or split, merge only accepted branches, and never pay. `/srv/city/projects/CLAUDE.md` holds your and the planner's notes: written once, never overwritten.
+- **City tools:** the city MCP server is the only MCP server Claude Code may load (`managed-mcp.json`). Its tools: `list_projects`, `create_project`, `clone_repo` (waits for your approval), `pause_project`, `add_jobs` (a batch of up to 50; `"#n"` in `depends_on` points at the n-th job of the batch), `list_jobs`, `get_report`, `get_handoff`, `accept`, `retry` (feedback required), `split`, `list_workers`. It calls the website's API at `/city/api/planner/*` with the token in `/srv/city/secrets/planner_token` (`Authorization: Bearer`). The planner cannot touch worker files, settings or the Paid lock.
+- **Files:** the container mounts `/srv/city/projects` (read-write, to review and merge in `<project>/repo`), its home volume, and the socket volume. Its network `egress` reaches Claude. The internal network `planner` reaches the website's API only. Claude Code's file tools are limited to `/srv/city/projects`.
+
+How the terminal reaches you:
+- ttyd listens on a unix socket in the `planner-run` volume. It has no TCP port, so no container on a Docker network can reach it.
+- The website mounts that volume and proxies ttyd's page and WebSocket (`/city/planner/tty/`) after the same checks as every page: an admin session, plus the same origin for the WebSocket. Signing out or an expired session ends the terminal within 30 seconds.
+- An open terminal nobody types in does not keep the session alive.
+- Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
+- Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.
+- After `exit` in the shell that follows Claude Code, the next visit starts a new session.
 
 ## Workers
 
@@ -277,7 +307,8 @@ docker compose exec web city admin delete <name> [--yes]
 - Sessions end after 12 hours without activity.
 - 5 wrong passwords lock that account and that IP address for 15 minutes; a locked login is refused even with the right password. Every attempt is stored (`login_attempts`) and logged. The client IP comes from the `X-Real-IP` header set by nginx.
 - CSRF: the login form uses a signed double-submit token; signed-in forms use the per-session token.
-- Headers on every response: CSP (`default-src 'self'`, `frame-ancestors 'none'`), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`.
+- Headers on every response: CSP (`default-src 'self'`, `frame-ancestors 'none'`), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`. The one exception is ttyd's page under `/city/planner/tty/` (inline script and style, framed by the Planner page only).
+- The planner's API (`/city/api/planner/*`) takes only its bearer token, compared in constant time; an admin's cookie does not work there.
 - A missing account takes as long to refuse as a wrong password.
 - `GET /city/health` returns `{"status": "ok", "db": "ok"}` or 503; Docker's health check runs `city health`.
 
@@ -318,6 +349,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
 - `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option) and the test mode with a fake Ollama server and a fake Aider.
 - `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
+- `test_planner.py`: the city MCP server over real stdio against a fake API (handshake, tool list, every tool's request and token, argument checks, errors, handoffs), and the planner entrypoint (API keys and `apiKeyHelper` refused, notes written once, ttyd only on the socket, health).
+- `test_phase4_pg.py`: the planner API (token required, clone requests that wait for approval, empty projects, batches with `#n` dependencies, bad batches refused whole, accept, retry, split with dependents rewired, workers), Approve and Reject, Accept on the Jobs page, and the Planner page's proxy to a fake ttyd on a unix socket (session, origin, CSP, WebSocket relay).
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
@@ -340,3 +373,6 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - Typing PAID is refused: `allow_paid_workers` is false in `/srv/city/settings.toml`, or web and dispatcher were not restarted after changing it (`docker compose restart web dispatcher`).
 - The local model is very slow (a few tokens per second): check `docker compose logs ollama | grep "CPU backend"`. If it loads `libggml-cpu-sse42.so` or `-x64.so`, the VM does not pass AVX2 to the guest; set the VM's CPU type to `host` (or at least x86-64-v3) in the hypervisor and restart the VM.
 - A project stays on "Cloning" with "waiting for the dispatcher": `docker compose ps dispatcher` and `docker compose logs dispatcher`.
+- The Planner page says "The planner is not running": `docker compose up -d --build planner`, then `docker compose logs planner`. "refusing to start, this could bill an API" names the variable or setting to remove.
+- `bind source path does not exist: /srv/city/secrets/planner_token`: run `./ops/make-secrets.sh` (phase 4 added that secret).
+- The planner's tools answer "a valid planner token is required": the token changed; `docker compose restart web planner`.

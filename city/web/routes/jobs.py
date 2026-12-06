@@ -65,6 +65,8 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
         await records.job_retry(job_id, feedback or None)
     elif action == "cancel":
         await records.job_cancel(job_id)
+    elif action == "accept":
+        await records.job_accept(job_id, session.admin_name)
     else:
         return Response("Not found", status_code=404)
     return go(request, f"/jobs/{job_id}")

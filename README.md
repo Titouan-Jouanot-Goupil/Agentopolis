@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 3 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a Workers page to add, test, log in and remove workers in seconds, cost badges and a three-lock Paid guard, a free local-model worker and a Codex worker on a free ChatGPT login).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 4 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a Workers page to add, test, log in and remove workers in seconds, cost badges and a three-lock Paid guard, a free local-model worker, a Codex worker on a free ChatGPT login, and the planner: Claude Code on your Pro login in a terminal on the website, writing, accepting and retrying jobs through the city's MCP tools).
 
 ## Technologies
 
@@ -9,6 +9,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Language | Python 3.13 |
 | Framework | FastAPI, Uvicorn, Jinja, htmx |
 | Database | PostgreSQL 18 |
+| Planner | Claude Code (Pro login only) in tmux, served by ttyd through the website; the city MCP server |
 | Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login |
 | Runtime | Docker Engine with Compose, rootless |
 | Front door | nginx with SSL, the city on `127.0.0.1:3032` under `/city` |
@@ -36,7 +37,7 @@ docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's m
 docker compose exec web city admin create <your-name> --generate
 ```
 
-Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account.
+Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account. Open the Planner page and sign in to Claude Code with your Pro account; keep "extra usage" off in claude.ai so nothing is billed beyond Pro.
 
 ### Dev
 

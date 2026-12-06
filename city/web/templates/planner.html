@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Planner · Agentopolis{% endblock %}
+{% block content %}
+<h1>Planner</h1>
+{% if up %}
+<p class="muted small">Claude Code in <code>/srv/city/projects</code>, in a tmux session that keeps running when you close this page. It starts the first time this page opens. <a href="{{ base_path }}/planner/tty/" target="_blank" rel="noopener">Open in its own tab</a></p>
+<iframe class="terminal" src="{{ base_path }}/planner/tty/" title="Planner terminal"></iframe>
+<details class="small">
+  <summary>Signing in and costs</summary>
+  <ul>
+    <li>Sign in with your Claude Pro account (claude.ai) when Claude Code asks. The city refuses API keys and any other provider; <code>/status</code> shows the login method.</li>
+    <li>Every message uses your Pro limits. Keep <strong>extra usage</strong> off in claude.ai, Settings, Usage: otherwise Claude Code can be billed at API rates once the limits are used.</li>
+    <li>The planner reaches the city only through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page.</li>
+    <li>Ctrl-b d detaches; <code>exit</code> after Claude Code ends closes the session, and the next visit starts a new one.</li>
+  </ul>
+</details>
+{% else %}
+<section class="panel">
+  <p><span class="dot error"></span> <strong>The planner is not running.</strong> Its terminal socket is missing.</p>
+  <p class="small">On the VM, as the <code>city</code> user: <code>cd /srv/city/app && docker compose up -d --build planner</code></p>
+</section>
+{% endif %}
+{% endblock %}

@@ -56,7 +56,7 @@ async def _with_store(fn):
 def test_migrations_and_store():
     async def body(store, first, second):
         assert first == ["001_admins_sessions.sql", "002_projects_jobs_workers.sql",
-                         "003_worker_tasks_paid_lock.sql"] and second == []
+                         "003_worker_tasks_paid_lock.sql", "004_planner.sql"] and second == []
         now = datetime.now(UTC)
         await store.ping()
         assert await store.admin_create("alice", "$argon2id$x", now)

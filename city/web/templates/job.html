@@ -16,6 +16,13 @@
   </section>
   <section class="panel">
     <h2>Actions</h2>
+    {% if job.status == "in_review" %}
+    <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/accept">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">Accept</button>
+      <span class="muted small">It meets its done criteria. Jobs that depend on it can start. Merging the branch{% if job.branch %} <code>{{ job.branch }}</code>{% endif %} into the project is the planner's step, in <code>repo/</code>.</span>
+    </form>
+    {% endif %}
     {% if job.status in ("in_review", "failed", "cancelled") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/retry">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -30,7 +37,6 @@
       <button type="submit" class="secondary">{{ "Stop and cancel" if job.status == "claimed" else "Cancel" }}</button>
     </form>
     {% endif %}
-    <p class="muted">Accepting a job and merging its branch arrives with the planner (phase 4).</p>
     <h3>Events</h3>
     <ul class="plain events">
       {% for e in events %}

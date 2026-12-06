@@ -49,6 +49,13 @@ class SessionManager:
         session.last_seen = now
         return session
 
+    async def alive(self, token: str | None, now: datetime) -> bool:
+        """Like load, but does not count as activity (an open terminal nobody types in)."""
+        if not token or len(token) > 128:
+            return False
+        session = await self.store.session_get(self.token_hash(token))
+        return session is not None and now - session.last_seen <= self.idle
+
     async def destroy(self, token: str | None) -> None:
         if token and len(token) <= 128:
             await self.store.session_delete(self.token_hash(token))

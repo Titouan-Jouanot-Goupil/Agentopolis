@@ -10,7 +10,18 @@
   <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
 </dl>
 
+{% if project.status == "awaiting_approval" %}
+<section class="panel">
+  <h2>Clone requested{% if project.requested_by %} by the {{ project.requested_by }}{% endif %}</h2>
+  <p>Nothing is downloaded until you approve. Approving clones <code>{{ project.repo_url }}</code> into <code>{{ project.path }}</code>; the project then stays paused until it is started.</p>
+  <div class="row actions">
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Approve and clone</button></form>
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reject</button></form>
+  </div>
+</section>
+{% else %}
 {% include "partials/repo.html" %}
+{% endif %}
 
 <div class="row actions">
   {% if project.status in ("paused", "awaiting_approval") and project.repo_state == "ready" %}

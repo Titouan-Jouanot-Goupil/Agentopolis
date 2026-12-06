@@ -34,14 +34,16 @@ city/
   config.py      settings.toml + /run/secrets/*
   db.py          psycopg 3 async pool, numbered SQL migrations in city/migrations/
   auth/          passwords.py (rule + Argon2), sessions.py, throttle.py, csrf.py
-  web/           app.py (mounted at base_path), routes/{login,health,projects,jobs,workers,settings}.py, templates/, static/ (htmx vendored)
+  web/           app.py (mounted at base_path), routes/{login,health,projects,jobs,workers,settings,planner,api}.py, templates/, static/ (htmx vendored)
   records.py     projects, jobs, workers, events, git tasks, worker tasks, paid confirmation, spend (SQL); the SKIP LOCKED claim
   dispatcher/    service.py (the loop), docker.py (Engine API client, hardened container specs)
   workers/       files.py: worker TOML files, cost classes, the Paid locks, safe writes for the Workers page
   projects/      urls.py (git URL allowlist), gittask.py (git work, run in short-lived containers)
   adapters/      runs inside worker containers, stdlib only: common.py, aider.py, codex.py (modes run | test | login)
-  mcp/ security/ tester/    later phases
-images/          ollama/ (CPU-only Ollama), worker-aider/, worker-codex/; built with docker compose (--profile workers)
+  planner/       the planner container's entrypoint, stdlib only (start | session | health)
+  mcp/           the city MCP server (stdio), stdlib only, run by Claude Code in the planner
+  security/ tester/    later phases
+images/          ollama/ (CPU-only Ollama), worker-aider/, worker-codex/ (--profile workers), planner/ (Claude Code, ttyd, managed settings)
 ops/             install-host.sh, make-secrets.sh, status.py (stdlib only), systemd/, nginx/city.location.conf, pre-push
 tests/           pytest
 ```

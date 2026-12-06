@@ -1,0 +1,140 @@
+"""The planner container's entrypoint. Standard library only.
+
+    python -m city.planner start     ttyd on a unix socket (the default command)
+    python -m city.planner session   what runs in the tmux session: Claude Code, then a shell
+    python -m city.planner health    the container's health check
+
+ttyd listens on a unix socket in a volume shared only with the web container,
+so nothing on a Docker network can reach the terminal. Each browser that opens
+the Planner page runs `tmux new-session -A -s planner`: the first one starts the
+session (and Claude Code), the next ones attach to it.
+
+Never an API key: the container refuses to start, and the session refuses to
+run Claude Code, while a variable or setting that would bill an API is present.
+Claude Code's managed settings (/etc/claude-code) force the claude.ai login.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+PROJECTS = Path(os.environ.get("CITY_PROJECTS_DIR", "/srv/city/projects"))
+SOCKET = os.environ.get("CITY_PLANNER_SOCKET", "/run/planner/ttyd.sock")
+SESSION = "planner"
+HERE = Path(__file__).parent
+
+# Variables that make Claude Code use API billing or another provider instead of
+# the claude.ai subscription (code.claude.com/docs/en/authentication).
+PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_PROFILE",
+            "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_BEARER_TOKEN_BEDROCK",
+            "OPENAI_API_KEY", "CODEX_API_KEY")
+PAID_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport")
+
+
+def paid_problems(env: dict | None = None, home: Path | None = None) -> list[str]:
+    env = os.environ if env is None else env
+    home = Path(env.get("HOME", "/home/planner")) if home is None else home
+    problems = [f"{k} is set" for k in PAID_ENV if env.get(k)]
+    for path in (home / ".claude" / "settings.json", home / ".claude" / "settings.local.json",
+                 PROJECTS / ".claude" / "settings.json", PROJECTS / ".claude" / "settings.local.json"):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        problems += [f"{key} is set in {path}" for key in PAID_SETTINGS if data.get(key)]
+        problems += [f"{k} is set in the env block of {path}" for k in PAID_ENV
+                     if isinstance(data.get("env"), dict) and data["env"].get(k)]
+    return problems
+
+
+def write_projects_notes(projects: Path = PROJECTS) -> None:
+    """/srv/city/projects/CLAUDE.md is the planner's and the admin's own notes:
+    written once, never overwritten. The city's rules are in /etc/claude-code/CLAUDE.md."""
+    notes = projects / "CLAUDE.md"
+    if not notes.exists():
+        notes.write_text((HERE / "projects-notes.md").read_text())
+
+
+def tmux_command(projects: Path = PROJECTS) -> list[str]:
+    return ["tmux", "new-session", "-A", "-s", SESSION, "-c", str(projects),
+            sys.executable, "-m", "city.planner", "session"]
+
+
+def ttyd_command(socket: str = SOCKET, projects: Path = PROJECTS) -> list[str]:
+    return ["ttyd", "--writable", "--interface", socket, "--max-clients", "4", "--cwd", str(projects),
+            "--client-option", "titleFixed=City planner", "--client-option", "disableLeaveAlert=true",
+            "--client-option", "fontSize=14", *tmux_command(projects)]
+
+
+def start() -> None:
+    problems = paid_problems()
+    if problems:
+        sys.exit("planner: refusing to start, this could bill an API: " + "; ".join(problems))
+    os.umask(0o007)                      # the socket: the planner and web users (group 0) only
+    write_projects_notes()
+    try:
+        if stat.S_ISSOCK(os.lstat(SOCKET).st_mode):
+            os.unlink(SOCKET)            # left by the previous run
+    except FileNotFoundError:
+        pass
+    print(f"planner: ttyd on {SOCKET}; Claude Code starts when the Planner page opens", flush=True)
+    cmd = ttyd_command()
+    os.execvp(cmd[0], cmd)
+
+
+BANNER = """\
+City planner: Claude Code in /srv/city/projects.
+- Sign in with your Claude Pro account (claude.ai). Never an API key.
+- Check with /status that the login method is your claude.ai subscription.
+- Keep "extra usage" off in claude.ai Settings > Usage, so nothing is billed beyond Pro.
+- Detach with Ctrl-b d or just close the page: the session keeps running.
+"""
+
+
+def session() -> None:
+    problems = paid_problems()
+    if problems:
+        print("Claude Code will not start, this could bill an API:\n- " + "\n- ".join(problems), flush=True)
+        print("Remove it, then type `exit` and reopen the Planner page.", flush=True)
+    else:
+        print(BANNER, flush=True)
+        try:
+            subprocess.call(["claude"], cwd=str(PROJECTS))
+        except OSError as exc:
+            print(f"claude does not start: {exc}", flush=True)
+        print("\nClaude Code exited. Type `claude` to start it again, or `exit` to end the session.", flush=True)
+    os.chdir(PROJECTS)
+    os.execvp("bash", ["bash", "-l"])
+
+
+def health() -> int:
+    try:
+        return 0 if stat.S_ISSOCK(os.stat(SOCKET).st_mode) else 1
+    except OSError:
+        return 1
+
+
+def main(argv: list[str]) -> int:
+    mode = argv[0] if argv else "start"
+    if mode == "start":
+        start()
+    elif mode == "session":
+        session()
+    elif mode == "health":
+        return health()
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

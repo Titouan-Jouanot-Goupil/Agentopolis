@@ -1,4 +1,4 @@
-# Agentopolis. Phase 3: db, web, dispatcher, ollama. Start with: docker compose up -d --build
+# Agentopolis. Phase 4: db, web, dispatcher, ollama, planner. Start with: docker compose up -d --build
 # Worker images are built apart: docker compose --profile workers build
 # Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
 name: city
@@ -56,9 +56,11 @@ services:
       - *settings-mount
       # The Workers page writes worker files here; the dispatcher reloads them.
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
+      # The planner's ttyd socket: the Planner page's terminal goes through it.
+      - {type: volume, source: planner-run, target: /run/planner, read_only: true}
     depends_on: {db: {condition: service_healthy}}
-    secrets: [db_password, session_key]
-    networks: [internal, front]
+    secrets: [db_password, session_key, planner_token]
+    networks: [internal, front, planner]
     healthcheck:
       test: ["CMD", "city", "health"]
       interval: 15s
@@ -115,6 +117,34 @@ services:
     mem_limit: 4g
     cpus: 4
 
+  # The planner: Claude Code in tmux, served to the Planner page by ttyd on a unix
+  # socket (no port), with the city MCP server calling web's API with its token.
+  # Internet for Claude only; it reaches web on the `planner` network.
+  planner:
+    <<: *hardened
+    build: {context: ., dockerfile: images/planner/Dockerfile}
+    image: city-planner:latest
+    init: true                     # reaps the tmux and shell processes
+    # Claude Code unpacks helpers into /tmp and runs them, so /tmp allows exec here.
+    tmpfs: ["/tmp:exec,mode=1777,size=1g"]
+    environment:
+      CITY_API: http://web:3032/city/api/planner
+    volumes:
+      - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
+      - planner-home:/home/planner   # Claude Code's login and settings
+      - planner-run:/run/planner     # the ttyd socket, shared with web only
+    depends_on:
+      web: {condition: service_started}
+    secrets: [planner_token]
+    networks: [egress, planner]
+    healthcheck:
+      test: ["CMD", "python", "-m", "city.planner", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 1g
+
   # Worker images: built, never started here. The dispatcher starts one
   # container per job from them.
   worker-aider:
@@ -132,11 +162,15 @@ networks:
   front: {}
   egress: {}                   # internet for ollama, git containers and online workers
   models: {internal: true}     # no internet: local-model jobs reach only ollama
+  planner: {internal: true}    # no internet: the planner's MCP server reaches web
 
 volumes:
   pgdata: {}
   ollama: {}
+  planner-home: {}
+  planner-run: {}
 
 secrets:
   db_password: {file: /srv/city/secrets/db_password}
   session_key: {file: /srv/city/secrets/session_key}
+  planner_token: {file: /srv/city/secrets/planner_token}

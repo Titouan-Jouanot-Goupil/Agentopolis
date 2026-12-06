@@ -121,7 +121,15 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
     def back(message: str) -> Response:
         return go(request, f"{here}?error={quote(message)}")
 
-    if action == "start":
+    if action == "approve":
+        if not await records.project_approve(project_id):
+            return back("This project has no clone request waiting.")
+    elif action == "reject":
+        if project["status"] != "awaiting_approval":
+            return back("This project has no clone request waiting.")
+        await records.project_delete(project_id)        # nothing was cloned: no folder to remove
+        return go(request, "/projects")
+    elif action == "start":
         if project["repo_state"] != "ready":
             return back("The repository is not ready yet.")
         await records.project_set_status(project_id, "active")

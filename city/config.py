@@ -52,6 +52,8 @@ class Settings:
     git_image: str = "city-app:latest"      # image of the short-lived git containers
     job_memory_mb: int = 1200               # memory cap of each job container
     memory_reserve_mb: int = 500            # a job starts only if this much is left after its cap
+    # Phase 4: the planner's ttyd socket, in the volume shared by planner and web.
+    planner_socket: str = "/run/planner/ttyd.sock"
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)

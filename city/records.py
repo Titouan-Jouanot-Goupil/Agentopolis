@@ -20,7 +20,8 @@ JOB_COLUMNS = """
     j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
     j.lease_expires_at, j.attempts, j.handoff_count, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
-    j.created_at, j.updated_at, p.name AS project_name, w.name AS worker_name, w.slug AS worker_slug,
+    j.created_at, j.updated_at, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
+    w.slug AS worker_slug,
     w.cost_class AS worker_cost
 """
 JOB_FROM = "FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
@@ -50,13 +51,31 @@ class Records:
 
     # ---------- projects ----------
 
-    async def project_create(self, name: str, path: str, repo_url: str | None) -> int | None:
+    async def project_create(self, name: str, path: str, repo_url: str | None,
+                             status: str = "paused", requested_by: str | None = None) -> int | None:
+        """status 'awaiting_approval' is a clone the planner asked for: no git work
+        happens until an admin approves it on the Projects page."""
         row = await self._one(
-            "INSERT INTO projects (name, path, repo_url) VALUES (%s, %s, %s)"
+            "INSERT INTO projects (name, path, repo_url, status, requested_by) VALUES (%s, %s, %s, %s, %s)"
             " ON CONFLICT (name) DO NOTHING RETURNING id",
-            (name, path, repo_url),
+            (name, path, repo_url, status, requested_by),
         )
         return row["id"] if row else None
+
+    async def project_approve(self, project_id: int) -> bool:
+        """An admin approves the planner's clone request: the clone starts, the project stays paused."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE projects SET status = 'paused', updated_at = now()"
+                " WHERE id = %s AND status = 'awaiting_approval' RETURNING repo_url", (project_id,))
+            row = await cur.fetchone()
+            if not row:
+                return False
+            kind, args = ("clone", {}) if row["repo_url"] else ("init", {"branch": "main"})
+            await conn.execute("INSERT INTO git_tasks (kind, project_id, args) VALUES (%s, %s, %s)",
+                               (kind, project_id, Jsonb(args)))
+        await self.notify("task")
+        return True
 
     async def project_get(self, project_id: int) -> dict | None:
         return await self._one("SELECT * FROM projects WHERE id = %s", (project_id,))
@@ -275,6 +294,66 @@ class Records:
             await self.event(job_id, None, "retry", {"feedback": bool(feedback)})
             await self.notify("job")
         return n == 1
+
+    async def job_accept(self, job_id: int, by: str) -> bool:
+        """The planner or an admin accepts a reviewed job: jobs that depend on it can start."""
+        n = await self._exec(
+            "UPDATE jobs SET status = 'accepted', updated_at = now() WHERE id = %s AND status = 'in_review'",
+            (job_id,))
+        if n:
+            await self.event(job_id, None, "accepted", {"by": by})
+            await self.notify("job")
+        return n == 1
+
+    async def jobs_create(self, project_id: int, jobs: list[dict], parent_id: int | None = None) -> list[int]:
+        """Create a batch of jobs in one transaction. depends_on holds job ids, or
+        "#n" for the n-th job of this batch (1-based, earlier jobs only, so no cycles).
+        Each job dict is already checked: title, goal, context, done_criteria,
+        capability, priority, token_budget, depends_on."""
+        ids: list[int] = []
+        async with self.pool.connection() as conn, conn.transaction():
+            for job in jobs:
+                deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
+                cur = await conn.execute(
+                    "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
+                    " depends_on, priority, token_budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    (project_id, parent_id, job["title"], job["goal"], job.get("context", ""),
+                     job.get("done_criteria", ""), job.get("capability", "code"), deps, job.get("priority", 0),
+                     job.get("token_budget")))
+                ids.append((await cur.fetchone())["id"])
+                await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', %s)",
+                                   (ids[-1], Jsonb({"parent": parent_id} if parent_id else {})))
+        await self.notify("job")
+        return ids
+
+    async def job_split(self, job_id: int, jobs: list[dict], by: str) -> list[int] | None:
+        """Replace a job that is not running by smaller ones. Jobs that waited for it
+        wait for all of its parts instead. Returns the new ids, or None if it cannot be split."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE jobs SET status = 'split', lease_expires_at = NULL, updated_at = now() WHERE id = %s"
+                " AND status IN ('ready', 'retry', 'waiting_input', 'in_review', 'failed', 'cancelled')"
+                " RETURNING project_id", (job_id,))
+            row = await cur.fetchone()
+            if not row:
+                return None
+            ids: list[int] = []
+            for job in jobs:
+                deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
+                cur = await conn.execute(
+                    "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
+                    " depends_on, priority, token_budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    (row["project_id"], job_id, job["title"], job["goal"], job.get("context", ""),
+                     job.get("done_criteria", ""), job.get("capability", "code"), deps, job.get("priority", 0),
+                     job.get("token_budget")))
+                ids.append((await cur.fetchone())["id"])
+            await conn.execute(
+                "UPDATE jobs SET depends_on = array_remove(depends_on, %(old)s) || %(new)s::bigint[], updated_at = now()"
+                " WHERE %(old)s = ANY(depends_on) AND NOT (id = ANY(%(new)s::bigint[]))", {"old": job_id, "new": ids})
+            await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'split', %s)",
+                               (job_id, Jsonb({"into": ids, "by": by})))
+        await self.notify("job")
+        return ids
 
     async def job_cancel(self, job_id: int) -> bool:
         n = await self._exec(
