@@ -8,7 +8,7 @@ from datetime import datetime
 from importlib import resources
 
 from psycopg import AsyncConnection
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg_pool import AsyncConnectionPool
 
 from city.store import Admin, Session
@@ -43,8 +43,9 @@ async def migrate(conn: AsyncConnection) -> list[str]:
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             " number int PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
         )
-        cur = await conn.execute("SELECT number FROM schema_migrations")
-        done = {row[0] for row in await cur.fetchall()}
+        async with conn.cursor(row_factory=tuple_row) as cur:  # pool connections default to dict rows
+            await cur.execute("SELECT number FROM schema_migrations")
+            done = {row[0] for row in await cur.fetchall()}
         for number, name, sql in migration_files():
             if number in done:
                 continue

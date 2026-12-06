@@ -43,6 +43,8 @@ async def _with_store(fn):
                 second = await migrate(conn)
             pool = make_pool(dsn)
             await pool.open(wait=True)
+            async with pool.connection() as conn:   # pool connections use dict rows: must still work
+                assert await migrate(conn) == []
             try:
                 await fn(PgStore(pool), first, second)
             finally:
