@@ -32,16 +32,19 @@ chmod 640 "$CITY/settings.toml"
 # Projects: written by the dispatcher and the job containers (user 10001, group 0
 # inside = the city group outside), so the folder is group-writable.
 mkdir -p "$CITY/projects" && chmod 770 "$CITY/projects"
-# Worker files: read by the dispatcher (group 0 inside).
-mkdir -p "$CITY/workers" && chmod 750 "$CITY/workers"
+# Worker files: read by the dispatcher and written by the Workers page (both
+# user 10001, group 0 inside = the city group outside), so group-writable.
+mkdir -p "$CITY/workers" && chmod 770 "$CITY/workers"
 if [ -z "$(ls -A "$CITY/workers")" ]; then
   for f in "$APP"/ops/workers/*.toml; do
-    install -m 640 "$f" "$CITY/workers/"
+    install -m 660 "$f" "$CITY/workers/"
     echo "created $CITY/workers/$(basename "$f")"
   done
 else
   echo "kept    $CITY/workers/ (not empty)"
 fi
+# Files the city user owns become group-writable too, so the website can edit them.
+find "$CITY/workers" -maxdepth 1 -name '*.toml' -user "$(id -u)" -exec chmod 660 {} +
 
 # The rootless Docker socket must belong to the city's own group, which is group 0
 # inside containers: the dispatcher (user 10001, group 0) can then use it. By

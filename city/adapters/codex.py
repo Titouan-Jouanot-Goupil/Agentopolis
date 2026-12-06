@@ -1,0 +1,174 @@
+"""The codex adapter: Codex CLI signed in with a free ChatGPT account.
+
+Never an API key: the adapter refuses to start if OPENAI_API_KEY, CODEX_API_KEY
+or CODEX_ACCESS_TOKEN is set (see __main__.PAID_KEYS), forces ChatGPT login in
+Codex's own config, and checks `codex login status` before every run.
+
+The login lives in the worker's own Docker volume, mounted at $CITY_LOGIN_DIR
+and used as CODEX_HOME. The city owns config.toml there and rewrites it on
+every start.
+
+Sandbox ([codex] sandbox in the worker file):
+- "container" (default): the job container is the sandbox: read-only, no
+  capabilities, only the job's folders. Codex runs without its own sandbox,
+  which needs user namespaces that hardened containers do not have. A job can
+  then read this worker's ChatGPT login: use an account made for the city.
+- "codex": Codex's own sandbox (workspace-write), for hosts that allow it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from city.adapters.common import AdapterError, LOGS, build_prompt, progress, run_streaming
+
+CODEX = shlex.split(os.environ.get("CITY_CODEX_BIN") or shutil.which("codex") or "/usr/local/bin/codex")
+
+# The city's config for Codex: ChatGPT login only, credentials in a file in the
+# volume, no update checks, no analytics, no saved transcripts.
+CONFIG = """# Written by the city on every start: edits here are lost.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[history]
+persistence = "none"
+"""
+
+QUOTA_RE = re.compile(r"(usage limit|rate limit|quota|429|too many requests|try again (in|at))", re.I)
+
+
+def home() -> Path:
+    d = Path(os.environ.get("CITY_LOGIN_DIR") or "/login")
+    if not d.is_dir():
+        raise AdapterError(f"the worker's login folder {d} is missing")
+    return d
+
+
+def codex_env() -> dict:
+    h = home()
+    (h / "config.toml").write_text(CONFIG)
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")}
+    env.update({"CODEX_HOME": str(h), "NO_COLOR": "1", "RUST_LOG": "error"})
+    return env
+
+
+def login_status(env: dict) -> str:
+    try:
+        p = subprocess.run([*CODEX, "login", "status"], capture_output=True, text=True, timeout=60, env=env,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AdapterError(f"codex does not start: {exc}") from None
+    return " ".join((p.stdout + " " + p.stderr).split())
+
+
+def require_chatgpt_login(env: dict) -> None:
+    status = login_status(env)
+    if "Logged in using ChatGPT" in status:
+        return
+    if "API key" in status:
+        raise AdapterError("Codex is set up with an API key, which would be billed: press Log out, then"
+                           " Log in with the free ChatGPT account")
+    raise AdapterError("Codex is not signed in with ChatGPT: press Log in on the Workers page"
+                       f" ({status[:200] or 'no status'})")
+
+
+def options() -> dict:
+    try:
+        data = json.loads(os.environ.get("CITY_OPTIONS") or "{}")
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def exec_args(sandbox: str) -> list[str]:
+    if sandbox == "codex":
+        return ["--sandbox", "workspace-write"]
+    return ["--dangerously-bypass-approvals-and-sandbox"]     # the container is the sandbox
+
+
+def model_args() -> list[str]:
+    model = os.environ.get("CITY_MODEL", "")
+    return ["--model", model] if model else []
+
+
+def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
+    env = codex_env()
+    require_chatgpt_login(env)
+    prompt_file = "/tmp/prompt.md"
+    with open(prompt_file, "w", encoding="utf-8") as f:
+        f.write(build_prompt(job))
+    last = LOGS / "codex.last-message.md"
+    sandbox = options().get("sandbox", "container")
+    cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", *exec_args(sandbox), *model_args(),
+           "--output-last-message", str(last), "-"]
+    progress(f"running codex exec (sandbox: {sandbox})")
+    code, lines = run_streaming(cmd, env, timeout, stdin_path=prompt_file)
+    extra: dict = {"model": os.environ.get("CITY_MODEL") or "codex default"}
+    try:
+        answer = last.read_text(errors="replace").strip()
+    except OSError:
+        answer = ""
+    if answer:
+        extra["summary"] = answer[-8000:]
+    if code not in (0, 124) and any(QUOTA_RE.search(ln) for ln in lines[-40:]):
+        extra["error"] = "Codex refused the request: usage limit of the ChatGPT plan (see the log)"
+        extra["quota"] = "yes"
+    return code, lines, extra
+
+
+TEST_QUESTION = "What is 17 + 25? Reply with the number only. Do not run any command."
+
+
+def test() -> dict:
+    env = codex_env()
+    require_chatgpt_login(env)
+    scratch = tempfile.mkdtemp(prefix="city-test-")
+    last = Path(scratch) / "answer.txt"
+    cmd = [*CODEX, "exec", "--color", "never", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+           *model_args(), "--output-last-message", str(last), TEST_QUESTION]
+    started = time.monotonic()
+    code, lines = run_streaming(cmd, env, 300, cwd=scratch, echo=lambda *a, **k: None)
+    answer = last.read_text(errors="replace").strip() if last.exists() else ""
+    result: dict = {"model": os.environ.get("CITY_MODEL") or "codex default", "answer": " ".join(answer.split())[:200],
+                    "answer_seconds": round(time.monotonic() - started), "login": "ChatGPT"}
+    if code != 0:
+        quota = any(QUOTA_RE.search(ln) for ln in lines[-40:])
+        tail = " ".join(" ".join(lines[-6:]).split())[:400]
+        return {**result, "ok": False, "quota": quota,
+                "error": ("usage limit of the ChatGPT plan: " if quota else f"codex exited with code {code}: ") + tail}
+    ok = re.search(r"(?<!\d)42(?!\d)", answer) is not None
+    result["ok"] = ok
+    if not ok:
+        result["error"] = f"Codex answered {result['answer']!r} instead of 42"
+    return result
+
+
+def login() -> dict:
+    """Device-code sign-in: prints a link and a one-time code to open on any device.
+    Device code login must be allowed in the ChatGPT account's security settings."""
+    env = codex_env()
+    if "Logged in using ChatGPT" in login_status(env):
+        print("Already signed in with ChatGPT. To use another account, press Log out first.", flush=True)
+        return {"ok": True, "logged_in": True, "already": True}
+    print("Starting the ChatGPT device sign-in. Open the link below on any device, sign in with the"
+          " free ChatGPT account made for the city, and enter the code.", flush=True)
+    code, lines = run_streaming([*CODEX, "login", "--device-auth"], env, 840, cwd=str(home()))
+    status = login_status(env)
+    ok = "Logged in using ChatGPT" in status
+    result = {"ok": ok, "logged_in": ok, "exit_code": code}
+    if not ok:
+        hint = " ".join(" ".join(lines[-4:]).split())[:300]
+        result["error"] = f"not signed in ({status[:120]}). {hint}".strip()
+    return result

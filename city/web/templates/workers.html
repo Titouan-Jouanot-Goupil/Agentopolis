@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Workers · Agentopolis{% endblock %}
+{% block content %}
+<h1>Workers</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+<p class="muted">One TOML file per worker in <code>/srv/city/workers/</code>. Adding, editing or deleting a file, here or by hand, takes effect within seconds, with no restart.
+{% if paid.open %}<span class="error">Paid workers are unlocked</span> (<a href="{{ base_path }}/settings">Settings</a>).{% else %}Paid workers are locked (<a href="{{ base_path }}/settings">Settings</a>).{% endif %}</p>
+
+<div hx-get="{{ base_path }}/workers/cards" hx-trigger="every 3s" hx-swap="innerHTML">
+  {% include "partials/worker_cards.html" %}
+</div>
+
+<section class="panel">
+  <h2>Add a worker</h2>
+  <p>Pick what it runs. The form writes its file, shows its cost badge before you save, and you can Test it before you Enable it.</p>
+  <div class="row">
+    <a class="button" href="{{ base_path }}/workers/new">Aider worker</a>
+    <a class="button" href="{{ base_path }}/workers/new?adapter=codex">Codex worker</a>
+  </div>
+  <p class="muted small">Aider: the local model, or a free API tier. Codex: the Codex CLI signed in with a free ChatGPT account. Worker images are built with <code>docker compose --profile workers build</code>.</p>
+</section>
+{% endblock %}

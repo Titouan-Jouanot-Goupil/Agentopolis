@@ -148,27 +148,46 @@ def write_report(report: dict) -> None:
     (LOGS / "REPORT.md").write_text("\n".join(lines) + "\n")
 
 
-def run_streaming(cmd: list[str], env: dict, timeout: float) -> tuple[int, list[str]]:
+def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path | None = None,
+                  stdin_path: str | None = None, echo=print) -> tuple[int, list[str]]:
     """Run a CLI, echo its output line by line to stdout and the progress log.
-    Returns (exit code, all output lines). 124 means it hit the time limit."""
-    start = time.monotonic()
+    Returns (exit code, all output lines). 124 means it hit the time limit.
+    The time limit is checked by a timer, so a silent CLI is stopped too."""
+    import threading
+
     out: list[str] = []
-    with (LOGS / "progress.log").open("a", encoding="utf-8") as plog:
-        proc = subprocess.Popen(cmd, cwd=WORK, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1)
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            line = line.rstrip("\n")
-            out.append(line)
-            print(line, flush=True)
-            plog.write(line + "\n")
-            plog.flush()
-            if time.monotonic() - start > timeout:
+    stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
+    try:
+        with (LOGS / "progress.log").open("a", encoding="utf-8") as plog:
+            proc = subprocess.Popen(cmd, cwd=cwd or WORK, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=stdin, text=True, errors="replace", bufsize=1)
+            expired = threading.Event()
+
+            def stop() -> None:
+                expired.set()
                 proc.kill()
+
+            timer = threading.Timer(timeout, stop)
+            timer.daemon = True
+            timer.start()
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    line = line.rstrip("\n")
+                    out.append(line)
+                    echo(line, flush=True)
+                    plog.write(line + "\n")
+                    plog.flush()
+                code = proc.wait()
+            finally:
+                timer.cancel()
+            if expired.is_set():
                 progress(f"stopped: over the {int(timeout)} s time limit")
-                proc.wait()
                 return 124, out
-        return proc.wait(), out
+            return code, out
+    finally:
+        if stdin_path:
+            stdin.close()
 
 
 NOISE = re.compile(r"^(Analytics have been permanently disabled|Update git (name|email) with|HTTPSConnectionPool"

@@ -59,7 +59,7 @@ async def index(request: Request) -> Response:
     records = request.app.state.records
     ctx: dict = {"workers": [], "counts": {}, "projects": []}
     if records is not None:
-        ctx = {"workers": await records.workers_list(), "counts": await records.job_counts(),
+        ctx = {"workers": await records.workers_list(include_removed=False), "counts": await records.job_counts(),
                "projects": await records.project_list(include_archived=False)}
     return render(request, "home.html", session, **ctx)
 

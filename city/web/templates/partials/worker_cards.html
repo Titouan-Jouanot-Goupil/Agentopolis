@@ -1,0 +1,27 @@
+{% set live = workers | rejectattr("status", "equalto", "removed") | list %}
+{% set gone = workers | selectattr("status", "equalto", "removed") | list %}
+{% if live %}
+<div class="cards">
+  {% for w in live %}
+  <article class="wcard {{ w.status }}">
+    <header><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a> {% include "partials/cost.html" %}</header>
+    <p class="state">{% include "partials/worker_state.html" %}</p>
+    <dl class="facts small">
+      <dt>File</dt><dd><code>{{ w.slug }}.toml</code> · {{ w.adapter }}</dd>
+      <dt>Does</dt><dd>{{ w.capabilities | join(", ") }}</dd>
+      <dt>Jobs</dt><dd>{{ w.running }} running of {{ w.max_running }}</dd>
+      <dt>Test</dt><dd>{% if w.test_status in ("pending", "running") %}running…{% elif w.test_status == "done" %}<span class="ok">passed</span> <span class="muted">{{ w.test_at | ago }}</span>{% elif w.test_status in ("failed", "cancelled") %}<span class="error">failed</span> <span class="muted">{{ w.test_at | ago }}</span>{% else %}<span class="muted">never run</span>{% endif %}</dd>
+      {% if w.config.login %}<dt>Login</dt><dd>{% if w.login_status in ("pending", "running") %}{{ w.login_kind }} running…{% elif w.login_kind == "login" and w.login_status == "done" %}<span class="ok">signed in</span> <span class="muted">{{ w.login_at | ago }}</span>{% elif w.login_kind == "logout" and w.login_status == "done" %}<span class="muted">signed out</span>{% else %}<span class="muted">not signed in</span>{% endif %}</dd>{% endif %}
+    </dl>
+    {% if w.last_error %}<p class="{{ 'muted' if w.status == 'locked' else 'error' }} small">{{ w.last_error }}</p>{% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">No worker yet. Add one below, or put a TOML file in <code>/srv/city/workers/</code>.</p>
+{% endif %}
+{% if gone %}
+<details class="removed"><summary class="muted">{{ gone | length }} removed worker{{ "s" if gone | length > 1 }} (history kept)</summary>
+  <ul class="plain">{% for w in gone %}<li><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> <span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></li>{% endfor %}</ul>
+</details>
+{% endif %}

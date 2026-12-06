@@ -7,14 +7,14 @@
   {% endfor %}
 </section>
 
-<h2>Workers</h2>
+<h2><a href="{{ base_path }}/workers">Workers</a></h2>
 {% if workers %}
 <table>
   <thead><tr><th>Worker</th><th>Cost</th><th>State</th><th>Capabilities</th><th>Running</th><th>Note</th></tr></thead>
   <tbody>
   {% for w in workers %}
   <tr>
-    <td><strong>{{ w.name }}</strong><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
+    <td><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
     <td>{% include "partials/cost.html" %}</td>
     <td><span class="dot {{ w.status }}"></span> {{ w.status }}</td>
     <td>{{ w.capabilities | join(", ") }}</td>
@@ -25,7 +25,7 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">No worker files yet. Put one TOML file per worker in <code>/srv/city/workers/</code>; the dispatcher reads them within seconds.</p>
+<p class="muted">No worker yet. <a href="{{ base_path }}/workers">Add one on the Workers page</a>, or put a TOML file in <code>/srv/city/workers/</code>.</p>
 {% endif %}
 
 <h2>Projects</h2>

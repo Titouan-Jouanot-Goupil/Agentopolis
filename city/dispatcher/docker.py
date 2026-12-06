@@ -91,6 +91,19 @@ class Docker:
         r = await self._req("GET", f"/networks/{name}", ok=(200, 404))
         return r.status_code == 200
 
+    async def volume_create(self, name: str, labels: dict[str, str]) -> None:
+        """Create a named volume; an existing one is kept as it is."""
+        if not NAME_RE.match(name):
+            raise DockerError(400, f"invalid volume name {name!r}")
+        await self._req("POST", "/volumes/create", json={"Name": name, "Labels": labels})
+
+    async def volume_remove(self, name: str) -> bool:
+        """True if removed, False if there was none. A volume in use raises (409)."""
+        if not NAME_RE.match(name):
+            raise DockerError(400, f"invalid volume name {name!r}")
+        r = await self._req("DELETE", f"/volumes/{name}", ok=(204, 404))
+        return r.status_code == 204
+
 
 def demux(raw: bytes) -> tuple[str, str]:
     """Split Docker's multiplexed log stream: 8-byte headers (stream, 0, 0, 0, size)."""
@@ -129,6 +142,7 @@ class RunSpec:
     tmpfs_mb: int = 256
     labels: dict[str, str] = field(default_factory=dict)
     workdir: str | None = None
+    volumes: list[tuple[str, str]] = field(default_factory=list)   # (named volume, target)
 
     def to_api(self) -> dict[str, Any]:
         mem = self.memory_mb * 1024 * 1024
@@ -154,6 +168,11 @@ class RunSpec:
                 "RestartPolicy": {"Name": "no"},
             },
         }
+        if self.volumes:
+            spec["HostConfig"]["Mounts"] = [
+                {"Type": "volume", "Source": name, "Target": target, "ReadOnly": False}
+                for name, target in self.volumes
+            ]
         if self.cmd is not None:
             spec["Cmd"] = self.cmd
         if self.workdir:

@@ -20,7 +20,8 @@ JOB_COLUMNS = """
     j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
     j.lease_expires_at, j.attempts, j.handoff_count, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
-    j.created_at, j.updated_at, p.name AS project_name, w.name AS worker_name, w.slug AS worker_slug
+    j.created_at, j.updated_at, p.name AS project_name, w.name AS worker_name, w.slug AS worker_slug,
+    w.cost_class AS worker_cost
 """
 JOB_FROM = "FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
 
@@ -316,17 +317,141 @@ class Records:
                 (slugs,),
             )
 
-    async def workers_list(self) -> list[dict]:
+    WORKER_COLUMNS = (
+        "w.*, (SELECT count(*) FROM jobs j WHERE j.worker_id = w.id AND j.status = 'claimed') AS running,"
+        " (SELECT min(j.id) FROM jobs j WHERE j.worker_id = w.id AND j.status = 'claimed') AS running_job,"
+        " t.id AS test_id, t.status AS test_status, t.error AS test_error, t.result AS test_result,"
+        " t.finished_at AS test_at,"
+        " l.id AS login_id, l.status AS login_status, l.kind AS login_kind, l.finished_at AS login_at"
+        " FROM workers w"
+        " LEFT JOIN LATERAL (SELECT * FROM worker_tasks x WHERE x.worker_id = w.id AND x.kind = 'test'"
+        "                    ORDER BY x.id DESC LIMIT 1) t ON true"
+        " LEFT JOIN LATERAL (SELECT * FROM worker_tasks x WHERE x.worker_id = w.id AND x.kind IN ('login', 'logout')"
+        "                    ORDER BY x.id DESC LIMIT 1) l ON true"
+    )
+
+    async def workers_list(self, include_removed: bool = True) -> list[dict]:
         return await self._all(
-            "SELECT w.*, (SELECT count(*) FROM jobs j WHERE j.worker_id = w.id AND j.status = 'claimed') AS running"
-            " FROM workers w ORDER BY w.status = 'removed', w.name"
+            f"SELECT {self.WORKER_COLUMNS} WHERE %s OR w.status <> 'removed'"
+            " ORDER BY w.status = 'removed', w.name",
+            (include_removed,),
         )
+
+    async def worker_by_slug(self, slug: str) -> dict | None:
+        return await self._one(f"SELECT {self.WORKER_COLUMNS} WHERE w.slug = %s", (slug,))
+
+    async def worker_get(self, worker_id: int) -> dict | None:
+        return await self._one(f"SELECT {self.WORKER_COLUMNS} WHERE w.id = %s", (worker_id,))
 
     async def worker_set_status(self, worker_id: int, status: str, error: str | None = None) -> None:
         await self._exec(
             "UPDATE workers SET status = %s, last_error = %s, updated_at = now() WHERE id = %s",
             (status, error, worker_id),
         )
+
+    # ---------- worker tasks: test, login, logout ----------
+
+    async def wtask_create(self, worker_id: int, kind: str, requested_by: str = "") -> int:
+        """File a task for the dispatcher; if one of this kind is already open, return it."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "INSERT INTO worker_tasks (worker_id, kind, requested_by) VALUES (%s, %s, %s)"
+                " ON CONFLICT (worker_id, kind) WHERE status IN ('pending', 'running') DO NOTHING RETURNING id",
+                (worker_id, kind, requested_by),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                cur = await conn.execute(
+                    "SELECT id FROM worker_tasks WHERE worker_id = %s AND kind = %s"
+                    " AND status IN ('pending', 'running')", (worker_id, kind))
+                row = await cur.fetchone()
+        await self.notify("worker_task")
+        return row["id"]
+
+    async def wtask_get(self, task_id: int) -> dict | None:
+        return await self._one(
+            "SELECT t.*, w.slug AS worker_slug, w.name AS worker_name FROM worker_tasks t"
+            " JOIN workers w ON w.id = t.worker_id WHERE t.id = %s", (task_id,))
+
+    async def wtask_latest(self, worker_id: int, kinds: tuple[str, ...]) -> dict | None:
+        return await self._one(
+            "SELECT * FROM worker_tasks WHERE worker_id = %s AND kind = ANY(%s) ORDER BY id DESC LIMIT 1",
+            (worker_id, list(kinds)))
+
+    async def wtask_claim(self) -> dict | None:
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE worker_tasks SET status = 'running', started_at = now() WHERE id = ("
+                " SELECT id FROM worker_tasks WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+                " RETURNING *"
+            )
+            return await cur.fetchone()
+
+    async def wtask_output(self, task_id: int, output: str) -> str | None:
+        """Save the live output; returns the task's status (cancelled means stop it)."""
+        row = await self._one(
+            "UPDATE worker_tasks SET output = %s WHERE id = %s RETURNING status", (output, task_id))
+        return row["status"] if row else None
+
+    async def wtask_finish(self, task_id: int, ok: bool, output: str, result: dict | None,
+                           error: str | None) -> None:
+        await self._exec(
+            "UPDATE worker_tasks SET status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE %s END,"
+            " output = %s, result = %s, error = %s, finished_at = now() WHERE id = %s",
+            ("done" if ok else "failed", output, Jsonb(result) if result is not None else None, error, task_id),
+        )
+
+    async def wtask_cancel(self, task_id: int) -> bool:
+        n = await self._exec(
+            "UPDATE worker_tasks SET status = 'cancelled', error = 'cancelled from the website',"
+            " finished_at = CASE WHEN status = 'pending' THEN now() ELSE finished_at END"
+            " WHERE id = %s AND status IN ('pending', 'running')", (task_id,))
+        if n:
+            await self.notify("worker_task")
+        return n == 1
+
+    async def wtasks_interrupted(self) -> int:
+        return await self._exec(
+            "UPDATE worker_tasks SET status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE 'failed' END,"
+            " error = COALESCE(error, 'interrupted by a dispatcher restart'), finished_at = now()"
+            " WHERE status = 'running' OR (status = 'cancelled' AND finished_at IS NULL)"
+        )
+
+    # ---------- the paid lock and spend ----------
+
+    async def paid_confirmation(self) -> dict | None:
+        """The typed PAID confirmation (first lock, with allow_paid_workers), or None."""
+        row = await self._one("SELECT value, updated_at FROM city_state WHERE key = 'paid_unlock'")
+        return {**row["value"], "at": row["updated_at"]} if row else None
+
+    async def paid_confirm(self, admin_name: str) -> None:
+        await self._exec(
+            "INSERT INTO city_state (key, value) VALUES ('paid_unlock', %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (Jsonb({"by": admin_name}),),
+        )
+        await self.notify("workers")
+
+    async def paid_lock(self) -> bool:
+        n = await self._exec("DELETE FROM city_state WHERE key = 'paid_unlock'")
+        if n:
+            await self.notify("workers")
+        return n == 1
+
+    async def spend_add(self, worker_id: int, eur: float, estimated: bool, note: str = "",
+                        job_id: int | None = None, task_id: int | None = None) -> None:
+        await self._exec(
+            "INSERT INTO spend (worker_id, job_id, task_id, eur, estimated, note) VALUES (%s, %s, %s, %s, %s, %s)",
+            (worker_id, job_id, task_id, round(max(0.0, float(eur)), 4), estimated, note[:500]),
+        )
+
+    async def spend_month(self) -> dict[str, float]:
+        """This calendar month's tracked spend (UTC), per worker slug."""
+        rows = await self._all(
+            "SELECT w.slug, sum(s.eur) AS eur FROM spend s JOIN workers w ON w.id = s.worker_id"
+            " WHERE s.at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' GROUP BY w.slug"
+        )
+        return {r["slug"]: float(r["eur"]) for r in rows}
 
     # ---------- events ----------
 

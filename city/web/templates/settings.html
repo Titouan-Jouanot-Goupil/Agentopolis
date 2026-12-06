@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Settings · Agentopolis{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+
+<section class="panel">
+  <h2>Paid workers</h2>
+  {% if not s.allow_paid_workers %}
+  <p><span class="dot locked"></span> <strong>Locked.</strong> <code>allow_paid_workers = false</code> in <code>/srv/city/settings.toml</code>, so no Paid worker can start, not even for a test.</p>
+  <p class="muted small">To unlock on purpose: set it to true in that file, run <code>docker compose restart web dispatcher</code>, then type PAID here. Each Paid worker also needs <code>i_accept_charges = true</code> and a <code>monthly_cap_eur</code> in its own file. Setting it back to false locks them again and clears the typed confirmation.</p>
+  {% elif not confirmation %}
+  <p><span class="dot sleeping"></span> <strong>Still locked.</strong> <code>allow_paid_workers = true</code> in settings.toml, but nobody has confirmed it here.</p>
+  <form method="post" action="{{ base_path }}/settings/paid-unlock">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="confirm">Type <strong>PAID</strong> to let workers that can charge money run, within each one's monthly cap</label>
+    <input id="confirm" name="confirm" autocomplete="off" required>
+    <button type="submit" class="dangerous">Unlock Paid workers</button>
+  </form>
+  {% else %}
+  <p><span class="dot error"></span> <strong class="error">Unlocked</strong> by {{ confirmation.by }} {{ confirmation.at | ago }}. Paid workers with <code>i_accept_charges = true</code> and a monthly cap may run, one job at a time, until their tracked spend reaches the cap. A run that reports no cost counts as the whole cap.</p>
+  <form method="post" action="{{ base_path }}/settings/paid-lock">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Lock Paid workers again</button>
+  </form>
+  {% endif %}
+  {% if paid_workers %}
+  <h3>Paid worker files</h3>
+  <table>
+    <thead><tr><th>Worker</th><th>State</th><th>Spent this month</th><th>Cap</th></tr></thead>
+    <tbody>{% for w in paid_workers %}
+      <tr><td><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> {% include "partials/cost.html" %}</td>
+        <td>{% include "partials/worker_state.html" %}</td>
+        <td>{{ "%.2f" | format(w.spent) }} EUR</td><td>{{ w.config.cost.monthly_cap_eur or "none" }}{% if w.config.cost.monthly_cap_eur %} EUR{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}
+  <p class="muted">No worker file is Paid.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>From <code>/srv/city/settings.toml</code></h2>
+  <p class="muted small">Read-only here: no container can write that file. Edit it on the VM, then <code>docker compose restart web dispatcher</code>.</p>
+  <dl class="facts">
+    <dt>Base path</dt><dd><code>{{ s.base_path }}</code></dd>
+    <dt>Jobs at once</dt><dd>{{ s.max_running }} at most (<code>max_running</code>)</dd>
+    <dt>Job memory</dt><dd>{{ s.job_memory_mb }} MB a container, {{ s.memory_reserve_mb }} MB kept free (<code>job_memory_mb</code>, <code>memory_reserve_mb</code>)</dd>
+    <dt>Git hosts</dt><dd>{{ s.git_hosts | join(", ") }} (<code>git_hosts</code>)</dd>
+    <dt>Sessions</dt><dd>end after {{ s.session_idle_hours }} idle hours</dd>
+    <dt>Login lockout</dt><dd>{{ s.login_max_failures }} failures lock for {{ s.login_lock_minutes }} minutes</dd>
+    <dt>Paid workers</dt><dd><code>allow_paid_workers = {{ "true" if s.allow_paid_workers else "false" }}</code></dd>
+  </dl>
+</section>
+{% endblock %}

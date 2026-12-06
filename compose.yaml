@@ -1,4 +1,4 @@
-# Agentopolis. Phase 2: db, web, dispatcher, ollama. Start with: docker compose up -d --build
+# Agentopolis. Phase 3: db, web, dispatcher, ollama. Start with: docker compose up -d --build
 # Worker images are built apart: docker compose --profile workers build
 # Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
 name: city
@@ -52,7 +52,10 @@ services:
     ports: ["127.0.0.1:${CITY_PORT:-3032}:3032"]
     environment:
       CITY_SETTINGS: /srv/city/settings.toml
-    volumes: [*settings-mount]
+    volumes:
+      - *settings-mount
+      # The Workers page writes worker files here; the dispatcher reloads them.
+      - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
     depends_on: {db: {condition: service_healthy}}
     secrets: [db_password, session_key]
     networks: [internal, front]
@@ -118,6 +121,11 @@ services:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-aider/Dockerfile}
     image: city-worker-aider:latest
+
+  worker-codex:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-codex/Dockerfile}
+    image: city-worker-codex:latest
 
 networks:
   internal: {internal: true}   # no internet: db lives only here

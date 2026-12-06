@@ -1,0 +1,25 @@
+# The Codex worker: the Codex CLI signed in with a free ChatGPT account, never
+# an API key (the adapter refuses one). Copied to /srv/city/workers/ by
+# ops/make-secrets.sh on a new install; edit it there or on the Workers page.
+# Build its image: docker compose --profile workers build worker-codex
+# Then on the Workers page: Log in (device code), Test, Enable.
+name         = "Codex (free ChatGPT)"
+adapter      = "codex"
+capabilities = ["code", "cheap"]
+max_running  = 1                   # one job at a time shares one login safely
+enabled      = false               # enable it after Log in and Test
+network      = "egress"            # reaches the ChatGPT servers
+
+[cost]
+class = "free"                     # free | included | paid (required; missing or unknown means paid)
+note  = "Free ChatGPT plan, Codex limits; may be time-limited"
+
+[limits]
+reset       = "from_error"
+job_minutes = 60
+
+[codex]
+# container: the job container is the sandbox (the city's containers cannot
+# run Codex's own sandbox); a job can then read this worker's login, so use
+# a ChatGPT account made for the city. codex: Codex's own sandbox.
+sandbox = "container"

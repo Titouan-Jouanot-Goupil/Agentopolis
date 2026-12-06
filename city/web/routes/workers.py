@@ -1,0 +1,323 @@
+"""Workers: cards with state and cost badge; add, edit, test, log in, enable,
+disable and remove. Every change is a worker file in /srv/city/workers, written
+here and reloaded by the dispatcher within seconds (at once, through NOTIFY).
+Test, login and logout are tasks the dispatcher runs in short-lived containers."""
+
+from __future__ import annotations
+
+import hashlib
+from urllib.parse import quote
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, Response
+
+from city.web.pages import admin, checked_form, go, render
+from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
+                                file_status, load_worker_text, read_worker_text, remove_worker_file,
+                                render_worker_file, save_worker_file, set_enabled, worker_path)
+
+router = APIRouter()
+
+RESERVED = {"new", "cards", "preview"}        # /workers/<these> are pages, not workers
+
+DEFAULTS = {
+    "slug": "", "name": "", "adapter": "aider", "capabilities": ["cheap", "code"], "max_running": 1,
+    "enabled": False, "cost_class": "free", "cost_note": "", "i_accept_charges": False, "monthly_cap_eur": None,
+    "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434", "model_edit_format": "whole",
+    "network": "", "job_minutes": 45, "codex_sandbox": "container",
+}
+
+
+def _records(request: Request):
+    return request.app.state.records
+
+
+def _dir(request: Request) -> str:
+    return request.app.state.settings.workers_dir
+
+
+def sha(text: str | None) -> str:
+    return hashlib.sha256((text or "").encode()).hexdigest()
+
+
+async def paid_state(request: Request) -> dict:
+    settings = request.app.state.settings
+    confirmation = await _records(request).paid_confirmation() if settings.allow_paid_workers else None
+    return {"allowed": settings.allow_paid_workers, "confirmation": confirmation,
+            "open": bool(settings.allow_paid_workers and confirmation)}
+
+
+def values_from_form(form) -> tuple[dict, list[str]]:
+    """The Add worker form's fields, trimmed and typed. Problems with the form
+    itself; the file's own checks come from load_worker_text."""
+    problems = []
+    v = dict(DEFAULTS)
+    v["slug"] = str(form.get("slug", "")).strip().lower()
+    v["name"] = " ".join(str(form.get("name", "")).split())[:80]
+    v["adapter"] = str(form.get("adapter", ""))
+    v["capabilities"] = [c for c in form.getlist("capabilities") if c in CAPABILITIES]
+    v["enabled"] = form.get("enabled") == "yes"
+    v["cost_class"] = str(form.get("cost_class", ""))
+    v["cost_note"] = " ".join(str(form.get("cost_note", "")).split())[:200]
+    v["i_accept_charges"] = form.get("i_accept_charges") == "yes"
+    for key in ("model_name", "model_endpoint", "model_edit_format"):
+        v[key] = str(form.get(key, "")).strip()[:200]
+    v["network"] = str(form.get("network", ""))
+    v["codex_sandbox"] = str(form.get("codex_sandbox", "container"))
+    for key, low, high, label in (("max_running", 0, 8, "Jobs at once"), ("job_minutes", 1, 1440, "Time limit")):
+        raw = str(form.get(key, "")).strip()
+        try:
+            v[key] = int(raw)
+            if not low <= v[key] <= high:
+                raise ValueError
+        except ValueError:
+            problems.append(f"{label}: a whole number from {low} to {high}")
+            v[key] = DEFAULTS[key]
+    cap = str(form.get("monthly_cap_eur", "")).strip().replace(",", ".")
+    if v["cost_class"] == "paid" and cap:
+        try:
+            v["monthly_cap_eur"] = float(cap)
+            if not 0 < v["monthly_cap_eur"] <= 10_000:
+                raise ValueError
+        except ValueError:
+            problems.append("Monthly cap: a number of euros above 0")
+            v["monthly_cap_eur"] = None
+    if not SLUG_RE.match(v["slug"]):
+        problems.append("File name: 1 to 40 lowercase letters, digits or '-', starting with a letter or digit")
+    elif v["slug"] in RESERVED:
+        problems.append(f"File name: {v['slug']} is a page of the website, pick another")
+    if not v["name"]:
+        problems.append("Name: required")
+    if v["adapter"] not in ADAPTER_SPECS:
+        problems.append("Adapter: pick one of the built adapters")
+    if v["cost_class"] not in COST_CLASSES:
+        problems.append("Cost class: required")
+    if v["network"] not in NETWORKS and v["network"] != "":       # "" = the adapter's default
+        problems.append("Network: pick one")
+    if v["adapter"] != "aider":
+        for key in ("model_endpoint", "model_edit_format"):
+            v[key] = ""
+    if v["adapter"] != "codex":
+        v["codex_sandbox"] = ""
+    elif v["codex_sandbox"] not in CODEX_SANDBOXES:
+        problems.append("Codex sandbox: pick one")
+    return v, problems
+
+
+async def check_values(request: Request, form) -> dict:
+    """Everything the preview and the save need: values, file text, problems, badge, status."""
+    v, problems = values_from_form(form)
+    text = render_worker_file(v)
+    wf = load_worker_text(v["slug"] if SLUG_RE.match(v["slug"]) else "x", text)
+    problems += [e for e in wf.errors if not e.startswith("file name")]
+    if v["cost_class"] == "paid":
+        if not v["i_accept_charges"]:
+            problems.append("Paid: tick that you accept charges (second lock)")
+        if v["monthly_cap_eur"] is None:
+            problems.append("Paid: set a monthly cap in euros (third lock)")
+    paid = await paid_state(request)
+    status, reason = file_status(wf, paid["allowed"], bool(paid["confirmation"]))
+    # "state", not "status": render() has its own status parameter (the HTTP code).
+    return {"values": v, "text": text, "problems": list(dict.fromkeys(problems)), "state": status,
+            "reason": reason, "w": {"cost_class": wf.cost_class}}
+
+
+# ---------- pages ----------
+
+@router.get("/workers", response_class=HTMLResponse)
+async def workers(request: Request) -> Response:
+    session = await admin(request)
+    return render(request, "workers.html", session, workers=await _records(request).workers_list(),
+                  paid=await paid_state(request), error=request.query_params.get("error"),
+                  note=request.query_params.get("note"))
+
+
+@router.get("/workers/cards", response_class=HTMLResponse)
+async def worker_cards(request: Request) -> Response:
+    """The cards, polled every 3 s."""
+    session = await admin(request)
+    return render(request, "partials/worker_cards.html", session, workers=await _records(request).workers_list())
+
+
+@router.get("/workers/new", response_class=HTMLResponse)
+async def worker_new(request: Request) -> Response:
+    session = await admin(request)
+    v = dict(DEFAULTS)
+    if request.query_params.get("adapter") == "codex":
+        v.update(adapter="codex", capabilities=["code", "cheap"], model_name="", model_endpoint="",
+                 model_edit_format="", job_minutes=60, cost_note="Free ChatGPT plan, Codex limits")
+    return render(request, "worker_new.html", session, v=v, adapters=ADAPTER_SPECS, capabilities=CAPABILITIES,
+                  networks=NETWORKS, sandboxes=CODEX_SANDBOXES, problems=[], paid=await paid_state(request))
+
+
+@router.post("/workers/preview", response_class=HTMLResponse)
+async def worker_preview(request: Request) -> Response:
+    """The file the form would write, its badge and the state it would get: before you save."""
+    session = await admin(request)
+    form = await checked_form(request, session)
+    return render(request, "partials/worker_preview.html", session, **await check_values(request, form))
+
+
+@router.post("/workers")
+async def worker_create(request: Request) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    checked = await check_values(request, form)
+    v = checked["values"]
+
+    def again(problems: list[str], status: int = 400) -> Response:
+        return render(request, "worker_new.html", session, status=status, v=v, adapters=ADAPTER_SPECS,
+                      capabilities=CAPABILITIES, networks=NETWORKS, sandboxes=CODEX_SANDBOXES, problems=problems,
+                      paid=checked_paid)
+
+    checked_paid = await paid_state(request)
+    if checked["problems"]:
+        return again(checked["problems"])
+    try:
+        save_worker_file(_dir(request), v["slug"], checked["text"], create=True)
+    except FileExistsError:
+        return again([f"A worker file named {v['slug']}.toml already exists: pick another file name."], 409)
+    except OSError as exc:
+        return again([f"Cannot write the file: {exc.strerror}. Check that {_dir(request)} is writable."], 500)
+    await _records(request).notify("workers")
+    return go(request, f"/workers/{v['slug']}?note={quote('Saved. The dispatcher reads it within seconds.')}")
+
+
+async def _worker_ctx(request: Request, slug: str) -> dict | None:
+    records = _records(request)
+    row = await records.worker_by_slug(slug)
+    text = read_worker_text(_dir(request), slug)
+    if row is None and text is None:
+        return None
+    test = login = None
+    if row:
+        test = await records.wtask_latest(row["id"], ("test",))
+        login = await records.wtask_latest(row["id"], ("login", "logout"))
+    try:
+        mtime = worker_path(_dir(request), slug).stat().st_mtime if text is not None else None
+    except OSError:
+        mtime = None
+    # The file is newer than what the dispatcher last read: its state is about to change.
+    waiting = text is not None and (row is None or row["status"] == "removed" or row["file_mtime"] != mtime)
+    return {"slug": slug, "w": row, "text": text, "test": test, "login": login,
+            "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None, "file_missing": text is None,
+            "waiting": waiting}
+
+
+@router.get("/workers/{slug}", response_class=HTMLResponse)
+async def worker_page(request: Request, slug: str) -> Response:
+    session = await admin(request)
+    if not SLUG_RE.match(slug):
+        return Response("Not found", status_code=404)
+    ctx = await _worker_ctx(request, slug)
+    if ctx is None:
+        return Response("Not found", status_code=404)
+    return render(request, "worker.html", session, **ctx, paid=await paid_state(request),
+                  error=request.query_params.get("error"), note=request.query_params.get("note"))
+
+
+@router.get("/workers/{slug}/live", response_class=HTMLResponse)
+async def worker_live(request: Request, slug: str) -> Response:
+    """State, test and login blocks, polled every 2 s."""
+    session = await admin(request)
+    if not SLUG_RE.match(slug):
+        return Response("Not found", status_code=404)
+    ctx = await _worker_ctx(request, slug)
+    if ctx is None:
+        return Response("Not found", status_code=404)
+    return render(request, "partials/worker_live.html", session, **ctx, paid=await paid_state(request))
+
+
+@router.get("/workers/{slug}/edit", response_class=HTMLResponse)
+async def worker_edit(request: Request, slug: str) -> Response:
+    session = await admin(request)
+    text = read_worker_text(_dir(request), slug) if SLUG_RE.match(slug) else None
+    if text is None:
+        return Response("Not found", status_code=404)
+    return render(request, "worker_edit.html", session, slug=slug, text=text, sha=sha(text), problems=[])
+
+
+@router.post("/workers/{slug}/edit")
+async def worker_edit_save(request: Request, slug: str) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    if not SLUG_RE.match(slug):
+        return Response("Not found", status_code=404)
+    text = str(form.get("text", "")).replace("\r\n", "\n")
+    current = read_worker_text(_dir(request), slug)
+    problems = []
+    if current is None:
+        problems.append("The file was removed meanwhile. Add the worker again.")
+    elif sha(current) != str(form.get("sha", "")):
+        problems.append("The file changed since you opened it. Your text is below; reload the page to see the new"
+                        " file and redo your change.")
+    else:
+        wf = load_worker_text(slug, text)
+        problems += [f"Not saved: {e}" for e in wf.errors]
+    if problems:
+        return render(request, "worker_edit.html", session, status=400, slug=slug, text=text, sha=sha(current),
+                      problems=problems)
+    try:
+        save_worker_file(_dir(request), slug, text)
+    except OSError as exc:
+        return render(request, "worker_edit.html", session, status=500, slug=slug, text=text, sha=sha(current),
+                      problems=[f"Cannot write the file: {exc.strerror}"])
+    await _records(request).notify("workers")
+    return go(request, f"/workers/{slug}?note={quote('Saved. The dispatcher reloads it within seconds.')}")
+
+
+@router.post("/workers/{slug}/{action}")
+async def worker_action(request: Request, slug: str, action: str) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    if not SLUG_RE.match(slug):
+        return Response("Not found", status_code=404)
+    records = _records(request)
+    here = f"/workers/{slug}"
+
+    def back(message: str, key: str = "error", where: str = here) -> Response:
+        return go(request, f"{where}?{key}={quote(message)}")
+
+    if action in ("enable", "disable"):
+        text = read_worker_text(_dir(request), slug)
+        if text is None:
+            return back("The worker file is gone.")
+        try:
+            save_worker_file(_dir(request), slug, set_enabled(text, action == "enable"))
+        except (ValueError, OSError) as exc:
+            return back(f"Not changed: {exc}")
+        await records.notify("workers")
+        message = ("Enabled: it takes jobs as soon as the dispatcher reloads its file." if action == "enable" else
+                   "Disabled: it takes no new job. A job it is running now finishes first.")
+        return back(message, "note")
+
+    if action == "remove":
+        row = await records.worker_by_slug(slug)
+        if not remove_worker_file(_dir(request), slug):
+            return back("The worker file was already gone.", where="/workers")
+        await records.notify("workers")
+        if row and (row["config"] or {}).get("login") and form.get("forget_login") == "yes":
+            await records.wtask_create(row["id"], "logout", session.admin_name)
+        return back(f"Removed {slug}.toml. Its history stays in the database.", "note", "/workers")
+
+    row = await records.worker_by_slug(slug)
+    if row is None or row["status"] == "removed":
+        return back("The dispatcher has not read this file yet: try again in a few seconds.")
+    if action in ("test", "login", "logout"):
+        if action != "logout" and row["status"] == "locked":
+            return back("This worker is locked: " + (row["last_error"] or "Paid"))
+        if action != "test" and not (row["config"] or {}).get("login"):
+            return back("This worker needs no login.")
+        await records.wtask_create(row["id"], action, session.admin_name)
+        return go(request, here)
+    if action == "cancel":
+        try:
+            task_id = int(str(form.get("task", "")))
+        except ValueError:
+            return back("Unknown task.")
+        task = await records.wtask_get(task_id)
+        if task is None or task["worker_id"] != row["id"]:
+            return back("Unknown task.")
+        await records.wtask_cancel(task_id)
+        return go(request, here)
+    return Response("Not found", status_code=404)

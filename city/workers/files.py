@@ -3,12 +3,20 @@
 Every file must declare its cost class. A missing or unknown class is treated
 as paid, and a paid worker stays locked unless all three locks are open:
 allow_paid_workers = true in settings with the typed PAID confirmation, then
-i_accept_charges = true and a monthly_cap_eur in the worker's own file.
+i_accept_charges = true and a monthly_cap_eur in the worker's own file. The
+dispatcher also stops a paid worker once its tracked spend reaches the cap.
+
+The website writes these files (render_worker_file, set_enabled,
+save_worker_file); anyone can also edit them by hand. Either way the
+dispatcher reloads them within seconds.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import secrets
+import stat
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,16 +24,34 @@ from pathlib import Path
 COST_CLASSES = ("free", "included", "paid")
 CAPABILITIES = ("code", "research", "long_context", "hard", "cheap")
 ADAPTERS = ("claude", "codex", "aider", "command")
-BUILT_ADAPTERS = ("aider",)   # the others arrive in later phases
 NETWORKS = ("models", "egress", "none")
-DEFAULT_IMAGES = {
-    "claude": "city-worker-claude:latest",
-    "codex": "city-worker-codex:latest",
-    "aider": "city-worker-aider:latest",
-}
+CODEX_SANDBOXES = ("container", "codex")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$")
 MAX_FILE_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class AdapterSpec:
+    image: str
+    network: str          # default network of its job containers
+    login: bool           # needs a login, kept in the worker's own Docker volume
+    needs_model: bool     # the file must name a model
+    about: str
+
+
+# Adapters with a worker image. claude and command arrive in later phases.
+ADAPTER_SPECS = {
+    "aider": AdapterSpec("city-worker-aider:latest", "models", False, True,
+                         "Aider with a model name and an endpoint: the local model, or a free API tier"),
+    "codex": AdapterSpec("city-worker-codex:latest", "egress", True, False,
+                         "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
+}
+BUILT_ADAPTERS = tuple(ADAPTER_SPECS)
+DEFAULT_IMAGES = {
+    "claude": "city-worker-claude:latest",
+    **{name: spec.image for name, spec in ADAPTER_SPECS.items()},
+}
 
 
 @dataclass
@@ -46,7 +72,18 @@ class WorkerFile:
     model: dict = field(default_factory=dict)
     network: str = "models"
     limits: dict = field(default_factory=dict)
+    options: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+
+    @property
+    def login(self) -> bool:
+        spec = ADAPTER_SPECS.get(self.adapter)
+        return bool(spec and spec.login)
+
+    @property
+    def effective_max_running(self) -> int:
+        """A paid worker runs one job at a time, so its spend is checked before each one."""
+        return min(self.max_running, 1) if self.cost_class == "paid" else self.max_running
 
     @property
     def config(self) -> dict:
@@ -55,6 +92,8 @@ class WorkerFile:
             "model": self.model,
             "network": self.network,
             "limits": self.limits,
+            "options": self.options,
+            "login": self.login,
             "cost": {"class": self.cost_class, "note": self.cost_note,
                      "i_accept_charges": self.i_accept_charges, "monthly_cap_eur": self.monthly_cap_eur},
             "enabled": self.enabled,
@@ -62,24 +101,37 @@ class WorkerFile:
         }
 
 
-def load_worker_file(path: Path) -> WorkerFile:
-    wf = WorkerFile(slug=path.stem, path=str(path))
-    if not SLUG_RE.match(path.stem):
+def load_worker_text(slug: str, text: str, path: str = "") -> WorkerFile:
+    """Parse and check a worker file's text. Never raises: problems go to .errors."""
+    wf = WorkerFile(slug=slug, path=path)
+    if not SLUG_RE.match(slug):
         wf.errors.append("file name: use 1 to 40 lowercase letters, digits or '-', then .toml")
-    try:
-        st = path.stat()
-        wf.mtime = st.st_mtime
-        if st.st_size > MAX_FILE_BYTES:
-            wf.errors.append("file is larger than 64 KiB")
-            return wf
-        data = tomllib.loads(path.read_text())
-    except (OSError, UnicodeDecodeError) as exc:
-        wf.errors.append(f"cannot read the file: {exc}")
+    if len(text.encode("utf-8", "replace")) > MAX_FILE_BYTES:
+        wf.errors.append("file is larger than 64 KiB: treated as paid")
         return wf
+    try:
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         wf.errors.append(f"invalid TOML: {exc}")
         return wf
     _fill(wf, data)
+    return wf
+
+
+def load_worker_file(path: Path) -> WorkerFile:
+    wf = WorkerFile(slug=path.stem, path=str(path))
+    try:
+        st = path.stat()
+        if st.st_size > MAX_FILE_BYTES:
+            wf.mtime = st.st_mtime
+            wf.errors.append("file is larger than 64 KiB: treated as paid")
+            return wf
+        text = path.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        wf.errors.append(f"cannot read the file: {exc}")
+        return wf
+    wf = load_worker_text(path.stem, text, str(path))
+    wf.mtime = st.st_mtime
     return wf
 
 
@@ -100,7 +152,7 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     wf.cost_note = str(cost.get("note", ""))[:200]
     wf.i_accept_charges = cost.get("i_accept_charges") is True
     cap = cost.get("monthly_cap_eur")
-    if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap > 0:
+    if isinstance(cap, (int, float)) and not isinstance(cap, bool) and 0 < cap <= 10_000:
         wf.monthly_cap_eur = float(cap)
 
     wf.name = str(data.get("name") or wf.slug)[:80]
@@ -111,6 +163,7 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     elif adapter not in BUILT_ADAPTERS:
         err(f"the {adapter} adapter is not built yet")
     wf.adapter = adapter or ""
+    spec = ADAPTER_SPECS.get(wf.adapter)
 
     image = data.get("image") or DEFAULT_IMAGES.get(wf.adapter, "")
     if not image:
@@ -138,13 +191,15 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         err("[model] must be a table")
         model = {}
     wf.model = {k: str(v)[:200] for k, v in model.items() if k in ("name", "endpoint", "edit_format")}
-    if wf.adapter == "aider" and not wf.model.get("name"):
-        err("the aider adapter needs [model] name, for example ollama_chat/qwen2.5-coder:3b")
+    if spec and spec.needs_model and not wf.model.get("name"):
+        err(f"the {wf.adapter} adapter needs [model] name, for example ollama_chat/qwen2.5-coder:3b")
 
-    network = data.get("network", "models" if wf.adapter == "aider" else "egress")
+    network = data.get("network", spec.network if spec else "egress")
     if network not in NETWORKS:
         err(f"network must be one of {', '.join(NETWORKS)}")
         network = "none"
+    if wf.adapter == "codex" and network != "egress":
+        err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
     wf.network = network
 
     limits = data.get("limits", {})
@@ -157,6 +212,19 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         minutes = 60
     wf.limits = {"reset": str(limits.get("reset", "backoff"))[:20], "job_minutes": minutes}
 
+    if wf.adapter == "codex":
+        codex = data.get("codex", {})
+        if not isinstance(codex, dict):
+            err("[codex] must be a table")
+            codex = {}
+        sandbox = codex.get("sandbox", "container")
+        if sandbox not in CODEX_SANDBOXES:
+            err(f"[codex] sandbox must be one of {', '.join(CODEX_SANDBOXES)}")
+            sandbox = "codex"
+        wf.options = {"sandbox": sandbox}
+
+
+# ---------- the locks ----------
 
 def paid_unlocked(wf: WorkerFile, allow_paid_workers: bool, paid_confirmed: bool) -> bool:
     """All three locks open: the setting with its typed confirmation, the file's own
@@ -168,7 +236,7 @@ def paid_unlocked(wf: WorkerFile, allow_paid_workers: bool, paid_confirmed: bool
 def file_status(wf: WorkerFile, allow_paid_workers: bool, paid_confirmed: bool = False) -> tuple[str, str | None]:
     """The status a worker gets from its file alone: error, locked, disabled or idle."""
     if wf.cost_class == "paid" and not paid_unlocked(wf, allow_paid_workers, paid_confirmed):
-        return "locked", "Paid worker: locked until all three locks are open"
+        return "locked", paid_lock_reason(wf, allow_paid_workers, paid_confirmed)
     if wf.errors:
         return "error", "; ".join(wf.errors)
     if not wf.enabled:
@@ -176,8 +244,177 @@ def file_status(wf: WorkerFile, allow_paid_workers: bool, paid_confirmed: bool =
     return "idle", None
 
 
+def paid_lock_reason(wf: WorkerFile, allow_paid_workers: bool, paid_confirmed: bool) -> str:
+    closed = []
+    if not allow_paid_workers:
+        closed.append("allow_paid_workers is false in settings.toml")
+    elif not paid_confirmed:
+        closed.append("PAID not typed on the Settings page")
+    if not wf.i_accept_charges:
+        closed.append("no i_accept_charges = true in its file")
+    if wf.monthly_cap_eur is None:
+        closed.append("no monthly_cap_eur in its file")
+    if wf.errors:
+        closed.append("; ".join(wf.errors))
+    return "Paid worker, locked: " + "; ".join(closed)
+
+
+def cap_status(monthly_cap_eur: float | None, spent_eur: float) -> tuple[bool, str | None]:
+    """(may run, reason) for a paid worker given this month's tracked spend."""
+    if monthly_cap_eur is None:
+        return False, "Paid worker, locked: no monthly_cap_eur in its file"
+    if spent_eur >= monthly_cap_eur:
+        return False, f"Paid worker, locked: monthly cap reached ({spent_eur:.2f} of {monthly_cap_eur:.2f} EUR)"
+    return True, None
+
+
 def scan(directory: str | Path) -> list[WorkerFile]:
     d = Path(directory)
     if not d.is_dir():
         return []
-    return [load_worker_file(p) for p in sorted(d.glob("*.toml")) if p.is_file() and not p.is_symlink()]
+    return [load_worker_file(p) for p in sorted(d.glob("*.toml"))
+            if not p.name.startswith(".") and p.is_file() and not p.is_symlink()]
+
+
+# ---------- writing files (the website) ----------
+
+def toml_str(value: str) -> str:
+    """A TOML basic string. Control characters and DEL are escaped, as TOML requires."""
+    out = ['"']
+    for ch in value:
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def render_worker_file(v: dict) -> str:
+    """The text of a worker file from the Add worker form's values (already trimmed).
+    The result is checked again with load_worker_text before it is saved."""
+    caps = ", ".join(toml_str(c) for c in v.get("capabilities", []))
+    lines = [
+        "# Written by the Add worker form. Edit it here or on the Workers page;",
+        "# the dispatcher reloads it within seconds.",
+        f"name         = {toml_str(v.get('name', ''))}",
+        f"adapter      = {toml_str(v.get('adapter', ''))}",
+        f"capabilities = [{caps}]",
+        f"max_running  = {int(v.get('max_running', 1))}",
+        f"enabled      = {'true' if v.get('enabled') else 'false'}",
+    ]
+    if v.get("network"):
+        lines.append(f"network      = {toml_str(v['network'])}")
+    lines += ["", "[cost]", f"class = {toml_str(v.get('cost_class', ''))}                     # free | included | paid"]
+    if v.get("cost_note"):
+        lines.append(f"note  = {toml_str(v['cost_note'])}")
+    if v.get("cost_class") == "paid":
+        lines.append(f"i_accept_charges = {'true' if v.get('i_accept_charges') else 'false'}")
+        if v.get("monthly_cap_eur") is not None:
+            lines.append(f"monthly_cap_eur  = {float(v['monthly_cap_eur']):g}")
+    model = {k: v.get(f"model_{k}", "") for k in ("name", "endpoint", "edit_format")}
+    if any(model.values()):
+        lines += ["", "[model]"]
+        lines += [f"{k:<11} = {toml_str(val)}" for k, val in model.items() if val]
+    lines += ["", "[limits]", 'reset       = "backoff"', f"job_minutes = {int(v.get('job_minutes', 60))}"]
+    if v.get("adapter") == "codex":
+        lines += ["", "[codex]", f"sandbox = {toml_str(v.get('codex_sandbox') or 'container')}"
+                  "   # container: the job container is the sandbox | codex: Codex's own sandbox"]
+    return "\n".join(lines) + "\n"
+
+
+_TABLE_RE = re.compile(r"^\s*\[", re.M)
+_ENABLED_RE = re.compile(r"^(\s*enabled\s*=\s*)(true|false)(.*)$", re.M)
+
+
+def set_enabled(text: str, enabled: bool) -> str:
+    """Flip the top-level enabled key, keeping comments and everything else.
+    Raises ValueError if the result does not say what was asked."""
+    value = "true" if enabled else "false"
+    first_table = _TABLE_RE.search(text)
+    head_end = first_table.start() if first_table else len(text)
+    head, rest = text[:head_end], text[head_end:]
+    if _ENABLED_RE.search(head):
+        head = _ENABLED_RE.sub(lambda m: m.group(1) + value + m.group(3), head, count=1)
+    else:
+        if head and not head.endswith("\n"):
+            head += "\n"
+        head += f"enabled      = {value}\n"
+        if rest:
+            head += "\n"
+    new = head + rest
+    try:
+        data = tomllib.loads(new)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"the file would not be valid TOML: {exc}") from None
+    if data.get("enabled") is not enabled:
+        raise ValueError("could not change the enabled line: edit the file by hand")
+    return new
+
+
+def worker_path(directory: str | Path, slug: str) -> Path:
+    if not SLUG_RE.match(slug):
+        raise ValueError("invalid worker file name")
+    return Path(directory) / f"{slug}.toml"
+
+
+def read_worker_text(directory: str | Path, slug: str) -> str | None:
+    """A worker file's text: a regular file only, never through a symlink."""
+    path = worker_path(directory, slug)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, MAX_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_FILE_BYTES:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def save_worker_file(directory: str | Path, slug: str, text: str, *, create: bool = False) -> None:
+    """Write the file atomically (a temporary file, then a rename), mode 660.
+    With create=True, refuse to replace an existing file (FileExistsError)."""
+    target = worker_path(directory, slug)
+    data = text.encode("utf-8")
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("file is larger than 64 KiB")
+    dfd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        tmp = f".{slug}.tmp-{secrets.token_hex(6)}"     # no .toml suffix: the scan never reads it
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o660, dir_fd=dfd)
+        try:
+            os.write(fd, data)
+            os.fchmod(fd, 0o660)
+        finally:
+            os.close(fd)
+        try:
+            if create:
+                os.link(tmp, target.name, src_dir_fd=dfd, dst_dir_fd=dfd)   # fails if the name exists
+                os.unlink(tmp, dir_fd=dfd)
+            else:
+                os.replace(tmp, target.name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except OSError:
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(dfd)
+
+
+def remove_worker_file(directory: str | Path, slug: str) -> bool:
+    try:
+        worker_path(directory, slug).unlink()
+    except FileNotFoundError:
+        return False
+    return True

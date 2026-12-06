@@ -1,0 +1,6 @@
+<p>Badge: {% include "partials/cost.html" %}
+{% if state == "locked" %}<strong class="error">Locked</strong>{% elif state == "error" or problems %}<strong class="error">Not ready</strong>{% elif state == "disabled" %}<strong>Disabled</strong> <span class="muted">until you press Enable</span>{% else %}<strong class="ok">Takes jobs</strong> as soon as it is saved{% endif %}</p>
+{% if state == "locked" %}<p class="muted small">{{ reason }}</p>{% endif %}
+{% if problems %}<ul class="error small">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}
+<p class="muted small">File <code>/srv/city/workers/{{ values.slug or "…" }}.toml</code>:</p>
+<pre class="log toml">{{ text }}</pre>

@@ -1,8 +1,11 @@
+import os
 from pathlib import Path
 
 import pytest
 
-from city.workers.files import file_status, load_worker_file, paid_unlocked, scan
+from city.workers.files import (cap_status, file_status, load_worker_file, load_worker_text, paid_unlocked,
+                                read_worker_text, remove_worker_file, render_worker_file, save_worker_file, scan,
+                                set_enabled, toml_str)
 
 LOCAL = """
 name = "Local"
@@ -31,8 +34,8 @@ def test_example_worker_file_in_repo_is_valid():
         pytest.skip("ops/ is not in this image")
     for f in files:
         wf = load_worker_file(f)
-        assert wf.errors == [] and wf.cost_class in ("free", "included")
-        assert file_status(wf, allow_paid_workers=False) == ("idle", None)
+        assert wf.errors == [] and wf.cost_class in ("free", "included"), (f, wf.errors)
+        assert file_status(wf, allow_paid_workers=False) in (("idle", None), ("disabled", None))
 
 
 def test_free_worker(tmp_path):
@@ -72,7 +75,8 @@ def test_paid_file_is_refused_while_any_lock_is_closed(tmp_path):
 
 @pytest.mark.parametrize("change,needle", [
     (('adapter = "aider"', 'adapter = "magic"'), "adapter must be"),
-    (('adapter = "aider"', 'adapter = "codex"'), "not built yet"),
+    (('adapter = "aider"', 'adapter = "claude"'), "not built yet"),
+    (('adapter = "aider"', 'adapter = "codex"\nnetwork = "models"'), "needs network = \"egress\""),
     (('capabilities = ["cheap", "code"]', 'capabilities = ["everything"]'), "capabilities"),
     (('capabilities = ["cheap", "code"]', 'capabilities = []'), "capabilities"),
     (("max_running = 1", "max_running = 99"), "max_running"),
@@ -97,3 +101,84 @@ def test_scan_skips_symlinks_and_other_files(tmp_path):
     (tmp_path / "link.toml").symlink_to(tmp_path / "local.toml")
     assert [w.slug for w in scan(tmp_path)] == ["local"]
     assert scan(tmp_path / "missing") == []
+
+
+# ---------- phase 3: the files the website writes ----------
+
+FORM = {"slug": "local-2", "name": 'Local "two"', "adapter": "aider", "capabilities": ["cheap", "code"],
+        "max_running": 1, "enabled": False, "cost_class": "free", "cost_note": "CPU \\ only\nreally",
+        "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434",
+        "model_edit_format": "whole", "network": "", "job_minutes": 45}
+
+
+def test_rendered_file_round_trips():
+    text = render_worker_file(FORM)
+    wf = load_worker_text("local-2", text)
+    assert wf.errors == []
+    assert (wf.name, wf.cost_note, wf.network, wf.enabled) == ('Local "two"', "CPU \\ only\nreally", "models", False)
+    assert wf.model == {"name": "ollama_chat/qwen2.5-coder:3b", "endpoint": "http://ollama:11434", "edit_format": "whole"}
+    assert file_status(wf, False) == ("disabled", None)
+
+
+def test_toml_strings_escape_control_characters():
+    import tomllib
+
+    nasty = 'a"b\\c\x00\x1f\x7f\u00e9\U0001F600\n'
+    assert tomllib.loads(f"x = {toml_str(nasty)}")["x"] == nasty
+    # A value cannot end the string and add keys of its own.
+    injected = render_worker_file({**FORM, "name": 'x"\n[cost]\nclass = "paid'})
+    assert load_worker_text("w", injected).name == 'x"\n[cost]\nclass = "paid'[:80]
+
+
+def test_rendered_codex_and_paid_files():
+    codex = load_worker_text("codex", render_worker_file({**FORM, "adapter": "codex", "model_name": "",
+                                                          "model_endpoint": "", "model_edit_format": "",
+                                                          "codex_sandbox": "container"}))
+    assert codex.errors == [] and codex.network == "egress" and codex.login and codex.options == {"sandbox": "container"}
+    paid = load_worker_text("p", render_worker_file({**FORM, "cost_class": "paid", "i_accept_charges": True,
+                                                     "monthly_cap_eur": 2.5, "max_running": 3}))
+    assert paid.cost_class == "paid" and paid.i_accept_charges and paid.monthly_cap_eur == 2.5
+    assert paid.effective_max_running == 1                   # one paid run at a time
+    assert file_status(paid, True, False)[0] == "locked"
+    assert "PAID not typed" in file_status(paid, True, False)[1]
+    assert file_status(paid, True, True) == ("disabled", None)
+
+
+def test_cap_status():
+    assert cap_status(5.0, 0.0) == (True, None)
+    assert cap_status(5.0, 4.99)[0] is True
+    ok, why = cap_status(5.0, 5.0)
+    assert not ok and "monthly cap reached" in why
+    assert cap_status(None, 0.0)[0] is False
+
+
+def test_set_enabled_keeps_comments_and_tables():
+    text = "# my worker\nname = 'x'   # keep me\nenabled = true  # on\n\n[cost]\nclass = 'free'\n[limits]\nenabled = true\n"
+    off = set_enabled(text, False)
+    assert "enabled = false  # on" in off and "# keep me" in off and off.count("enabled = true") == 1   # [limits] kept
+    assert set_enabled(off, True) == text
+    added = set_enabled("name = 'x'\n[cost]\nclass = 'free'\n", True)
+    assert load_worker_text("w", added).enabled is True and added.index("enabled") < added.index("[cost]")
+    with pytest.raises(ValueError):
+        set_enabled("name = [broken", True)
+
+
+def test_save_read_remove(tmp_path):
+    save_worker_file(tmp_path, "w1", LOCAL, create=True)
+    assert read_worker_text(tmp_path, "w1") == LOCAL
+    assert oct(os.stat(tmp_path / "w1.toml").st_mode & 0o777) == "0o660"
+    with pytest.raises(FileExistsError):
+        save_worker_file(tmp_path, "w1", "other", create=True)
+    save_worker_file(tmp_path, "w1", LOCAL.replace("enabled = true", "enabled = false"))
+    assert "enabled = false" in read_worker_text(tmp_path, "w1")
+    assert [p.name for p in tmp_path.iterdir()] == ["w1.toml"]          # no temporary file left
+    (tmp_path / "link.toml").symlink_to(tmp_path / "w1.toml")
+    assert read_worker_text(tmp_path, "link") is None                    # never through a symlink
+    with pytest.raises(ValueError):
+        save_worker_file(tmp_path, "../evil", LOCAL)
+    assert remove_worker_file(tmp_path, "w1") and not remove_worker_file(tmp_path, "w1")
+
+
+def test_dotfiles_are_not_worker_files(tmp_path):
+    write(tmp_path, LOCAL, ".w1.tmp-abc.toml")
+    assert scan(tmp_path) == []

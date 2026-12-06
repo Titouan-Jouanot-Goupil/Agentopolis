@@ -10,9 +10,10 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 |---|---|---|
 | 1 | VM setup script, `compose.yaml` with `db` and `web`, admin CLI, login page, status reporter, nginx location | Built |
 | 2 | Tables, the `SKIP LOCKED` claim, the dispatcher starting one container per job, the local-model worker (Aider + Ollama), the Projects and Jobs pages with cloning from a URL | Built |
-| 3 to 10 | Workers page, planner, leases and quotas, handoffs, security service, tester, city map, first project | Not started |
+| 3 | Workers page (cards, Add worker form with a live preview, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
+| 4 to 10 | Planner, leases and quotas, handoffs, security service, tester, city map, first project | Not started |
 
-Phase 2 does not include yet: saved git credentials (only public repositories can be cloned), accepting a job and merging its branch (phase 4, with the planner), quota detection and sleeping workers (phase 5), handoffs between workers (phase 6), the Codex and Claude workers (phase 3 on).
+Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), accepting a job and merging its branch (phase 4, with the planner), quota detection and sleeping workers (phase 5: adapters already recognise quota errors in their reports), handoffs between workers (phase 6; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
 
 ## Technologies
 
@@ -24,6 +25,7 @@ Phase 2 does not include yet: saved git credentials (only public repositories ca
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
+| Worker CLI | Codex CLI 0.172.0 (the official static binary, SHA-256 pinned, in `city-worker-codex`) | Coding with a free ChatGPT login |
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
@@ -34,27 +36,28 @@ Phase 2 does not include yet: saved git credentials (only public repositories ca
 ```
 pyproject.toml          package "city"; console script `city`
 Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers
-compose.yaml            db, web, dispatcher, ollama (+ worker-aider, build only), all hardened
+compose.yaml            db, web, dispatcher, ollama (+ worker-aider, worker-codex: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
   cli.py                city web | dispatcher | health [--dispatcher] | migrate | admin ... | project list|clone|new
   config.py             settings.toml + /run/secrets/*
   store.py              admin and session storage interface (PgStore in db.py, an in-memory one in tests)
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
-  records.py            projects, jobs, workers, events, git tasks; the SKIP LOCKED claim; NOTIFY
+  records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs)
-  workers/files.py      worker TOML files: validation, cost classes, the Paid locks
+  workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
-  adapters/             runs inside job containers, standard library only: __main__.py, common.py, aider.py
+  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, aider.py, codex.py
 images/
   ollama/Dockerfile     CPU-only Ollama, non-root
   worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
+  worker-codex/Dockerfile   the Codex CLI (fetch_codex.py checks its SHA-256) + the adapter
 ops/
   install-host.sh       root, once: the host setup (see below)
   make-secrets.sh       as city: secrets, settings.toml, folders, example worker files, Docker socket group
-  workers/local-model.toml  the example worker file
+  workers/*.toml        example worker files: local-model (enabled), codex-free (disabled until you log in)
   status.py             the status reporter
   secretscan.py         secret patterns shared by status.py and pre-push
   pre-push              git hook that refuses secrets and instance files
@@ -72,7 +75,7 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/app` | This repo | |
 | `/srv/city/settings.toml` | Instance settings (base path, limits) | 640 |
 | `/srv/city/secrets/` | `db_password`, `session_key`, `status_deploy_key` | folder 700, files 640 (key 600) |
-| `/srv/city/workers/` | One TOML file per worker, read by the dispatcher | 750 |
+| `/srv/city/workers/` | One TOML file per worker, read by the dispatcher, written by the Workers page | folder 770, files 660 |
 | `/srv/city/projects/<name>/repo` | The project's main clone; job branches are brought back here | 770 |
 | `/srv/city/projects/<name>/work/<job>` | The job's workspace: a full copy of `repo` on branch `job/<id>-<slug>` | |
 | `/srv/city/projects/<name>/logs/<job>` | `job.json`, `progress.log`, `report.json`, `REPORT.md`, Aider's chat log | |
@@ -114,7 +117,7 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 ./ops/status.py init git@github.com:<you>/<city-name>-status.git
 #   add the printed public key to the private repo: Settings, Deploy keys, Allow write access
 ./ops/status.py test
-docker compose --profile workers build # worker images (city-worker-aider)
+docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex)
 docker compose up -d --build
 docker compose ps                      # db, web, dispatcher, ollama: running (healthy)
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
@@ -150,7 +153,7 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `session_idle_hours` | 12 | Sessions end after this long without activity |
 | `login_max_failures` | 5 | Wrong passwords before the account and the IP are locked |
 | `login_lock_minutes` | 15 | Lock duration |
-| `allow_paid_workers` | false | Paid workers stay locked (phase 3 adds the typed PAID confirmation) |
+| `allow_paid_workers` | false | First lock of Paid workers: true **and** PAID typed on the Settings page; false also clears that confirmation |
 | `max_running` | 4 | Job containers running at once, all workers together |
 | `job_memory_mb` | 1200 | Memory cap of each job container (no swap) |
 | `memory_reserve_mb` | 500 | A job starts only if `job_memory_mb + memory_reserve_mb` MB are available on the VM |
@@ -188,12 +191,12 @@ Git work (check, clone, init, prepare, collect) always runs in a short-lived con
 
 ## Workers
 
-A worker is one TOML file in `/srv/city/workers/`. The dispatcher reads the folder every 5 seconds: a new, changed or deleted file takes effect without a restart. A deleted file's worker becomes `removed` and keeps its history. The website and the Add worker form come in phase 3.
+A worker is one TOML file in `/srv/city/workers/`. The **Workers** page (`/city/workers`) writes these files for you, and you can also edit them by hand: either way the dispatcher picks up a new, changed or deleted file within seconds, with no restart (at once when the website saved it, through `NOTIFY`; every 5 seconds otherwise). A deleted file's worker becomes `removed` and keeps its history.
 
 ```toml
 # /srv/city/workers/local-model.toml
 name         = "Local model (Qwen2.5-Coder 3B)"
-adapter      = "aider"             # claude | codex | aider | command (only aider is built so far)
+adapter      = "aider"             # aider | codex (claude and command: later phases)
 capabilities = ["cheap", "code"]
 max_running  = 1
 enabled      = true
@@ -211,11 +214,46 @@ edit_format = "whole"
 job_minutes = 45                   # the container is stopped after this
 ```
 
-Cost classes: a file with no `[cost] class`, or one the city does not know, is treated as **paid**. A paid worker is `locked` and never runs: the first of its three locks (`allow_paid_workers = true` confirmed by typing PAID on the website) only arrives in phase 3, and the dispatcher also refuses paid workers on its own. A file with an error (unknown adapter, bad capability, missing model) shows the reason on the home page.
+### The Workers page
 
-The adapter (`python -m city.adapters`, the entry point of every worker image) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`), exit code, duration, commits, files with line counts, and the CLI's last lines. The `claude` adapter refuses to run if `ANTHROPIC_API_KEY` is set.
+- **Cards:** each worker's state (a dot and a word: working on job N, idle, sleeping until, disabled, locked, error), its cost badge, capabilities, jobs running, last Test and, for Codex, whether it is signed in. Refreshed every 3 seconds.
+- **Add a worker:** pick Aider or Codex, fill the form. Before you save, a preview shows the exact file, its badge and the state it will get (for example "Locked" for a Paid worker). The file is written atomically, mode 660; an existing file is never replaced.
+- **Test:** the dispatcher starts the worker's image once, with no project folder, and asks "What is 17 + 25?". It checks the CLI starts, the login, the model and the quota. The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
+- **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
+- **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running finishes first (handoffs come in phase 6).
+- **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it.
+- **Remove:** deletes the file (and, if ticked, the saved login). The history stays.
 
-The aider adapter checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names.
+Test and login run as `worker_tasks`, like git tasks: the website files one, the dispatcher runs it in a hardened container (user 10001, read-only, no capabilities, memory cap) and streams its output to the page. At most one test and one login per worker are open at a time, and a running one can be cancelled.
+
+### Cost classes and the Paid lock
+
+| Class | Badge | What the city does |
+|---|---|---|
+| `free` | Free (green) | Runs normally |
+| `included` | Included in Pro (blue) | Runs; sleeps when the allowance is used up (phase 5) |
+| `paid` | Paid (red) | Refused unless all three locks are open |
+
+A file with no `[cost] class`, or one the city does not know, or that is not valid TOML, is treated as **paid**. The badge shows on the worker's card, in the Add worker preview and on every job the worker touched.
+
+The three locks, all needed:
+
+1. `allow_paid_workers = true` in `/srv/city/settings.toml` (no container can write that file) **and** PAID typed on the Settings page. A dispatcher that starts with `allow_paid_workers = false` clears the typed confirmation, so turning it back on needs PAID again.
+2. `i_accept_charges = true` in the worker's own file.
+3. `monthly_cap_eur` in the worker's own file. The city records what each paid run reports it cost, and locks the worker when this month's total reaches the cap. A paid run that reports no cost counts as the whole cap, so an unknown cost stops the worker. A paid worker runs one job at a time, and the locks and the spend are checked again, fresh, right before every start. A locked paid worker cannot even be tested.
+
+Aider reports its cost in USD; the city records the same number of euros, which overcounts a little. The cap limits what the city tracks: also set a limit at the provider.
+
+### Adapters
+
+The adapter (`python -m city.adapters`, the entry point of every worker image) has three modes. **run** (a job) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`), exit code, duration, commits, files with line counts, the CLI's summary, and its cost when it reports one. **test** and **login** print one `CITY-RESULT {json}` or `CITY-ERROR` line for the dispatcher.
+
+Every adapter refuses to start when a key that would bill an API is set: `ANTHROPIC_API_KEY` for claude; `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for codex.
+
+- **aider:** checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names.
+- **codex:** writes the city's `config.toml` in the login volume on every start (`forced_login_method = "chatgpt"`, credentials in a file, no update check, no analytics, no saved transcripts), checks `codex login status` says "Logged in using ChatGPT" (an API-key login is refused), then runs `codex exec --ephemeral` with the job's prompt on stdin. Its last message becomes the report's summary.
+
+Codex sandbox (`[codex] sandbox` in the file): `container` (the default) runs Codex without its own sandbox, because that sandbox needs user namespaces that the city's hardened containers do not have; the job container is the sandbox. A job can then read the worker's ChatGPT login and reach the internet, so sign it in with an account made for the city, with no payment method. `codex` uses Codex's own `workspace-write` sandbox, for hosts that allow it.
 
 ## Admin accounts
 
@@ -277,6 +315,9 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_gittask.py`, `test_adapter.py`: the git operations and the adapter with real git and a fake Aider; a hook or `core.fsmonitor` planted in a workspace never runs.
 - `test_dispatcher.py`: files shared with jobs never follow symlinks; a whole run (empty project, claim, workspace, container, report, collect, retry, restart, delete) against PostgreSQL, with a fake Docker that runs the real git tasks and adapter.
 - `test_phase2_pg.py`: the claim (order, dependencies, paused projects, `SKIP LOCKED` under concurrent claims, expired leases) and the Projects and Jobs pages (session, CSRF, allowlist, clone, jobs, cancel, retry, delete).
+- `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
+- `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option) and the test mode with a fake Ollama server and a fake Aider.
+- `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
@@ -294,5 +335,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - The dispatcher logs `Permission denied` on `/var/run/docker.sock`: run `./ops/make-secrets.sh`, then `systemctl --user restart docker` (the socket group, see "Start the city").
 - A worker shows `error` with "image ... is not built": `docker compose --profile workers build`. It becomes idle by itself once the image exists.
 - A job fails with "model ... is not pulled": `docker compose exec ollama ollama pull <model>`.
+- The Workers page says "Cannot write the file": the workers folder is not group-writable. Run `./ops/make-secrets.sh` (folder 770, files 660).
+- Codex Log in fails or shows no code: allow device code sign-in in the ChatGPT account's security settings, then press Log in again. Test says "not signed in with ChatGPT": press Log in.
+- Typing PAID is refused: `allow_paid_workers` is false in `/srv/city/settings.toml`, or web and dispatcher were not restarted after changing it (`docker compose restart web dispatcher`).
 - The local model is very slow (a few tokens per second): check `docker compose logs ollama | grep "CPU backend"`. If it loads `libggml-cpu-sse42.so` or `-x64.so`, the VM does not pass AVX2 to the guest; set the VM's CPU type to `host` (or at least x86-64-v3) in the hypervisor and restart the VM.
 - A project stays on "Cloning" with "waiting for the dispatcher": `docker compose ps dispatcher` and `docker compose logs dispatcher`.

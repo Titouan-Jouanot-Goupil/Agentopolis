@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Add a worker · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/workers">Workers</a> /</p>
+<h1>Add a worker</h1>
+{% if problems %}<div class="error" role="alert"><p>Not saved:</p><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="cols">
+<form method="post" action="{{ base_path }}/workers" class="worker-form"
+      hx-post="{{ base_path }}/workers/preview" hx-trigger="load, change, input delay:600ms" hx-target="#preview">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <fieldset><legend>What it runs</legend>
+    {% for name, spec in adapters.items() %}
+    <label class="choice"><input type="radio" name="adapter" value="{{ name }}"{% if v.adapter == name %} checked{% endif %}> <strong>{{ name }}</strong> <span class="muted">{{ spec.about }}</span></label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="cols three">
+    <div><label for="name">Name</label><input id="name" name="name" required maxlength="80" value="{{ v.name }}" placeholder="{{ 'Codex (free ChatGPT)' if v.adapter == 'codex' else 'Local model 2' }}"></div>
+    <div><label for="slug">File name <span class="muted">(.toml)</span></label><input id="slug" name="slug" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" value="{{ v.slug }}" placeholder="{{ 'codex-free' if v.adapter == 'codex' else 'local-model-2' }}"></div>
+  </div>
+
+  <fieldset><legend>Cost class <span class="muted">(required)</span></legend>
+    <label class="choice"><input type="radio" name="cost_class" value="free"{% if v.cost_class == "free" %} checked{% endif %}> <span class="cost free">Free</span> <span class="muted">costs nothing, ever</span></label>
+    <label class="choice"><input type="radio" name="cost_class" value="included"{% if v.cost_class == "included" %} checked{% endif %}> <span class="cost included">Included in Pro</span> <span class="muted">an allowance you already pay for; it sleeps when used up</span></label>
+    <label class="choice"><input type="radio" name="cost_class" value="paid"{% if v.cost_class == "paid" %} checked{% endif %}> <span class="cost paid">Paid</span> <span class="muted">can charge money: refused unless all three locks are open</span></label>
+    <label for="note">Note <span class="muted">(where the allowance comes from)</span></label><input id="note" name="cost_note" maxlength="200" value="{{ v.cost_note }}">
+    <div class="only-paid">
+      <label class="choice"><input type="checkbox" name="i_accept_charges" value="yes"{% if v.i_accept_charges %} checked{% endif %}> I accept that this worker can charge money (<code>i_accept_charges</code>, second lock)</label>
+      <label for="cap">Monthly cap in euros <span class="muted">(third lock: the city stops the worker at this tracked spend)</span></label>
+      <input id="cap" name="monthly_cap_eur" inputmode="decimal" value="{{ v.monthly_cap_eur if v.monthly_cap_eur is not none else '' }}">
+    </div>
+  </fieldset>
+
+  <fieldset><legend>Jobs</legend>
+    <p class="muted small">Capabilities: the kinds of job it may claim.</p>
+    {% for c in capabilities %}<label class="choice inline"><input type="checkbox" name="capabilities" value="{{ c }}"{% if c in v.capabilities %} checked{% endif %}> {{ c }}</label>{% endfor %}
+    <div class="cols three">
+      <div><label for="mr">Jobs at once</label><input id="mr" name="max_running" type="number" min="0" max="8" value="{{ v.max_running }}"></div>
+      <div><label for="min">Time limit <span class="muted">(minutes)</span></label><input id="min" name="job_minutes" type="number" min="1" max="1440" value="{{ v.job_minutes }}"></div>
+      <div><label for="net">Network</label>
+        <select id="net" name="network">
+          <option value=""{% if not v.network %} selected{% endif %}>the adapter's default</option>
+          {% for n in networks %}<option value="{{ n }}"{% if v.network == n %} selected{% endif %}>{{ n }}</option>{% endfor %}
+        </select></div>
+    </div>
+    <p class="muted small">Networks: models reaches only the local model (no internet), egress has internet, none has nothing.</p>
+  </fieldset>
+
+  <fieldset><legend>Model</legend>
+    <label for="model">Model name <span class="muted only-codex">(optional: empty means Codex's default for the plan)</span></label>
+    <input id="model" name="model_name" maxlength="200" value="{{ v.model_name }}" placeholder="ollama_chat/qwen2.5-coder:3b">
+    <div class="only-aider cols three">
+      <div><label for="endpoint">Endpoint</label><input id="endpoint" name="model_endpoint" maxlength="200" value="{{ v.model_endpoint }}" placeholder="http://ollama:11434"></div>
+      <div><label for="ef">Edit format</label><input id="ef" name="model_edit_format" maxlength="40" value="{{ v.model_edit_format }}" placeholder="whole"></div>
+    </div>
+    <div class="only-codex">
+      <label for="sandbox">Sandbox</label>
+      <select id="sandbox" name="codex_sandbox">
+        <option value="container"{% if v.codex_sandbox == "container" %} selected{% endif %}>container: the job container is the sandbox (works with the city's hardened containers)</option>
+        <option value="codex"{% if v.codex_sandbox == "codex" %} selected{% endif %}>codex: Codex's own sandbox (needs user namespaces)</option>
+      </select>
+      <p class="muted small">With the container sandbox, a job can read this worker's ChatGPT login: sign it in with an account made for the city, never one that has a payment method.</p>
+    </div>
+  </fieldset>
+
+  <label class="choice"><input type="checkbox" name="enabled" value="yes"{% if v.enabled %} checked{% endif %}> Enable at once <span class="muted">(or leave it off, press Test, then Enable)</span></label>
+  <button type="submit">Save the worker file</button>
+</form>
+<aside>
+  <h2>Before you save</h2>
+  <div id="preview" aria-live="polite"><p class="muted">The file and its badge show here.</p></div>
+</aside>
+</div>
+{% endblock %}

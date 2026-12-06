@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 2 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a free local-model worker).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 3 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a Workers page to add, test, log in and remove workers in seconds, cost badges and a three-lock Paid guard, a free local-model worker and a Codex worker on a free ChatGPT login).
 
 ## Technologies
 
@@ -9,7 +9,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Language | Python 3.13 |
 | Framework | FastAPI, Uvicorn, Jinja, htmx |
 | Database | PostgreSQL 18 |
-| Workers | Aider with a local model served by Ollama (CPU only) |
+| Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login |
 | Runtime | Docker Engine with Compose, rootless |
 | Front door | nginx with SSL, the city on `127.0.0.1:3032` under `/city` |
 
@@ -36,7 +36,7 @@ docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's m
 docker compose exec web city admin create <your-name> --generate
 ```
 
-Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain).
+Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account.
 
 ### Dev
 

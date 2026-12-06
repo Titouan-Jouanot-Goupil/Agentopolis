@@ -1,9 +1,10 @@
 """The dispatcher: reads worker files, claims jobs, and runs one container per job.
 
     loop:
-      reload worker files that changed
+      reload worker files that changed (at once on NOTIFY 'workers')
       return jobs with expired leases to ready
       run the git tasks the website asked for (check, clone, init)
+      run the worker tasks the website asked for (test, login, logout)
       for each idle or working worker with free slots:
           if free memory < job cap + reserve: wait
           claim the next ready job matching its capabilities (SKIP LOCKED)
@@ -32,7 +33,7 @@ from pathlib import Path
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.records import CHANNEL, Records
-from city.workers.files import file_status, scan
+from city.workers.files import cap_status, file_status, scan
 
 log = logging.getLogger("city.dispatcher")
 
@@ -42,6 +43,10 @@ LOG_TAIL_LINES = 200
 TICK = 5.0
 MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300}
+MAX_WORKER_TASKS = 2
+WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
+LOGIN_DIR = "/login"
+_SECRET_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)?|\b(sk|rk)-[A-Za-z0-9_-]{16,}")
 
 
 def slugify(text: str, limit: int = 30) -> str:
@@ -68,16 +73,30 @@ def tail_lines(text: str, n: int = LOG_TAIL_LINES, max_chars: int = 40_000) -> s
     return "\n".join(lines[-n:])[-max_chars:]
 
 
-def parse_task_output(stdout: str) -> tuple[bool, dict | None, str | None]:
+def parse_task_output(stdout: str, what: str = "the git container") -> tuple[bool, dict | None, str | None]:
     for line in reversed(stdout.splitlines()):
         if line.startswith("CITY-RESULT "):
             try:
-                return True, json.loads(line[len("CITY-RESULT "):]), None
+                result = json.loads(line[len("CITY-RESULT "):])
             except ValueError:
                 return False, None, "unreadable result"
+            return (True, result, None) if isinstance(result, dict) else (False, None, "unreadable result")
         if line.startswith("CITY-ERROR "):
-            return False, None, line[len("CITY-ERROR "):]
-    return False, None, "the git container gave no result"
+            return False, None, line[len("CITY-ERROR "):][:2000]
+    return False, None, f"{what} gave no result"
+
+
+def redact(text: str) -> str:
+    """Login and test output is shown on the website: hide anything shaped like a token."""
+    return _SECRET_RE.sub("[hidden]", text)
+
+
+def reported_cost(data: dict | None) -> float | None:
+    """The cost an adapter reported, in EUR, if it is a plain number."""
+    value = (data or {}).get("cost_eur")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1_000_000:
+        return float(value)
+    return None
 
 
 # ---------- files shared with job containers ----------
@@ -135,7 +154,7 @@ def clean_report(raw: bytes | None) -> dict | None:
     for k in REPORT_TEXT_KEYS:
         if isinstance(data.get(k), (str, int, float)):
             out[k] = str(data[k])[:20_000]
-    for k in ("exit_code", "duration_s", "commits"):
+    for k in ("exit_code", "duration_s", "commits", "cost_eur"):
         if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool):
             out[k] = data[k]
     if isinstance(data.get("questions"), list):
@@ -155,14 +174,19 @@ class Dispatcher:
         self.jobs: dict[int, asyncio.Task] = {}          # job id -> its run
         self.job_worker: dict[int, int] = {}             # job id -> worker id
         self.git_tasks: dict[int, asyncio.Task] = {}
+        self.worker_tasks: dict[int, asyncio.Task] = {}
         self._fingerprint: tuple | None = None
         self._last_scan = 0.0
+        self._force_sync = False
         self._warned: set[str] = set()
         self._images_seen: dict[str, float] = {}         # image -> when it was last found
         self.projects_root = Path(settings.projects_dir)
 
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
+
+    def login_volume(self, slug: str) -> str:
+        return f"{self.settings.compose_project}_login-{slug}"
 
     def warn_once(self, key: str, msg: str, *args) -> None:
         if key not in self._warned:
@@ -184,6 +208,12 @@ class Dispatcher:
         n = await self.records.tasks_interrupted()
         if n:
             log.info("%d git tasks were interrupted", n)
+        n = await self.records.wtasks_interrupted()
+        if n:
+            log.info("%d worker tasks (test, login) were interrupted", n)
+        if not self.settings.allow_paid_workers and await self.records.paid_lock():
+            # Turning the setting off closes the first lock for good: PAID must be typed again.
+            log.info("allow_paid_workers is false: the typed PAID confirmation was cleared")
 
     async def run(self, stop: asyncio.Event) -> None:
         self.projects_root.mkdir(mode=0o770, exist_ok=True)
@@ -206,7 +236,7 @@ class Dispatcher:
         finally:
             if listener:
                 listener.cancel()
-            for t in list(self.jobs.values()) + list(self.git_tasks.values()):
+            for t in list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values()):
                 t.cancel()
 
     async def listen(self) -> None:
@@ -217,7 +247,9 @@ class Dispatcher:
                 async with await psycopg.AsyncConnection.connect(self.dsn, autocommit=True) as conn:
                     await conn.execute(f"LISTEN {CHANNEL}")
                     self.wake.set()
-                    async for _ in conn.notifies():
+                    async for note in conn.notifies():
+                        if note.payload == "workers":
+                            self._force_sync = True      # a worker file or the paid lock changed
                         self.wake.set()
             except asyncio.CancelledError:
                 raise
@@ -231,26 +263,38 @@ class Dispatcher:
             if job_id not in self.jobs:
                 log.info("job %s: lease expired, back to ready", job_id)
         await self.start_git_tasks()
+        await self.start_worker_tasks()
         await self.start_jobs()
 
     # ----- workers -----
 
+    async def paid_confirmed(self) -> bool:
+        """The first lock: allow_paid_workers in settings.toml AND PAID typed on the website."""
+        return self.settings.allow_paid_workers is True and bool(await self.records.paid_confirmation())
+
     async def sync_workers(self, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and now - self._last_scan < TICK - 0.5:
+        if not (force or self._force_sync) and now - self._last_scan < TICK - 0.5:
             return
         self._last_scan = now
+        self._force_sync = False
         files = scan(self.settings.workers_dir)
+        confirmed = await self.paid_confirmed()
+        spent = await self.records.spend_month() if any(wf.cost_class == "paid" for wf in files) else {}
         entries = []
         for wf in files:
-            status, reason = file_status(wf, self.settings.allow_paid_workers)
+            status, reason = file_status(wf, self.settings.allow_paid_workers, confirmed)
+            if wf.cost_class == "paid" and status not in ("locked", "error"):
+                may_run, why = cap_status(wf.monthly_cap_eur, spent.get(wf.slug, 0.0))
+                if not may_run:
+                    status, reason = "locked", why
             entries.append({
                 "slug": wf.slug, "name": wf.name, "adapter": wf.adapter or "unknown", "image": wf.image or "",
                 "config_file": wf.path, "config": wf.config, "capabilities": wf.capabilities,
-                "max_running": wf.max_running, "cost_class": wf.cost_class, "status": status,
+                "max_running": wf.effective_max_running, "cost_class": wf.cost_class, "status": status,
                 "last_error": reason, "file_mtime": wf.mtime,
             })
-        fingerprint = tuple((e["slug"], e["file_mtime"], e["status"]) for e in entries)
+        fingerprint = tuple((e["slug"], e["file_mtime"], e["status"], e["last_error"]) for e in entries)
         if fingerprint != self._fingerprint:
             await self.records.workers_sync(entries)
             self._fingerprint = fingerprint
@@ -294,9 +338,7 @@ class Dispatcher:
                 w["status"] = "idle"
             if w["status"] not in ("idle", "working") or w["available_at"] > now:
                 continue
-            if w["cost_class"] == "paid":
-                # Defence in depth: the file check already locks paid workers, and the
-                # typed PAID confirmation (the first lock) only arrives in phase 3.
+            if w["cost_class"] == "paid" and not await self.paid_may_run(w):
                 continue
             free = w["max_running"] - self.running_for(w["id"])
             while free > 0 and len(self.jobs) < self.settings.max_running:
@@ -314,6 +356,58 @@ class Dispatcher:
                 self.jobs[job["id"]] = asyncio.create_task(self.run_job(job, w))
                 free -= 1
             await self.refresh_worker_state(w)
+
+    async def paid_may_run(self, w: dict) -> bool:
+        """Checked again right before every paid start, with fresh values: the sync
+        already locks paid workers, this is the second line of defence."""
+        cost = (w.get("config") or {}).get("cost", {})
+        if not (await self.paid_confirmed() and cost.get("i_accept_charges") is True
+                and cost.get("monthly_cap_eur")):
+            return False
+        if self.running_for(w["id"]):
+            return False            # one paid run at a time, so the cap is checked before each
+        spent = (await self.records.spend_month()).get(w["slug"], 0.0)
+        may_run, why = cap_status(float(cost["monthly_cap_eur"]), spent)
+        if not may_run:
+            await self.records.worker_set_status(w["id"], "locked", why)
+            self._force_sync = True
+        return may_run
+
+    async def record_spend(self, w: dict, data: dict | None, *, job_id: int | None = None,
+                           task_id: int | None = None) -> None:
+        """After a paid run: what it reported, or the whole cap when it reported nothing."""
+        cost = reported_cost(data)
+        if cost is None:
+            cap = float((w.get("config") or {}).get("cost", {}).get("monthly_cap_eur") or 0)
+            await self.records.spend_add(w["id"], cap, True, "the run reported no cost: counted as the whole cap",
+                                         job_id=job_id, task_id=task_id)
+            log.warning("paid worker %s: the run reported no cost; counted as its whole cap", w["slug"])
+        else:
+            await self.records.spend_add(w["id"], cost, False, "reported by the adapter", job_id=job_id,
+                                         task_id=task_id)
+        self._force_sync = True
+
+    def worker_env(self, worker: dict) -> tuple[dict[str, str], list[tuple[str, str]]]:
+        """Environment and volumes shared by a worker's job, test and login containers."""
+        cfg = worker["config"]
+        model = cfg.get("model", {})
+        env = {
+            "CITY_ADAPTER": worker["adapter"], "CITY_WORKER": worker["slug"],
+            "CITY_MODEL": model.get("name", ""), "CITY_MODEL_ENDPOINT": model.get("endpoint", ""),
+            "CITY_EDIT_FORMAT": model.get("edit_format", ""),
+            "CITY_OPTIONS": json.dumps(cfg.get("options") or {}),
+            "HOME": "/tmp/home",
+        }
+        volumes = []
+        if cfg.get("login"):
+            env["CITY_LOGIN_DIR"] = LOGIN_DIR
+            volumes.append((self.login_volume(worker["slug"]), LOGIN_DIR))
+        return env, volumes
+
+    async def ensure_volumes(self, worker: dict, volumes: list[tuple[str, str]]) -> None:
+        for name, _ in volumes:
+            await self.docker.volume_create(name, {"city.managed": "1", "city.role": "login",
+                                                   "city.worker": worker["slug"]})
 
     async def run_job(self, job: dict, worker: dict) -> None:
         job_id = job["id"]
@@ -360,17 +454,15 @@ class Dispatcher:
         write_file_safely(logs_dir, "job.json", json.dumps(task, indent=2).encode())
 
         # 2. The job container.
-        model = cfg.get("model", {})
         minutes = int(cfg.get("limits", {}).get("job_minutes", 60))
+        env, volumes = self.worker_env(worker)
+        env.update({"CITY_JOB_ID": str(job_id), "CITY_JOB_MINUTES": str(minutes)})
+        await self.ensure_volumes(worker, volumes)
         spec = RunSpec(
             image=worker["image"],
-            env={
-                "CITY_ADAPTER": worker["adapter"], "CITY_WORKER": worker["slug"], "CITY_JOB_ID": str(job_id),
-                "CITY_MODEL": model.get("name", ""), "CITY_MODEL_ENDPOINT": model.get("endpoint", ""),
-                "CITY_EDIT_FORMAT": model.get("edit_format", ""), "CITY_JOB_MINUTES": str(minutes),
-                "HOME": "/tmp/home",
-            },
+            env=env,
             mounts=[Mount(str(work_dir), "/work"), Mount(str(logs_dir), "/logs")],
+            volumes=volumes,
             network=self.net(cfg.get("network", "none")),
             memory_mb=self.settings.job_memory_mb,
             tmpfs_mb=512,
@@ -395,6 +487,8 @@ class Dispatcher:
 
         # 3. The report, and the branch brought back into the main repository.
         report = clean_report(read_file_safely(logs_dir, "report.json", REPORT_MAX_BYTES))
+        if worker["cost_class"] == "paid":
+            await self.record_spend(worker, report, job_id=job_id)
         verified = None
         if base:
             ok, res, _ = await self.git("collect", {"job_id": job_id, "branch": branch, "base_commit": base},
@@ -451,6 +545,115 @@ class Dispatcher:
         finally:
             if not waiter.done():
                 waiter.cancel()
+
+    # ----- worker tasks: test, login, logout -----
+
+    async def start_worker_tasks(self) -> None:
+        while len(self.worker_tasks) < MAX_WORKER_TASKS:
+            task = await self.records.wtask_claim()
+            if not task:
+                return
+            self.worker_tasks[task["id"]] = asyncio.create_task(self.run_worker_task(task))
+
+    async def run_worker_task(self, task: dict) -> None:
+        tid = task["id"]
+        try:
+            await self._run_worker_task(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("worker task %s failed", tid)
+            await self.records.wtask_finish(tid, False, "", None, f"{type(exc).__name__}: {exc}"[:1000])
+        finally:
+            self.worker_tasks.pop(tid, None)
+
+    async def _run_worker_task(self, task: dict) -> None:
+        tid, kind = task["id"], task["kind"]
+        w = await self.records.worker_get(task["worker_id"])
+
+        async def refuse(message: str) -> None:
+            await self.records.wtask_finish(tid, False, "", None, message)
+            log.info("worker task %s (%s) refused: %s", tid, kind, message)
+
+        if w is None:
+            return await refuse("unknown worker")
+        cfg = w["config"] or {}
+        if w["status"] == "removed" and kind != "logout":        # Remove may also delete the saved login
+            return await refuse("the worker's file was removed")
+        if kind == "logout":
+            if not cfg.get("login"):
+                return await refuse("this worker has no saved login")
+            if self.running_for(w["id"]):
+                return await refuse("a job of this worker is running: disable the worker and wait for it to end")
+            try:
+                removed = await self.docker.volume_remove(self.login_volume(w["slug"]))
+            except DockerError as exc:
+                return await refuse(f"the saved login is in use: {exc}")
+            await self.records.wtask_finish(tid, True, "", {"removed": removed}, None)
+            log.info("worker %s: saved login %s", w["slug"], "deleted" if removed else "was already absent")
+            return
+        if w["status"] == "locked":
+            return await refuse(w["last_error"] or "Paid worker, locked")      # not even a test may run
+        if cfg.get("errors"):
+            return await refuse("fix the worker file first: " + "; ".join(cfg["errors"]))
+        if kind == "login" and not cfg.get("login"):
+            return await refuse("this worker needs no login")
+        if not await self.image_ready(w["image"]):
+            return await refuse(f"image {w['image']} is not built: docker compose --profile workers build")
+        if w["cost_class"] == "paid" and not await self.paid_may_run(w):
+            return await refuse("Paid worker: locked, busy, or over its monthly cap")
+        if kind == "test" and not self.memory_ok():
+            return await refuse("not enough free memory for a test container right now: try again later")
+
+        env, volumes = self.worker_env(w)
+        await self.ensure_volumes(w, volumes)
+        if kind == "test":
+            env["CITY_LOGS"] = "/tmp/logs"
+            rs = RunSpec(image=w["image"], cmd=["test"], env=env, network=self.net(cfg.get("network", "none")),
+                         memory_mb=self.settings.job_memory_mb, tmpfs_mb=512, volumes=volumes,
+                         labels={"city.role": "test", "city.worker": w["slug"]})
+        else:
+            env["CITY_LOGS"] = "/tmp/logs"
+            rs = RunSpec(image=w["image"], cmd=["login"], env=env, network=self.net("egress"), memory_mb=512,
+                         volumes=volumes, labels={"city.role": "login", "city.worker": w["slug"]})
+        timeout = WORKER_TASK_TIMEOUTS[kind]
+        cid = await self.docker.create(f"city-{kind}-{w['slug']}-{secrets.token_hex(3)}", rs.to_api())
+        if w["cost_class"] == "paid":
+            self.job_worker[-tid] = w["id"]          # counts as the paid worker's one run meanwhile
+        cancelled = timed_out = False
+        try:
+            await self.docker.start(cid)
+            log.info("worker %s: %s container started", w["slug"], kind)
+            waiter = asyncio.create_task(self.docker.wait(cid))
+            deadline = time.monotonic() + timeout
+            while True:
+                done, _ = await asyncio.wait({waiter}, timeout=1.0)
+                if done:
+                    break
+                out, err = await self.docker.logs(cid, tail=200)
+                status = await self.records.wtask_output(tid, redact(tail_lines(out + err, 60)))
+                if status == "cancelled" and not cancelled:
+                    cancelled = True
+                    await self.docker.kill(cid)
+                elif time.monotonic() > deadline and not timed_out:
+                    timed_out = True
+                    await self.docker.kill(cid)
+            stdout, stderr = await self.docker.logs(cid)
+        finally:
+            await self.docker.remove(cid)
+            self.job_worker.pop(-tid, None)
+        shown = redact(tail_lines(stdout + ("\n" + stderr if stderr.strip() else ""), 80))
+        ok, result, error = parse_task_output(stdout, f"the {kind} container")
+        if w["cost_class"] == "paid":
+            await self.record_spend(w, result, task_id=tid)
+        if timed_out:
+            ok, error = False, f"stopped after {timeout // 60} minutes"
+        elif cancelled:
+            ok, error = False, "cancelled from the website"
+        elif ok and result.get("ok") is False:
+            ok, error = False, str(result.get("error") or f"the {kind} failed")[:2000]
+        await self.records.wtask_finish(tid, ok, shown, result, None if ok else error)
+        log.info("worker %s: %s %s", w["slug"], kind, "passed" if ok else f"failed: {error}")
 
     # ----- git tasks -----
 

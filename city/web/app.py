@@ -96,13 +96,15 @@ def create_app(
     templates.env.filters["ago"] = pages.fmt_ago
     inner.state.templates = templates
 
-    from city.web.routes import health, jobs, login, projects
+    from city.web.routes import health, jobs, login, projects, settings as settings_routes, workers
 
     inner.include_router(health.router)
     inner.include_router(login.router)
     if records is not None:
         inner.include_router(projects.router)
         inner.include_router(jobs.router)
+        inner.include_router(workers.router)
+        inner.include_router(settings_routes.router)
 
     @inner.exception_handler(pages.LoginRequired)
     async def login_required(request: Request, _exc) -> Response:

@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
+import subprocess
+import tempfile
+import time
 import urllib.error
 import urllib.request
 
-from city.adapters.common import AdapterError, LOGS, build_prompt, mentioned_files, progress, run_streaming
+from city.adapters.common import (AdapterError, LOGS, build_prompt, mentioned_files, progress, run_streaming,
+                                  summary_from)
 
 AIDER = shlex.split(os.environ.get("CITY_AIDER_BIN") or shutil.which("aider") or "/opt/aider/bin/aider")
 
@@ -60,7 +65,21 @@ def command(job: dict, model: str, prompt_file: str) -> list[str]:
     return cmd
 
 
-def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
+COST_RE = re.compile(r"Cost: \$(\d+(?:\.\d+)?) message, \$(\d+(?:\.\d+)?) session")
+QUOTA_RE = re.compile(r"(rate.?limit|quota|429|resource.?exhausted|too many requests)", re.I)
+
+
+def session_cost(lines: list[str]) -> float | None:
+    """Aider's own count of the session's cost in USD (its last "Cost:" line)."""
+    cost = None
+    for line in lines:
+        m = COST_RE.search(line)
+        if m:
+            cost = float(m.group(2))
+    return cost
+
+
+def aider_env() -> tuple[str, str, dict]:
     model = os.environ.get("CITY_MODEL", "")
     endpoint = os.environ.get("CITY_MODEL_ENDPOINT", "")
     if not model:
@@ -69,6 +88,19 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     env.update({"LITELLM_LOCAL_MODEL_COST_MAP": "True", "AIDER_ANALYTICS": "false"})
     if endpoint:
         env["OLLAMA_API_BASE"] = endpoint
+    return model, endpoint, env
+
+
+def cost_fields(lines: list[str]) -> dict:
+    # Aider counts in USD. The city records it as the same number of EUR, which
+    # overcounts a little: the safe side for a monthly cap.
+    usd = session_cost(lines)
+    return {} if usd is None else {"cost_eur": usd}
+
+
+def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
+    model, endpoint, env = aider_env()
+    if endpoint:
         check_model(model, endpoint)
     prompt_file = "/tmp/prompt.md"
     with open(prompt_file, "w", encoding="utf-8") as f:
@@ -76,4 +108,60 @@ def run(job: dict, timeout: float) -> tuple[int, list[str], dict]:
     cmd = command(job, model, prompt_file)
     progress("running aider: " + " ".join(a for a in cmd[len(AIDER):] if not a.startswith("/tmp/")))
     code, lines = run_streaming(cmd, env, timeout)
-    return code, lines, {"model": model}
+    extra = {"model": model, **cost_fields(lines)}
+    if code not in (0, 124) and any(QUOTA_RE.search(ln) for ln in lines[-40:]):
+        extra["error"] = "the provider refused the request: quota or rate limit (see the log)"
+    return code, lines, extra
+
+
+TEST_QUESTION = "What is 17 + 25? Reply with the number only."
+TEST_ANSWER = "42"
+
+
+def ollama_answer(model: str, endpoint: str, timeout: float = 300) -> str:
+    """Ask the local model directly: much faster than a whole Aider session on a CPU."""
+    body = json.dumps({"model": model.split("/", 1)[1], "prompt": TEST_QUESTION, "stream": False,
+                       "options": {"num_predict": 8, "temperature": 0}}).encode()
+    req = urllib.request.Request(endpoint.rstrip("/") + "/api/generate", data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return str(json.load(resp).get("response", ""))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise AdapterError(f"the model server at {endpoint} did not answer: {exc}") from None
+
+
+def test() -> dict:
+    """Check the CLI, the model and the quota with one tiny question."""
+    model, endpoint, env = aider_env()
+    try:
+        version = subprocess.run([*AIDER, "--version"], capture_output=True, text=True, timeout=120, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AdapterError(f"aider does not start: {exc}") from None
+    if version.returncode != 0:
+        raise AdapterError(f"aider does not start: {(version.stderr or version.stdout).strip()[-300:]}")
+    started = time.monotonic()
+    extra: dict = {}
+    if endpoint and model.startswith(("ollama/", "ollama_chat/")):
+        check_model(model, endpoint)
+        answer = ollama_answer(model, endpoint)
+    else:
+        scratch = tempfile.mkdtemp(prefix="city-test-")
+        cmd = [*AIDER, "--model", model, "--message", TEST_QUESTION, "--no-git", "--yes-always",
+               "--no-check-update", "--no-show-release-notes", "--analytics-disable", "--no-pretty",
+               "--no-fancy-input", "--no-show-model-warnings", "--map-tokens", "0",
+               "--chat-history-file", "/tmp/test.chat.md", "--input-history-file", "/tmp/test.input"]
+        code, lines = run_streaming(cmd, env, 240, cwd=scratch, echo=lambda *a, **k: None)
+        extra.update(cost_fields(lines))
+        if code != 0:
+            quota = any(QUOTA_RE.search(ln) for ln in lines[-40:])
+            return {"ok": False, "quota": quota, "model": model, **extra,
+                    "error": ("quota or rate limit: " if quota else f"aider exited with code {code}: ")
+                    + " ".join(" ".join(lines[-5:]).split())[:300]}
+        answer = summary_from(lines[-12:])       # without banners and the "Tokens: ... Cost:" line
+    ok = re.search(rf"(?<!\d){TEST_ANSWER}(?!\d)", answer) is not None
+    result = {"ok": ok, "model": model, "answer": " ".join(answer.split())[:200],
+              "version": version.stdout.strip()[:80], "answer_seconds": round(time.monotonic() - started), **extra}
+    if not ok:
+        result["error"] = f"the model answered {result['answer']!r} instead of {TEST_ANSWER}"
+    return result

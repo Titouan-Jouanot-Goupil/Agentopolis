@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ w.name if w else slug }} · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/workers">Workers</a> /</p>
+<h1>{{ w.name if w else slug }}</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if file_missing %}<p class="muted">Its file <code>{{ slug }}.toml</code> was removed. Its history stays in the database; add a file with the same name to bring it back.</p>{% endif %}
+
+{% include "partials/worker_live.html" %}
+
+{% if text is not none %}
+<h2>File <code>/srv/city/workers/{{ slug }}.toml</code></h2>
+<pre class="log toml">{{ text }}</pre>
+
+<details class="danger">
+  <summary>Remove this worker</summary>
+  <form method="post" action="{{ base_path }}/workers/{{ slug }}/remove">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>This deletes <code>{{ slug }}.toml</code>. The worker takes no new job; a job it is running finishes first. Its history stays in the database.</p>
+    {% if w and w.config.login %}<label class="choice"><input type="checkbox" name="forget_login" value="yes" checked> Also delete its saved login</label>{% endif %}
+    <button type="submit" class="dangerous">Remove</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+<div hx-get="{{ base_path }}/workers/{{ slug }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
+{% if w %}
+  <p class="state">{% include "partials/worker_state.html" %}{% if waiting %} <span class="muted">· reloading its file…</span>{% endif %}</p>
+  {% if w.last_error %}<p class="{{ 'muted' if w.status == 'locked' else 'error' }}">{{ w.last_error }}</p>{% endif %}
+  <dl class="facts">
+    <dt>Cost</dt><dd>{% include "partials/cost.html" %} {% if w.config.cost.note %}<span class="muted">{{ w.config.cost.note }}</span>{% endif %}{% if w.cost_class == "paid" %} <span class="muted">cap {{ w.config.cost.monthly_cap_eur or "none" }} EUR a month</span>{% endif %}</dd>
+    <dt>Runs</dt><dd>{{ w.adapter }} in <code>{{ w.image }}</code>{% if w.config.model.name %}, model <code>{{ w.config.model.name }}</code>{% endif %}{% if w.config.options.sandbox %}, sandbox {{ w.config.options.sandbox }}{% endif %}</dd>
+    <dt>Capabilities</dt><dd>{{ w.capabilities | join(", ") }}</dd>
+    <dt>Jobs at once</dt><dd>{{ w.running }} running of {{ w.max_running }}</dd>
+    <dt>Network</dt><dd>{{ w.config.network }}</dd>
+    <dt>Time limit</dt><dd>{{ w.config.limits.job_minutes }} minutes a job</dd>
+    {% if w.resets_at %}<dt>Quota resets</dt><dd>{{ w.resets_at | dt }}</dd>{% endif %}
+  </dl>
+  <div class="row actions">
+    {% if not file_missing %}
+      {% if w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit"{% if test and test.status in ("pending", "running") %} disabled{% endif %}>Test</button></form>{% endif %}
+      {% if w.config.login and w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/login"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary"{% if login and login.status in ("pending", "running") %} disabled{% endif %}>Log in</button></form>{% endif %}
+      {% if w.config.enabled %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/disable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Disable</button></form>
+      {% else %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Enable</button></form>{% endif %}
+      <a class="button secondary" href="{{ base_path }}/workers/{{ slug }}/edit">Edit the file</a>
+    {% endif %}
+    {% if w.config.login %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="link">Log out (delete the saved login)</button></form>{% endif %}
+  </div>
+  {% if test or login %}<h2>Last checks</h2>{% endif %}
+  {% with t = test, label = "Test" %}{% include "partials/worker_task.html" %}{% endwith %}
+  {% with t = login, label = "Log in" if login and login.kind == "login" else "Log out" %}{% include "partials/worker_task.html" %}{% endwith %}
+  {% if w.config.login and login and login.kind == "login" and login.status == "running" %}
+  <p class="note small">Open the link shown above on any device, sign in with the free ChatGPT account made for the city, and enter the code. Device code sign-in must be allowed in that account's security settings.</p>
+  {% endif %}
+{% else %}
+  <p class="muted"><span class="dot sleeping"></span> The dispatcher has not read this file yet: it does within seconds.</p>
+{% endif %}
+</div>
