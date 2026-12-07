@@ -44,6 +44,12 @@ GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner 
 - Isolation test (tests/test_city_access.py): every bind source under /srv/city or the rootless socket, secrets
   under /srv/city/secrets, one port on 127.0.0.1, no privileged/cap_add/host namespaces.
 
+- Live (2026-12-07 22:00 UTC): from inside the planner, `docker compose ps`, git status/write in /srv/city/app,
+  settings.toml writable, `ssh -T github-city` authenticated, /srv/city/secrets absent, a partial test run through
+  `docker compose run ... web pytest` passed. Review run 2 ran in its own container (binds: projects + token;
+  volume planner-home; nets egress + planner; /tmp exec), done in 16 s, files 660, container removed.
+- compose run from the planner warns "secret file ... does not exist" (secrets are read by the daemon on the VM).
+
 ## Design
 - PR push (gittask op `push`): clone the source branch from <project>/repo into a bare repo in /tmp (`--no-local`,
   so the planner-writable repo config is never used with the credential), then push to the project's URL from the DB.

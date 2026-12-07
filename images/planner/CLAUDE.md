@@ -130,7 +130,8 @@ Rules:
   - edit it in place, with the Edit tool or Python;
   - never use `sed -i` or another tool that replaces the file;
   - then recreate the services that read it, for example `docker compose up -d --force-recreate web dispatcher`.
-- Never `docker compose up`, `restart`, `stop` or `down` the planner, or the whole stack, from here. The secrets in `/srv/city/secrets` are not mounted here: leave them alone.
+- Never `docker compose up`, `restart`, `stop` or `down` the planner, or the whole stack, from here.
+- The secrets in `/srv/city/secrets` are not mounted here: leave them alone. compose warns that their files "do not exist". That is normal: Docker reads them on the VM.
 - Automatic review runs have none of this access: they run in a container of their own, with the projects only.
 
 ## City tools (MCP server `city`)
