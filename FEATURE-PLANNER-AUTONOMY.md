@@ -11,12 +11,14 @@ GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner 
   planner, everything under /srv/city, rootless hardened containers, nothing instance-specific in the repo.
 
 ## Current state
-- Code written (0.9.6): migration 011, deps.py, previews build_tree, gittask push, dispatcher (job deps, build
-  check, push task, maybe_review/run_review), planner review.py (idle/review), API + MCP tools, planner CLAUDE.md,
-  web (project PR switch, Planner page reviews), adapters (Build section, aider --test-cmd), Node in worker images,
-  compose (dispatcher mounts /srv/city/cache), make-secrets (cache/deps).
-- Existing tests pass (venv and web container with PostgreSQL). Next: new tests, docs, commit, rebuild images,
-  deploy, live checks (deps install, build check, auto-review run, PR push on a real project if allowed).
+- 0.9.6 committed (be63e38), images rebuilt, deployed 2026-12-07 15:48 UTC; migration 011 applied.
+- Live checks passed: build check of a real Next.js job (shared install 114 s once, build 28 s offline); a second
+  job reused the install (32 s total); get_report shows `build`; the Codex worker image builds the site under the
+  1200 MB job cap with node_modules read-only (writes refused).
+- Auto-review drill passed: job 59 (practice project) reached review at 15:54:32, run 1 started 45 s later, done in
+  20 s (8 turns): accepted, merged, notes updated, no PR (off). No session file added (still 6).
+- Fixed after the drill: docker exec gives umask 0000 (files 666 in repo): idle/review now set umask 007.
+- Not done on purpose: a live push/PR (outward-facing on the user's repo; needs their go and a write-enabled key).
 - User decisions:
   - PRs: the CITY pushes, in a short-lived git container with the project's saved credential. The key never enters the
     planner. MCP tool `open_pull_request`. Per-project admin switch, off by default. Only non-default branches, never
@@ -65,9 +67,14 @@ GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner 
 - `npm run lint` fails on that site's main already (7 errors, 18 warnings): not the city's doing.
 
 ## What works
+- Preview build via build_tree + deps.ensure in production: "installing once" then "shared install (read-only)".
+- Worker image Node (COPY from a named node:24-trixie-slim stage): node v24.23.0, npm 11 in both workers; the
+  security service sees the stage as a base (FROM line).
 - Read-only node_modules from a shared cache: a Next.js build runs offline in 33-45 s.
 
 ## What didn't work
+- A test marker in /tmp written by the test's own later `git commit` (core.fsmonitor in the repo): use tmp_path.
+- A fake `claude` shell script in tmp_path inside the web container: /tmp is noexec there; run it with python.
 
 ## Untested ideas
 - Harden `prepare`'s fetch the same way as push (temp repo): today it runs in the planner-writable repo with the

@@ -311,6 +311,17 @@ def test_busy_while_the_admin_types_or_a_review_runs(tmp_path, monkeypatch, caps
         os.close(fd)
 
 
+def test_exec_modes_write_with_the_citys_umask(monkeypatch, capsys):
+    from city.planner import __main__ as planner_main
+    monkeypatch.setattr(review, "busy_reason", lambda minutes: None)
+    old = os.umask(0)
+    try:
+        assert planner_main.main(["idle", "5"]) == 0
+        assert os.umask(0) == 0o007
+    finally:
+        os.umask(old)
+
+
 def test_a_review_run_streams_claude_and_reports(tmp_path, monkeypatch, capsys):
     # A fake Claude Code, run by the interpreter (/tmp may be noexec in a container).
     fake = write(tmp_path / "fake_claude.py", "import json, sys\n"

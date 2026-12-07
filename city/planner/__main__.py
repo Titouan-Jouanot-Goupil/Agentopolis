@@ -158,12 +158,11 @@ def main(argv: list[str]) -> int:
         session()
     elif mode == "health":
         return health()
-    elif mode == "idle":
-        from city.planner.review import idle
-        return idle(argv[1:])
-    elif mode == "review":
-        from city.planner.review import review
-        return review(argv[1:])
+    elif mode in ("idle", "review"):
+        # Started by docker exec, which gives umask 0000: write like every city process.
+        os.umask(0o007)
+        from city.planner.review import idle, review
+        return (idle if mode == "idle" else review)(argv[1:])
     else:
         print(__doc__, file=sys.stderr)
         return 2
