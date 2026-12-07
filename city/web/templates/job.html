@@ -3,8 +3,39 @@
 {% block content %}
 <p class="crumbs"><a href="{{ base_path }}/projects/{{ job.project_id }}">{{ job.project_name }}</a> / job {{ job.id }}</p>
 <h1>{{ job.title }}</h1>
+{% if request.query_params.get("error") %}<p class="error" role="alert">{{ request.query_params.get("error") }}</p>{% endif %}
+
+{% if job.questions and job.status == "waiting_input" %}
+<section class="panel questions">
+  <h2>Questions for you</h2>
+  <p class="muted">Workers must not invent facts about you or your work: your answers become this job's report, and the jobs that depend on it get them in their prompt. Write "I don't know" where you have no answer.</p>
+  <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/answer">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for q in job.questions %}
+    <label for="a{{ loop.index0 }}">{{ loop.index }}. {{ q }}</label>
+    <textarea id="a{{ loop.index0 }}" name="answer_{{ loop.index0 }}" rows="3" maxlength="10000" required></textarea>
+    {% endfor %}
+    <button type="submit">Send the answers</button>
+  </form>
+</section>
+{% endif %}
 
 {% include "partials/job_live.html" %}
+
+{% if project and project.output_dir is not none and job.branch %}
+{% include "partials/preview.html" %}
+{% endif %}
+
+{% if diff %}
+<section class="panel">
+  <h2>Diff <span class="muted">({{ job.branch }}{% if diff.head %} at {{ diff.head[:10] }}{% endif %}, as the city collected it {{ diff.updated_at | ago }}{% if diff.truncated %}; cut at 400,000 characters{% endif %})</span></h2>
+  {% if diff_lines %}
+  <details{% if diff_lines | length < 400 %} open{% endif %}><summary>{{ diff_lines | length }} lines</summary>
+  <pre class="diff">{% for cls, line in diff_lines %}<span{% if cls %} class="{{ cls }}"{% endif %}>{{ line }}</span>{% endfor %}</pre>
+  </details>
+  {% else %}<p class="muted">No change against the base commit.</p>{% endif %}
+</section>
+{% endif %}
 
 <div class="cols">
   <section class="panel">

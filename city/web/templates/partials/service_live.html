@@ -1,0 +1,15 @@
+<section id="service-live" hx-get="{{ base_path }}/services/{{ s.name }}/live" hx-trigger="every 3s" hx-swap="outerHTML">
+  <dl class="facts">
+    <dt>State</dt><dd><span class="dot {{ s.color }}"></span> {{ s.word }}{% if s.down_for %} · for {{ s.down_for }}{% endif %}</dd>
+    {% if s.word in ("up", "starting", "unhealthy") %}
+    <dt>Traffic</dt><dd>{% if s.transmitting %}<strong>transmitting</strong> · {% endif %}received {{ s.rx }} · sent {{ s.tx }}</dd>
+    <dt>CPU</dt><dd>{{ s.cpu if s.cpu is not none else "…" }} % of the VM</dd>
+    {% if s.mem %}<dt>Memory</dt><dd>{{ s.mem | size }}{% if s.mem_limit %} of its {{ s.mem_limit | size }} cap{% endif %}</dd>{% endif %}
+    {% if s.started_at %}<dt>Started</dt><dd>{{ s.started_at | dt }} ({{ s.started_at | ago }})</dd>{% endif %}
+    {% if s.health_at %}<dt>Last health check</dt><dd>{{ s.health_at | ago }}</dd>{% endif %}
+    {% endif %}
+    <dt>Restarts</dt><dd>{{ s.restarts }} <span class="muted">(since its container was created)</span></dd>
+  </dl>
+  <h2>Live log <span class="muted">(last lines, every 10 s)</span></h2>
+  {% if logs %}<pre class="log">{{ logs | join("\n") | plain }}</pre>{% else %}<p class="muted">No log lines yet.</p>{% endif %}
+</section>

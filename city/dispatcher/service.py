@@ -29,7 +29,14 @@ When a run ends:
   it was the third time in a row;
 - a time limit or any other exit without a report: failed.
 While the tester holds the queue (claims paused for "testing": an attack scan
-or the crash drills), only drill jobs start; running jobs go on.
+or the crash drills), only drill jobs start; running jobs go on. While an admin
+pauses the whole city (City page), no job and no preview build starts.
+
+Every 2 seconds the live sampler (city.dispatcher.live) saves the services'
+and job containers' state and traffic for the City page. Previews
+(city.dispatcher.previews) build a job's version of a site; each build counts
+toward max_running. The City page's Restart button is a 'restart' task in the
+shared queue, taken here (this process holds the Docker socket).
 After a restart, recover() removes leftover containers and returns claimed jobs
 to ready.
 
@@ -57,6 +64,8 @@ import httpx
 from city.adapters.common import strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
+from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, worker_color
+from city.dispatcher.previews import remove_preview, run_preview
 from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.records import CHANNEL, Records
@@ -69,7 +78,7 @@ REPORT_MAX_BYTES = 256 * 1024
 LOG_TAIL_LINES = 200
 TICK = 5.0
 MAX_GIT_TASKS = 2
-GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300}
+GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600}
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 WAKE_CHECK = "dispatcher: wake-up check"      # requested_by of the test sent after a quota back-off
@@ -77,6 +86,7 @@ KILLED_CODES = (137, 143)                       # SIGKILL, SIGTERM: stopped from
 MAX_INTERRUPTIONS = 3                           # killed that many times in a row: failed
 UNREACHABLE_SLEEP = 300                         # seconds a worker that lost its network sleeps before a test
 WATCH_SECONDS = 15                              # a running job: lease, log tail and stop request this often
+FIRST_WATCH_SECONDS = 3                         # the first log tail of a run, soon after its start
 MAX_HANDOFFS = 5                                # handed off more often: back to the planner, to split it
 STOP_WHEN = ("disabled", "removed", "locked")   # a running job's worker in one of these: finish the step, hand off
 HANDOFF_WHY = {
@@ -249,6 +259,10 @@ class Dispatcher:
         self._images_seen: dict[str, float] = {}         # image -> when it was last found
         self.stopping = False                            # shutting down: interrupted runs are not failures
         self.projects_root = Path(settings.projects_dir)
+        self.previews: dict[int, asyncio.Task] = {}      # job id -> its preview build
+        self.restarts: set[asyncio.Task] = set()
+        self.output_at: dict[int, float] = {}            # job id -> when its log last changed (quiet time)
+        self._tails: dict[int, str] = {}
 
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
@@ -279,6 +293,9 @@ class Dispatcher:
         n = await self.records.wtasks_interrupted()
         if n:
             log.info("%d worker tasks (test, login) were interrupted", n)
+        if await self.records.previews_interrupted():
+            log.info("preview builds were interrupted")
+        await self.records.stasks_interrupted(("restart",), "the dispatcher")
         if not self.settings.allow_paid_workers and await self.records.paid_lock():
             # Turning the setting off closes the first lock for good: PAID must be typed again.
             log.info("allow_paid_workers is false: the typed PAID confirmation was cleared")
@@ -288,6 +305,7 @@ class Dispatcher:
         await self.recover()
         listener = asyncio.create_task(self.listen()) if self.dsn else None
         sampler = asyncio.create_task(self.sample_stats()) if self.docker is not None else None
+        live = asyncio.create_task(self.sample_live()) if self.docker is not None else None
         log.info("dispatcher running: max_running=%s", self.settings.max_running)
         try:
             while not stop.is_set():
@@ -308,10 +326,11 @@ class Dispatcher:
             # still open. A cancelled job stays claimed: recover() at the next start
             # returns it to ready. Docker gives the container 10 s before SIGKILL.
             self.stopping = True
-            for t in (listener, sampler):
+            for t in (listener, sampler, live):
                 if t:
                     t.cancel()
-            running = list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
+            running = (list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
+                       + list(self.previews.values()))
             for t in running:
                 t.cancel()
             if running:
@@ -332,6 +351,65 @@ class Dispatcher:
                     log.warning("status sample failed: %s: %s", type(exc).__name__, exc)
                 failing = True
             await asyncio.sleep(SAMPLE_SECONDS)
+
+    def live_state(self) -> dict:
+        return {"running": len(self.jobs), "previews": sorted(self.previews), "max_running": self.settings.max_running,
+                "waiting_memory": "memory" in self._warned}
+
+    async def sample_live(self) -> None:
+        """The City page's live state, every LIVE_SECONDS. Never stops the dispatcher."""
+        try:
+            prev = await self.records.live_get() or {}
+        except Exception:  # noqa: BLE001
+            prev = {}
+        sampler = LiveSampler(self.docker, self.settings.compose_project, prev.get("known"),
+                              output_at=self.output_at.get)
+        for svc, entry in (prev.get("services") or {}).items():
+            if isinstance(entry, dict) and entry.get("down_since"):
+                sampler.down_since[svc] = float(entry["down_since"])
+        last_logs = last_prune = time.monotonic() - 3600
+        last_minute = time.monotonic()
+        failing = False
+        while True:
+            started = time.monotonic()
+            try:
+                snap = await sampler.snapshot()
+                snap["dispatcher"] = self.live_state()
+                await self.records.live_save("live", snap)
+                if started - last_logs >= LOG_SECONDS:
+                    last_logs = started
+                    await self.records.live_save("live_logs", await sampler.service_logs(snap))
+                if started - last_minute >= MINUTE:
+                    last_minute = started
+                    at = datetime.now(UTC).replace(second=0, microsecond=0)
+                    await self.records.live_minutes_add(await self.worker_minutes(sampler.minute_rows(at), at))
+                if started - last_prune >= 3600:
+                    last_prune = started
+                    await self.records.live_minutes_prune()
+                    await self.prune_previews()
+                failing = False
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if not failing:
+                    log.warning("live sample failed: %s: %s", type(exc).__name__, exc)
+                failing = True
+            await asyncio.sleep(max(0.2, LIVE_SECONDS - (time.monotonic() - started)))
+
+    async def worker_minutes(self, rows: list[tuple], at: datetime) -> list[tuple]:
+        """Every worker gets a minute row with its state (the sampler only sees the
+        ones with a running container)."""
+        traffic = {r[2]: r for r in rows if r[1] == "worker"}
+        out = [r for r in rows if r[1] != "worker"]
+        for w in await self.records.workers_list(include_removed=False):
+            color = worker_color(w["status"], w.get("running") or 0)
+            r = traffic.get(w["slug"])
+            out.append((at, "worker", w["slug"], color, r[4] if r else 0.0, r[5] if r else 0.0,
+                        r[6] if r else None, r[7] if r else None))
+        return out
+
+    def clean_log(self, text: str, n: int = 80) -> str:
+        return redact(tail_lines(strip_ansi(text), n))
 
     async def listen(self) -> None:
         import psycopg
@@ -359,7 +437,13 @@ class Dispatcher:
         await self.wake_workers()
         await self.start_git_tasks()
         await self.start_worker_tasks()
+        await self.start_restarts()
         await self.start_jobs()
+        await self.start_previews()
+
+    def busy(self) -> int:
+        """Containers that count toward max_running: jobs and preview builds."""
+        return len(self.jobs) + len(self.previews)
 
     # ----- workers -----
 
@@ -424,6 +508,13 @@ class Dispatcher:
         return False
 
     async def start_jobs(self) -> None:
+        city = await self.records.city_paused()
+        if city:
+            if "city" not in self._warned:
+                log.info("the city is paused (by %s): no job starts", city.get("by"))
+                self._warned.add("city")
+            return
+        self._warned.discard("city")
         paused = await self.records.claims_paused()
         only: set[str] | None = None
         if paused:
@@ -447,7 +538,7 @@ class Dispatcher:
             if w["cost_class"] == "paid" and not await self.paid_may_run(w):
                 continue
             free = w["max_running"] - self.running_for(w["id"])
-            while free > 0 and len(self.jobs) < self.settings.max_running:
+            while free > 0 and self.busy() < self.settings.max_running:
                 if not await self.image_ready(w["image"]):
                     await self.records.worker_set_status(
                         w["id"], "error", f"image {w['image']} is not built: docker compose --profile workers build")
@@ -540,6 +631,8 @@ class Dispatcher:
             self.jobs.pop(job_id, None)
             self.job_worker.pop(job_id, None)
             self.stopped_for.pop(job_id, None)
+            self.output_at.pop(job_id, None)
+            self._tails.pop(job_id, None)
             # During a stop the database may be closed already: a reboot stops Docker
             # too, and removing the container can outlast SHUTDOWN_SECONDS. The next
             # start's recover() sets the worker's state right.
@@ -580,6 +673,7 @@ class Dispatcher:
             "handoff_count": job["handoff_count"], "planner_feedback": job.get("planner_feedback"),
             "resumed_from": job.get("resumed_from"), "token_budget": job.get("token_budget"),
             "previous_outcome": (job.get("report") or {}).get("outcome"),
+            "answers": await self.records.job_answers_for(job.get("depends_on") or []),
         }
         write_file_safely(logs_dir, "job.json", json.dumps(task, indent=2).encode())
         # The last run's report (kept in the database) must not pass for this run's
@@ -610,6 +704,7 @@ class Dispatcher:
         try:
             await self.docker.start(cid)
             await self.records.job_started(job_id, cid)
+            self.output_at[job_id] = time.time()
             await self.records.event(job_id, worker["id"], "started", {"container": name, "image": worker["image"]})
             log.info("job %s: container %s started", job_id, name)
             code, timed_out, cancelled = await self.watch(job_id, cid, minutes, worker["id"], logs_dir)
@@ -632,6 +727,9 @@ class Dispatcher:
             ok, res, _ = await self.git("collect", {"job_id": job_id, "branch": branch, "base_commit": base},
                                         pdir, network=False)
             verified = res if ok else {"error": res}
+            if ok and "diff" in res:
+                diff, truncated = res.pop("diff"), bool(res.pop("diff_truncated", False))
+                await self.records.job_diff_save(job_id, diff, truncated, res.get("head"))
         if cancelled:
             await self.records.job_renew_lease(job_id, log_tail)
             await self.records.event(job_id, worker["id"], "stopped", {"reason": "cancelled"})
@@ -833,9 +931,13 @@ class Dispatcher:
         deadline = time.monotonic() + minutes * 60
         waiter = asyncio.create_task(self.docker.wait(cid))
         timed_out = cancelled = stop_sent = False
+        first = True
         try:
             while True:
-                done, _ = await asyncio.wait({waiter}, timeout=WATCH_SECONDS)
+                # the first look comes early: the job's page and card show this run's log, not the last one's
+                wait_s = min(FIRST_WATCH_SECONDS, WATCH_SECONDS) if first else WATCH_SECONDS
+                done, _ = await asyncio.wait({waiter}, timeout=wait_s)
+                first = False
                 if done:
                     try:
                         return waiter.result(), timed_out, cancelled
@@ -846,7 +948,11 @@ class Dispatcher:
                         return 137, timed_out, cancelled        # as killed: the job runs again
                 try:
                     out, err = await self.docker.logs(cid, tail=60)
-                    status = await self.records.job_renew_lease(job_id, tail_lines(out + err, 60))
+                    tail = tail_lines(out + err, 60)
+                    if tail != self._tails.get(job_id):
+                        self._tails[job_id] = tail
+                        self.output_at[job_id] = time.time()
+                    status = await self.records.job_renew_lease(job_id, tail)
                 except (DockerError, OSError) as exc:
                     log.warning("job %s: could not renew the lease: %s", job_id, exc)
                     continue
@@ -993,6 +1099,85 @@ class Dispatcher:
             ok, error = False, str(result.get("error") or f"the {kind} failed")[:2000]
         await self.records.wtask_finish(tid, ok, shown, result, None if ok else error)
         log.info("worker %s: %s %s", w["slug"], kind, "passed" if ok else f"failed: {error}")
+
+    # ----- restart a service (the City page) -----
+
+    async def start_restarts(self) -> None:
+        if self.restarts:
+            return
+        task = await self.records.stask_claim(("restart",))
+        if task:
+            t = asyncio.create_task(self.run_restart(task))
+            self.restarts.add(t)
+            t.add_done_callback(self.restarts.discard)
+
+    async def run_restart(self, task: dict) -> None:
+        service = str((task.get("options") or {}).get("service") or "")
+        project = self.settings.compose_project
+        try:
+            found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
+                     if (c.get("Labels") or {}).get("com.docker.compose.service") == service
+                     and (c.get("Labels") or {}).get("com.docker.compose.oneoff") != "True"]
+            if not found:
+                await self.records.stask_finish(task["id"], False, f"no container for the service {service!r}")
+                return
+            await self.records.event(None, None, "service restarted", {"service": service, "by": task["requested_by"]})
+            if service == "dispatcher":
+                # Restarting itself: the task is done before the restart stops this process.
+                await self.records.stask_finish(task["id"], True)
+                log.info("restarting the dispatcher, as %s asked", task["requested_by"])
+            for c in found:
+                await self.docker.restart(c["Id"])
+            await self.records.stask_finish(task["id"], True)
+            log.info("service %s restarted, as %s asked", service, task["requested_by"])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("restart of %s failed: %s", service, exc)
+            await self.records.stask_finish(task["id"], False, f"{type(exc).__name__}: {exc}"[:500])
+
+    # ----- previews -----
+
+    async def start_previews(self) -> None:
+        if await self.records.city_paused() or await self.records.claims_paused():
+            return
+        while self.busy() < self.settings.max_running:
+            avail = mem_available_mb()
+            if avail is not None and avail < self.settings.preview_memory_mb + self.settings.memory_reserve_mb:
+                self.warn_once("preview-memory", "a preview waits for memory: %s MB available", avail)
+                return
+            self._warned.discard("preview-memory")
+            p = await self.records.preview_claim()
+            if not p:
+                return
+            log.info("job %s: building its preview", p["job_id"])
+            self.previews[p["job_id"]] = asyncio.create_task(self.run_preview(p))
+
+    async def prune_previews(self) -> None:
+        """Remove the built previews of jobs that no longer exist (a deleted project)."""
+        root = Path(self.settings.previews_dir)
+        if not root.is_dir():
+            return
+        keep = await self.records.preview_job_ids()
+        for entry in root.iterdir():
+            base = entry.name.split(".")[0]
+            if base.isdigit() and int(base) not in keep and int(base) not in self.previews:
+                await asyncio.to_thread(remove_preview, root, int(base))
+                log.info("preview of job %s removed: the job is gone", base)
+
+    async def run_preview(self, p: dict) -> None:
+        job_id = p["job_id"]
+        try:
+            await run_preview(self, p)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("job %s: preview build failed", job_id)
+            if not self.stopping:
+                await self.records.preview_finish(job_id, False, "", f"dispatcher error: {type(exc).__name__}: {exc}")
+        finally:
+            self.previews.pop(job_id, None)
+            self.wake.set()
 
     # ----- git tasks -----
 

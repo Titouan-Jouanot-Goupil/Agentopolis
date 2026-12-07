@@ -8,12 +8,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+import re
+
 from city.projects.urls import UrlError, check_name, parse_git_url
+from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
 
 router = APIRouter()
 
 CAPABILITIES = ("code", "cheap", "research", "long_context", "hard")
+OUTPUT_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}")
 
 
 def _records(request: Request):
@@ -89,8 +93,12 @@ async def project_page(request: Request, project_id: int) -> Response:
         return Response("Not found", status_code=404)
     jobs = await records.job_list(project_id=project_id)
     task = await records.task_latest(project_id)
+    suggested = {}
+    if task and task["kind"] == "clone" and isinstance(task.get("result"), dict):
+        suggested = task["result"].get("preview") or {}
     return render(request, "project.html", session, project=project, jobs=jobs, task=task,
-                  capabilities=CAPABILITIES, error=request.query_params.get("error"))
+                  capabilities=CAPABILITIES, error=request.query_params.get("error"),
+                  graph=citymap.task_graph(await records.job_graph(project_id)), suggested=suggested)
 
 
 @router.get("/projects/{project_id}/repo", response_class=HTMLResponse)
@@ -154,6 +162,15 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         return go(request, "/projects")
     elif action == "jobs":
         return await _job_create(request, session, form, project)
+    elif action == "preview":
+        install = str(form.get("install_cmd", "")).strip()
+        build = str(form.get("build_cmd", "")).strip()
+        output = str(form.get("output_dir", "")).strip().strip("/") or "."
+        if any(len(c) > 500 or "\n" in c or "\r" in c for c in (install, build)):
+            return back("Install and build commands are one line of at most 500 characters each.")
+        if not OUTPUT_RE.fullmatch(output) or ".." in output.split("/"):
+            return back("The output folder is a path inside the repository, such as dist or public.")
+        await records.project_preview_set(project_id, install, build, output)
     else:
         return Response("Not found", status_code=404)
     return go(request, here)

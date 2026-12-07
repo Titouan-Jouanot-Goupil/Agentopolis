@@ -1,11 +1,12 @@
-"""Jobs: list, details with the report and the live log, retry and cancel.
-Accepting a job (and merging its branch) arrives with the planner, phase 4."""
+"""Jobs: list, details with the report, the live log, the diff and the preview;
+answer a job's questions, accept, retry and cancel."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
 
 router = APIRouter()
@@ -36,8 +37,34 @@ async def job_page(request: Request, job_id: int) -> Response:
     job = await _job(request, job_id)
     if job is None:
         return Response("Not found", status_code=404)
-    events = await request.app.state.records.events_for_job(job_id)
-    return render(request, "job.html", session, job=job, events=events, live=job["status"] in LIVE)
+    records = request.app.state.records
+    events = await records.events_for_job(job_id)
+    diff = await records.job_diff_get(job_id)
+    project = await records.project_get(job["project_id"])
+    return render(request, "job.html", session, job=job, events=events, live=job["status"] in LIVE,
+                  diff=diff, diff_lines=citymap.diff_lines(diff["diff"]) if diff else [], project=project,
+                  preview=await records.preview_get(job_id), box=await _box(request, job))
+
+
+async def _box(request: Request, job: dict) -> dict | None:
+    """The job's container right now, from the dispatcher's live sample."""
+    if job["status"] != "claimed":
+        return None
+    live = await request.app.state.records.live_get()
+    if not live or live.get("age_s", 99) > citymap.STALE_SECONDS:
+        return None
+    entry = (live.get("jobs") or {}).get(str(job["id"]))
+    if not entry:
+        return None
+    import time
+
+    now = time.time()
+    return {"transmitting": bool(entry.get("moved_at") and now - float(entry["moved_at"]) <= citymap.MOVED_SECONDS),
+            "rx": citymap.rate(entry.get("rx_bps")), "tx": citymap.rate(entry.get("tx_bps")),
+            "cpu": entry.get("cpu_pct"), "mem": entry.get("mem"), "mem_limit": entry.get("mem_limit"),
+            "quiet": citymap.duration(now - float(entry["output_at"])) if entry.get("output_at") else "",
+            "quiet_s": now - float(entry["output_at"]) if entry.get("output_at") else 0,
+            "container": entry.get("container")}
 
 
 @router.get("/jobs/{job_id}/live", response_class=HTMLResponse)
@@ -47,7 +74,8 @@ async def job_live(request: Request, job_id: int) -> Response:
     job = await _job(request, job_id)
     if job is None:
         return Response("Not found", status_code=404)
-    resp = render(request, "partials/job_live.html", session, job=job, live=job["status"] in LIVE)
+    resp = render(request, "partials/job_live.html", session, job=job, live=job["status"] in LIVE,
+                  box=await _box(request, job))
     if job["status"] not in LIVE and request.headers.get("hx-request"):
         resp.headers["HX-Refresh"] = "true"     # the job settled: reload once for the actions and events
     return resp
@@ -58,9 +86,26 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
     session = await admin(request)
     form = await checked_form(request, session)
     records = request.app.state.records
-    if await _job(request, job_id) is None:
+    job = await _job(request, job_id)
+    if job is None:
         return Response("Not found", status_code=404)
-    if action == "retry":
+    if action == "answer":
+        questions = job.get("questions") or []
+        answers = [str(form.get(f"answer_{i}", "")).strip()[:10_000] for i in range(len(questions))]
+        if not questions or job["status"] != "waiting_input":
+            return go(request, f"/jobs/{job_id}")
+        if not all(answers):
+            return go(request, f"/jobs/{job_id}?error=Answer+every+question+(write+%22I+don%27t+know%22+if+so)")
+        await records.job_answer(job_id, answers, session.admin_name)
+    elif action == "preview":
+        project = await records.project_get(job["project_id"])
+        if project.get("output_dir") is None:
+            return go(request, f"/jobs/{job_id}?error=Set+the+project%27s+preview+settings+first")
+        if not job.get("branch"):
+            return go(request, f"/jobs/{job_id}?error=The+job+has+no+branch+yet")
+        await records.preview_request(job_id, session.admin_name)
+        return go(request, f"/jobs/{job_id}#preview")
+    elif action == "retry":
         feedback = str(form.get("feedback", "")).strip()[:10_000]
         await records.job_retry(job_id, feedback or None)
     elif action == "cancel":
@@ -70,3 +115,15 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
     else:
         return Response("Not found", status_code=404)
     return go(request, f"/jobs/{job_id}")
+
+
+@router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)
+async def job_preview(request: Request, job_id: int) -> Response:
+    """The preview block, polled while a build waits or runs."""
+    session = await admin(request)
+    records = request.app.state.records
+    job = await _job(request, job_id)
+    if job is None:
+        return Response("Not found", status_code=404)
+    return render(request, "partials/preview.html", session, job=job, preview=await records.preview_get(job_id),
+                  project=await records.project_get(job["project_id"]), diff=await records.job_diff_get(job_id))

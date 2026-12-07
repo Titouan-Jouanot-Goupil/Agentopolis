@@ -38,8 +38,32 @@
 </div>
 {% if project.status != "active" %}<p class="muted">Jobs wait in Ready until the project is started.</p>{% endif %}
 
+{% if graph.nodes %}
+<h2>Task graph <span class="muted">(each job right of the jobs it waits for; dashed: the parts of a split job)</span></h2>
+{% include "partials/graph.html" %}
+{% endif %}
+
 <h2>Jobs</h2>
 {% include "partials/job_table.html" %}
+
+{% if project.repo_state == "ready" %}
+<section class="panel" id="previews">
+  <h2>Preview settings</h2>
+  {% set unset = project.output_dir is none %}
+  {% if unset and suggested %}<p class="note">Proposed from the repository's files ({{ suggested.framework }}): check them, then save to confirm.</p>{% endif %}
+  <p class="muted">Each job's version of the site can be built and shown on its page. These commands run in a sandboxed container (no capabilities, a memory cap, the internet for the package registry), on a copy of the job's branch, never as root. <code>$CITY_PREVIEW_BASE</code> holds the path the site is served under, for frameworks that need a base path.</p>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/preview">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="cols three">
+      <div><label for="pi">Install command</label><input id="pi" name="install_cmd" maxlength="500" value="{{ project.install_cmd if not unset else (suggested.install_cmd or '') }}" placeholder="npm ci"></div>
+      <div><label for="pb">Build command</label><input id="pb" name="build_cmd" maxlength="500" value="{{ project.build_cmd if not unset else (suggested.build_cmd or '') }}" placeholder="npm run build"></div>
+      <div><label for="po">Output folder</label><input id="po" name="output_dir" maxlength="200" value="{{ project.output_dir if not unset else (suggested.output_dir or '') }}" placeholder="dist"></div>
+    </div>
+    <button type="submit">{{ "Confirm and save" if unset else "Save" }}</button>
+    {% if unset %}<span class="muted small">Previews are off until you save these. Empty commands and output <code>.</code>: the files are served as they are.</span>{% endif %}
+  </form>
+</section>
+{% endif %}
 
 <section class="panel">
   <h2>New job</h2>

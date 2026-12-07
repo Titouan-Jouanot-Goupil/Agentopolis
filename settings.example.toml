@@ -59,3 +59,12 @@ tester_drills_utc = "05:00"
 tester_restore_utc = "06:30"
 tester_review_utc = "07:00"
 tester_drills = true
+
+# Previews: each job's version of a site, built (install and build commands
+# set on the project's page) in a short-lived container, and served behind the
+# admin login at /city/preview/<job>/. A build counts toward max_running.
+preview_memory_mb = 2048
+preview_minutes = 20
+# A service down, or a worker in error, this long: a banner on every page and
+# one incident report to the status repo.
+incident_minutes = 1

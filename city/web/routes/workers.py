@@ -233,8 +233,12 @@ async def worker_page(request: Request, slug: str) -> Response:
     ctx = await _worker_ctx(request, slug)
     if ctx is None:
         return Response("Not found", status_code=404)
+    from city.web.citymap import chart
+
+    rows = await request.app.state.records.live_minutes_for("worker", slug)
     return render(request, "worker.html", session, **ctx, paid=await paid_state(request),
-                  error=request.query_params.get("error"), note=request.query_params.get("note"))
+                  error=request.query_params.get("error"), note=request.query_params.get("note"),
+                  chart=chart(rows))
 
 
 @router.get("/workers/{slug}/live", response_class=HTMLResponse)

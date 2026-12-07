@@ -30,6 +30,7 @@
   </header>
   {% endif %}
   <main>
+    {% if admin %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   {% if admin %}<footer class="version muted">Agentopolis {{ city_version }}</footer>{% endif %}

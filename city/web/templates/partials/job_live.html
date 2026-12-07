@@ -7,6 +7,12 @@
     <dt>Attempts</dt><dd>{{ job.attempts }}{% if job.handoff_count %} · {{ job.handoff_count }} handoffs{% endif %}</dd>
     {% if job.started_at %}<dt>Started</dt><dd>{{ job.started_at | dt }}{% if job.finished_at %} · finished {{ job.finished_at | dt }}{% endif %}</dd>{% endif %}
   </dl>
+  {% if box %}
+  <p class="small"><span class="dot green"></span> Container <code>{{ box.container }}</code>:
+    {% if box.transmitting %}<strong>transmitting</strong>{% else %}quiet on the network{% endif %} (↓ {{ box.rx }} ↑ {{ box.tx }})
+    · {% if box.quiet %}{% if box.quiet_s > 300 %}<span class="error">no output for {{ box.quiet }}</span>{% else %}last output {{ box.quiet }} ago{% endif %}{% else %}no output yet{% endif %}
+    {% if box.mem %}· CPU {{ box.cpu if box.cpu is not none else "…" }} % · {{ box.mem | size }}{% if box.mem_limit %} of {{ box.mem_limit | size }}{% endif %}{% endif %}</p>
+  {% endif %}
   {% if job.last_error %}<p class="error">{{ job.last_error }}</p>{% endif %}
 
   {% set r = job.report %}
@@ -28,6 +34,8 @@
     {% if v.files %}<ul class="plain files">{% for f in v.files %}<li><code>{{ f.path }}</code> <span class="muted">+{{ f.added if f.added is not none else "bin" }} −{{ f.deleted if f.deleted is not none else "bin" }}</span></li>{% endfor %}</ul>
     {% else %}<p class="muted">No file changed.</p>{% endif %}
     {% elif v and v.error %}<p class="error">Could not read the job's branch: {{ v.error }}</p>{% endif %}
+    {% if r.answers %}<h3>Your answers <span class="muted">(by {{ r.answered_by }})</span></h3>
+    <dl class="qa">{% for qa in r.answers %}<dt>{{ qa.question }}</dt><dd>{{ qa.answer }}</dd>{% endfor %}</dl>{% endif %}
     {% if r.questions %}<h3>Questions</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
     {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary | plain }}</pre>{% endif %}
     {% if r.handoff %}<h3>Handoff <span class="muted">({% if r.handoff_by == "model" %}written by the model, ending with the city's facts: check it{% else %}written by the city from git and the progress log{% endif %})</span></h3><pre class="log">{{ r.handoff | plain }}</pre>{% endif %}

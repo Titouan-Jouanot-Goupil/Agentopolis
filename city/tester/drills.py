@@ -453,6 +453,9 @@ async def run_drills(svc, run: TestRun, names: list[str] | None = None) -> str:
         run.summary["skipped"] = "drills off"
         return "skipped"
     busy = await city_busy(svc.records)
+    city = await svc.records.city_paused()
+    if city:
+        busy = f"the city is paused by {city.get('by')}: the drills' jobs could not start"
     if busy:
         run.log(f"not now: {busy}")
         run.summary["skipped"] = busy

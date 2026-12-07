@@ -93,11 +93,12 @@ def city_routes(base_path: str) -> list[tuple[str, str]]:
     """(method, path) of every route of the website, path parameters filled in."""
     from fastapi.routing import APIRoute, APIWebSocketRoute
 
-    from city.web.routes import api, health as health_routes, jobs, login, planner, projects, security
+    from city.web.routes import api, city, health as health_routes, jobs, login, planner, projects, security
     from city.web.routes import settings as settings_routes, status, workers
 
     out = []
-    for module in (health_routes, login, projects, jobs, workers, settings_routes, planner, status, security, api):
+    for module in (health_routes, login, projects, jobs, workers, settings_routes, planner, status, security, api,
+                   city):
         for route in module.router.routes:
             if isinstance(route, APIWebSocketRoute):
                 continue
@@ -165,7 +166,8 @@ async def check(svc, run: TestRun, *, tls: bool = True, all_ports: bool = True) 
                                                                  "the web container")
         if settings.public_url:
             pub = settings.public_url.rstrip("/")
-            for path in ("/planner/tty/", "/api/planner/jobs", "/security", "/status"):
+            for path in ("/planner/tty/", "/api/planner/jobs", "/security", "/status", "/preview/1/", "/live",
+                         "/services/web"):
                 try:
                     rp = await client.get(pub + path)
                 except httpx.HTTPError as exc:

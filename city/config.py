@@ -75,6 +75,12 @@ class Settings:
     tester_restore_utc: str = "06:30"
     tester_review_utc: str = "07:00"
     tester_drills: bool = True               # the weekly crash drills (they also stop after a failed recovery)
+    # Phase 9: previews of each job's version of a site, built in short-lived containers.
+    previews_dir: str = "/srv/city/previews"
+    preview_image: str = "city-preview:latest"
+    preview_memory_mb: int = 2048
+    preview_minutes: int = 20
+    incident_minutes: int = 1                # a service down this long: banner and incident report
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -106,6 +112,12 @@ class Settings:
                 raise ConfigError(f"invalid public_url (https://example.com/city/): {self.public_url!r}")
             if not self.public_url.endswith("/"):
                 self.public_url += "/"
+        if not 512 <= int(self.preview_memory_mb) <= 8192:
+            raise ConfigError(f"invalid preview_memory_mb: {self.preview_memory_mb}")
+        if not 1 <= int(self.preview_minutes) <= 120:
+            raise ConfigError(f"invalid preview_minutes: {self.preview_minutes}")
+        if not 1 <= int(self.incident_minutes) <= 60:
+            raise ConfigError(f"invalid incident_minutes: {self.incident_minutes}")
         self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
 
     def secret(self, name: str) -> str:

@@ -56,12 +56,9 @@ async def index(request: Request) -> Response:
     session = await current_session(request)
     if session is None:
         return _login_page(request)
-    records = request.app.state.records
-    ctx: dict = {"workers": [], "counts": {}, "projects": []}
-    if records is not None:
-        ctx = {"workers": await records.workers_list(include_removed=False), "counts": await records.job_counts(),
-               "projects": await records.project_list(include_archived=False)}
-    return render(request, "home.html", session, **ctx)
+    from city.web.routes.city import home_context
+
+    return render(request, "home.html", session, **await home_context(request))
 
 
 @router.get("/login")

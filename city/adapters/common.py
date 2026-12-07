@@ -158,6 +158,20 @@ FINAL_REPORT = """Done: what you changed
   Questions: for the planner, or none"""
 
 
+def answers_section(answers) -> list[str]:
+    """The site owner's answers to questions jobs this one depends on asked: the
+    only facts about them a worker may use."""
+    lines: list[str] = []
+    for block in answers or []:
+        for qa in (block or {}).get("answers") or []:
+            q, a = str(qa.get("question", "")).strip(), str(qa.get("answer", "")).strip()
+            if q and a:
+                lines += [f"- Q: {q[:1000]}", f"  A: {a[:4000]}"]
+    if not lines:
+        return []
+    return ["", "## Facts from the owner (their own answers: use these, never invent others)", *lines]
+
+
 def build_prompt(job: dict, *, commands: bool = True) -> str:
     """The job for the CLI. commands=False is for a CLI that edits files but runs
     no command (Aider, often with a small model): a short, imperative prompt, the
@@ -168,6 +182,7 @@ def build_prompt(job: dict, *, commands: bool = True) -> str:
         parts += ["", "## Context", job["context"].strip()]
     if (job.get("done_criteria") or "").strip():
         parts += ["", "## Done when", job["done_criteria"].strip()]
+    parts += answers_section(job.get("answers"))
     if (job.get("planner_feedback") or "").strip():
         parts += ["", "## Feedback on the previous attempt", job["planner_feedback"].strip()]
     reason = job.get("resumed_from") or ("handoff" if job.get("previous_outcome") in ("handoff", "quota") else None)

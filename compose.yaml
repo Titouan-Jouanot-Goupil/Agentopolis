@@ -1,5 +1,5 @@
-# Agentopolis. Phase 8: db, web, dispatcher, ollama, planner, security, tester. Start with: docker compose up -d --build
-# Worker and scanner images are built apart: docker compose --profile workers --profile scanners build
+# Agentopolis. Phase 9: db, web, dispatcher, ollama, planner, security, tester. Start with: docker compose up -d --build
+# Worker, preview and scanner images are built apart: docker compose --profile workers --profile scanners build
 # Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
 name: city
 
@@ -59,6 +59,8 @@ services:
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
       # The planner's ttyd socket: the Planner page's terminal goes through it.
       - {type: volume, source: planner-run, target: /run/planner, read_only: true}
+      # Built previews of jobs (written by the dispatcher), served behind the login.
+      - {type: bind, source: /srv/city/previews, target: /srv/city/previews, read_only: true, bind: {create_host_path: false}}
     depends_on: {db: {condition: service_healthy}}
     secrets: [db_password, session_key, planner_token]
     networks: [internal, front, planner]
@@ -86,6 +88,7 @@ services:
       - *settings-mount
       - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/previews, target: /srv/city/previews, bind: {create_host_path: false}}
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
     depends_on:
       db: {condition: service_healthy}
@@ -231,6 +234,12 @@ services:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-codex/Dockerfile}
     image: city-worker-codex:latest
+
+  # Preview builds (Node.js): the dispatcher starts one container per build.
+  preview:
+    profiles: [workers]
+    build: {context: images/preview}
+    image: city-preview:latest
 
   # Scanner images: built, never started here. The tester starts them for a
   # scan and removes them after: docker compose --profile scanners build

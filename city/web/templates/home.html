@@ -1,32 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>City</h1>
-<section class="stats">
-  {% for s, label in [("ready", "Ready"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"), ("failed", "Failed")] %}
-  <a class="stat" href="{{ base_path }}/jobs?status={{ s }}"><strong>{{ counts.get(s, 0) }}</strong><span>{{ label }}</span></a>
-  {% endfor %}
-</section>
-
-<h2><a href="{{ base_path }}/workers">Workers</a></h2>
-{% if workers %}
-<table class="stack">
-  <thead><tr><th>Worker</th><th>Cost</th><th>State</th><th>Capabilities</th><th>Running</th><th>Note</th></tr></thead>
-  <tbody>
-  {% for w in workers %}
-  <tr>
-    <td class="lead"><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a><br><span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></td>
-    <td data-label="Cost">{% include "partials/cost.html" %}</td>
-    <td data-label="State"><span class="dot {{ w.status }}"></span> {{ w.status }}</td>
-    <td data-label="Capabilities">{{ w.capabilities | join(", ") }}</td>
-    <td data-label="Running">{{ w.running }} / {{ w.max_running }}</td>
-    <td class="muted note-cell">{{ w.last_error or "" }}</td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">No worker yet. <a href="{{ base_path }}/workers">Add one on the Workers page</a>, or put a TOML file in <code>/srv/city/workers/</code>.</p>
-{% endif %}
+<div class="pagehead">
+  <h1>City</h1>
+  <div class="row tight">
+    {% if city_paused %}
+    <form method="post" action="{{ base_path }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Resume the city</button></form>
+    {% else %}
+    <form method="post" action="{{ base_path }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" title="No job or preview build starts; running jobs finish">Pause the city</button></form>
+    {% endif %}
+  </div>
+</div>
+{% include "partials/city_live.html" %}
 
 <h2>Projects</h2>
 {% if projects %}

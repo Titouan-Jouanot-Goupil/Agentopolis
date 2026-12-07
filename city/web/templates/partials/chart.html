@@ -1,0 +1,11 @@
+{# A 24-hour state strip and traffic lines: chart from city.web.citymap.chart #}
+{% if chart.empty %}<p class="muted small">No samples in the last {{ chart.hours }} hours yet: the dispatcher keeps one-minute averages for 7 days.</p>
+{% else %}
+<svg class="chart" viewBox="0 0 {{ chart.width }} 84" role="img" aria-label="State and traffic over the last {{ chart.hours }} hours">
+  {% for s in chart.segments %}<rect x="{{ s.x }}" y="64" width="{{ s.w }}" height="16" class="band {{ s.state }}"><title>{{ s.state }}</title></rect>{% endfor %}
+  <polyline points="{{ chart.rx }}" class="line rx"/>
+  <polyline points="{{ chart.tx }}" class="line tx"/>
+  <line x1="0" y1="58" x2="{{ chart.width }}" y2="58" class="axis"/>
+</svg>
+<p class="muted small chart-legend"><span class="key rx"></span> received <span class="key tx"></span> sent · top of the scale {{ chart.top }} · state below (green up, amber starting or waiting, red down) · {{ chart.hours }} hours, now on the right</p>
+{% endif %}

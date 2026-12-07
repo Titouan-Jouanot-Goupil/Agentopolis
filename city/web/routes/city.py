@@ -1,0 +1,192 @@
+"""The City page: the live map of services and workers (polled every 2 s), the
+banner on every page, pausing the whole city, each service's page (live log,
+24-hour charts, Restart), and the previews of each job's version of a site.
+
+The website has no Docker socket: the dispatcher samples Docker every 2 s
+(city.dispatcher.live) and this page reads its last snapshot. A Restart is a
+task in the shared queue, which the dispatcher takes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import mimetypes
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+
+from city.web import citymap
+from city.web.pages import admin, checked_form, go, render
+
+router = APIRouter()
+
+PREVIEW_HOURS = 12           # a preview link works this long (its files load without the session cookie)
+PREVIEW_CSP = ("sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; "
+               "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; "
+               "frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'")
+
+
+async def home_context(request: Request) -> dict:
+    records = request.app.state.records
+    if records is None:
+        return {"v": None, "counts": {}, "projects": [], "questions": [], "city_paused": None}
+    workers = await records.workers_list(include_removed=False)
+    claimed = await records.job_list(status="claimed", limit=100)
+    titles = {j["id"]: (j["title"], j.get("log_tail") or "") for j in claimed}
+    counts = await records.job_counts()
+    claims, city = await records.claims_paused(), await records.city_paused()
+    v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
+                          + counts.get("retry", 0), claims=claims, city=city)
+    return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city,
+            "projects": await records.project_list(include_archived=False),
+            "questions": await records.job_list(status="waiting_input", limit=50),
+            "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"]}
+
+
+@router.get("/live", response_class=HTMLResponse)
+async def city_live(request: Request) -> Response:
+    session = await admin(request)
+    return render(request, "partials/city_live.html", session, **await home_context(request))
+
+
+@router.get("/banner", response_class=HTMLResponse)
+async def banner(request: Request) -> Response:
+    session = await admin(request)
+    records = request.app.state.records
+    items: list[str] = []
+    if records is not None:
+        workers = await records.workers_list(include_removed=False)
+        v = citymap.city_view(await records.live_get(), workers, {})
+        items = citymap.problems(v, request.app.state.settings.incident_minutes)
+        city = await records.city_paused()
+        if city:
+            items.append(f"The city is paused by {city.get('by')}: no job starts until it is resumed.")
+    return render(request, "partials/banner.html", session, items=items)
+
+
+@router.post("/pause")
+async def city_pause(request: Request) -> Response:
+    """No job or preview build starts; running jobs finish."""
+    session = await admin(request)
+    await checked_form(request, session)
+    await request.app.state.records.city_pause(session.admin_name)
+    return go(request, "/")
+
+
+@router.post("/resume")
+async def city_resume(request: Request) -> Response:
+    session = await admin(request)
+    await checked_form(request, session)
+    await request.app.state.records.city_resume()
+    return go(request, "/")
+
+
+async def _service(request: Request, name: str) -> tuple[dict | None, dict]:
+    records = request.app.state.records
+    workers = await records.workers_list(include_removed=False)
+    v = citymap.city_view(await records.live_get(), workers, {}, claims=await records.claims_paused())
+    s = next((x for x in v["services"] if x["name"] == name), None)
+    return s, v
+
+
+@router.get("/services/{name}", response_class=HTMLResponse)
+async def service_page(request: Request, name: str) -> Response:
+    session = await admin(request)
+    s, v = await _service(request, name)
+    if s is None:
+        return Response("Not found", status_code=404)
+    records = request.app.state.records
+    rows = await records.live_minutes_for("service", name)
+    return render(request, "service.html", session, s=s, v=v, chart=citymap.chart(rows),
+                  logs=((await records.live_get("live_logs")) or {}).get(name) or [],
+                  restarts=[t for t in await records.stasks_recent(20) if t["kind"] == "restart"
+                            and (t.get("options") or {}).get("service") == name][:5])
+
+
+@router.get("/services/{name}/live", response_class=HTMLResponse)
+async def service_live(request: Request, name: str) -> Response:
+    session = await admin(request)
+    s, v = await _service(request, name)
+    if s is None:
+        return Response("Not found", status_code=404)
+    logs = ((await request.app.state.records.live_get("live_logs")) or {}).get(name) or []
+    return render(request, "partials/service_live.html", session, s=s, v=v, logs=logs)
+
+
+@router.post("/services/{name}/restart")
+async def service_restart(request: Request, name: str) -> Response:
+    session = await admin(request)
+    await checked_form(request, session)
+    s, _ = await _service(request, name)
+    if s is None:
+        return Response("Not found", status_code=404)
+    records = request.app.state.records
+    if await records.stask_create("restart", session.admin_name, {"service": name}) is None:
+        return go(request, f"/services/{name}?error=a+restart+is+already+waiting")
+    await records.notify("restart")
+    return go(request, f"/services/{name}")
+
+
+# ---------- previews ----------
+
+def preview_token(key: bytes, job_id: int, expires: int) -> str:
+    sig = hmac.new(key, f"preview:{job_id}:{expires}".encode(), hashlib.sha256).hexdigest()[:40]
+    return f"{expires}-{sig}"
+
+
+def preview_token_ok(key: bytes, job_id: int, token: str, now: float | None = None) -> bool:
+    exp, _, _ = token.partition("-")
+    if not exp.isdigit() or int(exp) < (now or time.time()):
+        return False
+    return hmac.compare_digest(token, preview_token(key, job_id, int(exp)))
+
+
+def preview_url(request: Request, job_id: int) -> str:
+    expires = int(time.time()) + PREVIEW_HOURS * 3600
+    token = preview_token(request.app.state.preview_key, job_id, expires)
+    return f"{request.app.state.settings.base_path}/preview/{job_id}/{token}/"
+
+
+@router.get("/preview/{job_id}/")
+async def preview_start(request: Request, job_id: int) -> Response:
+    """Signed in: off to a link that works for PREVIEW_HOURS. Its pages are sandboxed
+    (an origin of their own), so their files load without the session cookie."""
+    await admin(request)
+    return RedirectResponse(preview_url(request, job_id), status_code=303)
+
+
+def preview_headers() -> dict:
+    return {"content-security-policy": PREVIEW_CSP, "referrer-policy": "no-referrer",
+            "x-content-type-options": "nosniff", "cache-control": "private, no-store",
+            "cross-origin-resource-policy": "same-origin"}
+
+
+@router.get("/preview/{job_id}/{token}/{path:path}")
+async def preview_file(request: Request, job_id: int, token: str, path: str) -> Response:
+    if not preview_token_ok(request.app.state.preview_key, job_id, token):
+        return Response("This preview link expired or is not valid: open the preview again from the job's page.",
+                        status_code=403, media_type="text/plain")
+    root = (Path(request.app.state.settings.previews_dir) / str(job_id)).resolve()
+    target = (root / path).resolve()
+    if root not in (target, *target.parents) or not root.is_dir():
+        return Response("Not found", status_code=404, headers=preview_headers())
+    if target.is_dir():
+        if path and not path.endswith("/"):
+            return RedirectResponse(f"{request.url.path}/", status_code=301)
+        target = target / "index.html"
+    if not target.is_file() and (root / "404.html").is_file():
+        return FileResponse(root / "404.html", status_code=404, headers=preview_headers(), media_type="text/html")
+    if not target.is_file():
+        return Response("Not found", status_code=404, headers=preview_headers())
+    media = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(target, headers=preview_headers(), media_type=media)
+
+
+def preview_age(p: dict | None) -> str:
+    if not p or not p.get("finished_at"):
+        return ""
+    return citymap.duration((datetime.now(UTC) - p["finished_at"]).total_seconds())

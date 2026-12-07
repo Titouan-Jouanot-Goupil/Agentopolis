@@ -13,7 +13,8 @@ Operations:
   init     start an empty repository in <project>/repo
   prepare  fetch, then make the job's workspace <project>/work/<id> on its own branch, from
            repo's default branch (the planner's merges), with its dependencies merged in
-  collect  bring the job's branch back into <project>/repo and measure it
+  collect  bring the job's branch back into <project>/repo, measure it, and return its diff
+  export   a fresh copy of a job's branch (no .git) in <project>/preview/<id>/src, for a preview build
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 IDENTITY = ["-c", "user.name=Agentopolis", "-c", "user.email=city@example.invalid"]
 NO_HOOKS = ["-c", "core.hooksPath=/dev/null"]
 MAX_FILES = 300
+MAX_DIFF = 400_000           # characters of a job's diff kept for its page
 
 
 class TaskError(Exception):
@@ -68,6 +70,61 @@ def git(*args: str, cwd: str | None = None, network: bool = False, timeout: int 
         detail = (p.stderr or "").strip().splitlines()[-3:] if not progress else []
         raise TaskError(f"git {args[0]} failed" + (": " + " / ".join(detail) if detail else ""))
     return p.stdout
+
+
+def git_text(*args: str, cwd: str, timeout: int = 300) -> str:
+    """Output that may not be UTF-8 (a diff): undecodable bytes are replaced."""
+    try:
+        p = subprocess.run(["git", *NO_HOOKS, *args], cwd=cwd, env=git_env(False), timeout=timeout,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        raise TaskError(f"git {args[0]} timed out after {timeout} s") from None
+    if p.returncode != 0:
+        raise TaskError(f"git {args[0]} failed: " + p.stderr.decode(errors="replace").strip()[-300:])
+    return p.stdout.decode(errors="replace")
+
+
+def suggest_preview(repo: Path) -> dict:
+    """Install, build and output settings for previews, guessed from the files.
+    Only a proposal: an admin confirms them on the project's page."""
+    pkg = repo / "package.json"
+    if pkg.is_file() and not pkg.is_symlink():
+        try:
+            data = json.loads(pkg.read_text(errors="replace")[:500_000])
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        scripts = data.get("scripts") if isinstance(data.get("scripts"), dict) else {}
+        deps = {}
+        for key in ("dependencies", "devDependencies"):
+            if isinstance(data.get(key), dict):
+                deps.update(data[key])
+        if (repo / "pnpm-lock.yaml").exists():
+            install = "corepack pnpm install --frozen-lockfile"
+        elif (repo / "yarn.lock").exists():
+            install = "corepack yarn install --frozen-lockfile"
+        elif (repo / "package-lock.json").exists():
+            install = "npm ci"
+        else:
+            install = "npm install"
+        frameworks = [("astro", "Astro", "dist"), ("next", "Next.js (static export)", "out"),
+                      ("nuxt", "Nuxt", ".output/public"), ("@sveltejs/kit", "SvelteKit", "build"),
+                      ("gatsby", "Gatsby", "public"), ("@11ty/eleventy", "Eleventy", "_site"),
+                      ("@docusaurus/core", "Docusaurus", "build"), ("react-scripts", "Create React App", "build"),
+                      ("vite", "Vite", "dist")]
+        name, output = "Node.js", "dist"
+        for dep, label, out in frameworks:
+            if dep in deps:
+                name, output = label, out
+                break
+        build = "npm run build" if "build" in scripts else ""
+        return {"framework": name, "install_cmd": install, "build_cmd": build, "output_dir": output}
+    if any((repo / f).is_file() for f in ("hugo.toml", "hugo.yaml")):
+        return {"framework": "Hugo (needs a preview image with hugo)", "install_cmd": "", "build_cmd": "hugo",
+                "output_dir": "public"}
+    if (repo / "index.html").is_file():
+        return {"framework": "static files", "install_cmd": "", "build_cmd": "", "output_dir": "."}
+    return {}
 
 
 def project_dir(spec: dict) -> Path:
@@ -144,7 +201,7 @@ def op_clone(spec: dict) -> dict:
     partial.rename(repo)
     branch = git("symbolic-ref", "--short", "HEAD", cwd=str(repo)).strip()
     head = git("rev-parse", "HEAD", cwd=str(repo)).strip()
-    return {"default_branch": branch, "head": head}
+    return {"default_branch": branch, "head": head, "preview": suggest_preview(repo)}
 
 
 def op_init(spec: dict) -> dict:
@@ -253,12 +310,46 @@ def op_collect(spec: dict) -> dict:
         dels += removed or 0
         if len(files) < MAX_FILES:
             files.append({"path": path[:300], "added": added, "deleted": removed})
+    # The diff for the job's page: never through an external diff tool or a
+    # textconv filter the repository could name.
+    diff = git_text("diff", "--no-ext-diff", "--no-textconv", "--no-color", base, head, cwd=str(repo))
     return {"branch_found": True, "head": head, "commits": commits, "files": files,
             "file_count": len([e for e in raw.split("\0") if e.count("\t") >= 2]),
-            "insertions": ins, "deletions": dels}
+            "insertions": ins, "deletions": dels, "diff": diff[:MAX_DIFF], "diff_truncated": len(diff) > MAX_DIFF}
 
 
-OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect}
+def op_export(spec: dict) -> dict:
+    """The files of a job's branch, as committed (no .git, nothing uncommitted), in
+    a fresh <project>/preview/<id>/src: the preview build runs there, never in the
+    job's workspace."""
+    import tarfile
+
+    d = project_dir(spec)
+    repo = d / "repo"
+    job_id = int(spec["job_id"])
+    branch = checked_branch(spec["branch"])
+    head = rev(f"refs/heads/{branch}", str(repo))
+    if head is None:
+        raise TaskError("the job's branch is not in the project's repository yet: it arrives when a run of the job ends")
+    target = d / "preview" / str(job_id)
+    if target.exists():
+        shutil.rmtree(target)
+    src = target / "src"
+    src.mkdir(parents=True)
+    archive = target / "src.tar"
+    with open(archive, "wb") as out:
+        p = subprocess.run(["git", *NO_HOOKS, "archive", "--format=tar", head], cwd=str(repo), env=git_env(False),
+                           stdout=out, stderr=subprocess.PIPE, timeout=600)
+    if p.returncode != 0:
+        raise TaskError("git archive failed: " + p.stderr.decode(errors="replace").strip()[-300:])
+    with tarfile.open(archive) as tar:
+        tar.extractall(src, filter="data")       # no absolute paths, no links out of src
+    archive.unlink()
+    return {"dir": str(src), "head": head}
+
+
+OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
+       "export": op_export}
 
 
 def run(spec: dict) -> dict:

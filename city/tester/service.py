@@ -7,6 +7,10 @@ and holds every other one until tests are resumed.
 
 After every boot of the VM it checks the city came back by itself and that the
 shutdown and boot reports were pushed: the reboot drill, whoever rebooted.
+
+Every 15 s it also watches the City page's live state: a service down, or a
+worker in error, for more than incident_minutes sends one incident report
+(city.tester.incidents).
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from pathlib import Path
 
 from city.config import WEEKDAYS
 from city.tester import attack, drills, health, restore, review, scanners, website
+from city.tester.incidents import IncidentWatch
 from city.tester.run import PAUSED_KEY, TestRun, city_busy, sync_findings, wait_healthy
 
 log = logging.getLogger("city.tester")
@@ -95,6 +100,7 @@ class TesterService:
         await self.recover()
         beat = asyncio.create_task(self.heartbeat())
         boot = asyncio.create_task(self.boot_check())
+        watch = asyncio.create_task(IncidentWatch(self.settings, self.records).run())
         try:
             while True:
                 if not await self.step():
@@ -102,6 +108,7 @@ class TesterService:
         finally:
             beat.cancel()
             boot.cancel()
+            watch.cancel()
 
     async def heartbeat(self) -> None:
         while True:

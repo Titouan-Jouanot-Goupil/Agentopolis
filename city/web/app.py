@@ -6,6 +6,7 @@ and the inner app is mounted at base_path. Anything else is a 404.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -92,6 +93,8 @@ def create_app(
         store, settings.login_max_failures, timedelta(minutes=settings.login_lock_minutes)
     )
     inner.state.csrf = PreSessionCsrf(session_key)
+    # Signs the preview links (city.web.routes.city): derived, never the session key itself.
+    inner.state.preview_key = hashlib.sha256(b"city-preview\0" + session_key.encode()).digest()
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
@@ -101,7 +104,7 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import api, health, jobs, login, planner, projects, security, settings as settings_routes, status, workers
+    from city.web.routes import api, city, health, jobs, login, planner, projects, security, settings as settings_routes, status, workers
 
     inner.include_router(health.router)
     inner.include_router(login.router)
@@ -114,6 +117,7 @@ def create_app(
         inner.include_router(status.router)
         inner.include_router(security.router)
         inner.include_router(api.router)
+        inner.include_router(city.router)
 
     @inner.exception_handler(pages.LoginRequired)
     async def login_required(request: Request, _exc) -> Response:

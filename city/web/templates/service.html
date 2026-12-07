@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ s.name }} · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/">City</a> /</p>
+<div class="pagehead">
+  <h1>{{ s.name }}</h1>
+  <form method="post" action="{{ base_path }}/services/{{ s.name }}/restart">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="secondary"{% if s.name == "web" %} title="This website restarts too: reload the page after a few seconds"{% endif %}>Restart</button>
+  </form>
+</div>
+<p class="muted">{{ s.about }}</p>
+{% if request.query_params.get("error") %}<p class="error" role="alert">{{ request.query_params.get("error") }}</p>{% endif %}
+{% include "partials/service_live.html" %}
+
+<section class="panel">
+  <h2>Last 24 hours</h2>
+  {% include "partials/chart.html" %}
+</section>
+
+{% if restarts %}
+<section class="panel">
+  <h2>Restarts asked for on the website</h2>
+  <ul class="plain events">{% for t in restarts %}<li><span class="muted">{{ t.created_at | dt }}</span> by {{ t.requested_by }}: {{ t.status }}{% if t.error %} <span class="error">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

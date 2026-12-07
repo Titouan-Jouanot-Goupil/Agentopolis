@@ -53,6 +53,8 @@ find "$CITY/workers" -maxdepth 1 -name '*.toml' -user "$(id -u)" -exec chmod 660
 mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/backups"
 # The tester (the same user): its clean clones and the throwaway copy's secrets.
 mkdir -p "$CITY/tester" && chmod 2770 "$CITY/tester"
+# Built previews of jobs: written by the dispatcher, read by the website.
+mkdir -p "$CITY/previews" && chmod 2770 "$CITY/previews"
 
 # The rootless Docker socket must belong to the city's own group, which is group 0
 # inside containers: the dispatcher (user 10001, group 0) can then use it. By

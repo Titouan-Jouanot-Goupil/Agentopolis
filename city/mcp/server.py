@@ -30,7 +30,8 @@ INSTRUCTIONS = (
     "Tools of the Agentopolis city. Write small jobs with clear done criteria in batches (add_jobs), let the"
     " workers run them, then review: list_jobs(status='in_review'), get_report, and accept, retry with"
     " feedback, or split each one. Accept only what meets its done criteria; merge an accepted branch in"
-    " <project>/repo yourself. Never ask for paid workers or API keys."
+    " <project>/repo yourself. Facts about the owner come only from the owner: file a job with `questions`"
+    " and make the jobs that need the answers depend on it. Never ask for paid workers or API keys."
 )
 
 JOB_SCHEMA = {
@@ -45,6 +46,11 @@ JOB_SCHEMA = {
         "depends_on": {"type": "array", "items": {"type": ["integer", "string"]},
                        "description": "Job ids that must be accepted first, or \"#n\" for the n-th job of this batch."},
         "priority": {"type": "integer", "minimum": -100, "maximum": 100},
+        "questions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 30,
+                      "description": "Questions for the site's owner instead of work: the job waits"
+                                     " (waiting_input) until they answer on the website, then comes to review"
+                                     " with their answers as its report. Jobs that depend on it get the answers"
+                                     " in their prompt. Use it for every fact about the owner or their work."},
         "token_budget": {"type": "integer", "minimum": 1000, "maximum": 5000000,
                          "description": "Tokens one run may use: at 85% the worker stops and writes a handoff."
                                         " Only workers that count tokens as they go (Aider) apply it; every run"
@@ -76,7 +82,8 @@ TOOLS: list[dict] = [
                           "jobs": {"type": "array", "items": JOB_SCHEMA, "minItems": 1, "maxItems": 50}},
                          ["project", "jobs"])},
     {"name": "list_jobs", "description": "List jobs, newest first, optionally for one project or one status"
-                                         " (ready, claimed, in_review, accepted, retry, split, failed, cancelled).",
+                                         " (ready, waiting_input, claimed, in_review, accepted, retry, split, failed,"
+                                         " cancelled).",
      "inputSchema": _obj({"project": {"type": "string"}, "status": {"type": "string"},
                           "limit": {"type": "integer", "minimum": 1, "maximum": 500}})},
     {"name": "get_report", "description": "A job's goal, done criteria, report, branch, error and last log lines.",

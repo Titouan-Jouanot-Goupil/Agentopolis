@@ -1,0 +1,91 @@
+<div id="city-live" hx-get="{{ base_path }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
+{% if city_paused %}<p class="note warn">The city is paused by <strong>{{ city_paused.by }}</strong> since {{ city_paused.at | dt }}: no job or preview build starts. Running jobs finish.</p>
+{% elif claims_paused %}<p class="note warn">Job claims are paused: {{ claims_paused.reason }} ({{ claims_paused.by }}).</p>{% endif %}
+
+<section class="stats">
+  {% for s, label in [("ready", "Ready"), ("waiting_input", "Questions"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"), ("failed", "Failed")] %}
+  <a class="stat" href="{{ base_path }}/jobs?status={{ s }}"><strong>{{ counts.get(s, 0) }}</strong><span>{{ label }}</span></a>
+  {% endfor %}
+</section>
+
+{% if questions %}
+<section class="panel questions">
+  <h2>Questions waiting for you</h2>
+  <ul class="plain">
+    {% for j in questions %}<li><a href="{{ base_path }}/jobs/{{ j.id }}">#{{ j.id }} {{ j.title }}</a> <span class="muted">{{ j.project_name }} · {{ (j.questions or []) | length }} question{{ "s" if (j.questions or []) | length != 1 }}</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if v %}
+<section class="map" aria-label="The circle: the planner in the centre, the workers around it">
+  {% set c = v.circle %}
+  <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-labelledby="map-title">
+    <title id="map-title">The planner in the centre and {{ v.workers | length }} worker{{ "s" if v.workers | length != 1 }} around it; {{ v.transmitting }} transmitting.</title>
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    </defs>
+    {% for n in c.nodes %}
+    <line x1="{{ n.x1 }}" y1="{{ n.y1 }}" x2="{{ n.x2 }}" y2="{{ n.y2 }}" class="spoke{% if n.transmitting %} live{% endif %} {{ n.color }}"{% if n.transmitting %} marker-start="url(#arrow)" marker-end="url(#arrow)"{% endif %}/>
+    {% endfor %}
+    {% set p = v.planner %}
+    <a href="{{ base_path }}/planner">
+      <circle cx="{{ c.cx }}" cy="{{ c.cy }}" r="38" class="node planner {{ p.color if p else 'grey' }}"/>
+      <text x="{{ c.cx }}" y="{{ c.cy - 2 }}" class="label strong" text-anchor="middle">Planner</text>
+      <text x="{{ c.cx }}" y="{{ c.cy + 14 }}" class="label small" text-anchor="middle">{{ p.word if p else "unknown" }}</text>
+    </a>
+    {% for n in c.nodes %}
+    <a href="{{ base_path }}/workers/{{ n.slug }}">
+      <circle cx="{{ n.x }}" cy="{{ n.y }}" r="24" class="node {{ n.color }}"><title>{{ n.name }}: {{ n.word }}</title></circle>
+      <text x="{{ n.x }}" y="{{ n.y + 4 }}" class="label small" text-anchor="middle">{{ n.cost_class }}</text>
+      <text x="{{ n.x }}" y="{{ n.label_y }}" class="label strong" text-anchor="middle">{{ n.name[:22] }}</text>
+      <text x="{{ n.x }}" y="{{ n.label_y + 14 }}" class="label small" text-anchor="middle">{% if n.jobs %}#{{ n.jobs[0].id }}{% if n.transmitting %} · transmitting{% elif n.quiet %} · quiet {{ n.quiet }}{% endif %}{% else %}{{ n.word[:30] }}{% endif %}</text>
+    </a>
+    {% endfor %}
+    {% if not c.nodes %}<text x="{{ c.cx }}" y="{{ c.cy + 70 }}" class="label small" text-anchor="middle">No worker yet: add one on the Workers page.</text>{% endif %}
+  </svg>
+</section>
+
+<h2>Workers</h2>
+{% if v.workers %}
+<div class="cards">
+  {% for w in v.workers %}
+  <article class="lcard {{ w.color }}">
+    <header><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a> {% include "partials/cost.html" %}</header>
+    <p class="state"><span class="dot {{ w.color }}"></span> {{ w.word }}{% if w.in_state %} <span class="muted">· {{ w.in_state }}</span>{% endif %}</p>
+    {% for j in w.jobs %}<p class="small"><a href="{{ base_path }}/jobs/{{ j.id }}">#{{ j.id }} {{ j.title }}</a>{% if j.step %}<br><span class="muted step">{{ j.step | plain }}</span>{% endif %}</p>{% endfor %}
+    <dl class="facts small">
+      {% if w.jobs %}<dt>Traffic</dt><dd>{% if w.transmitting %}<strong>transmitting</strong> · {% endif %}↓ {{ w.rx }} ↑ {{ w.tx }}</dd>
+      <dt>Output</dt><dd>{% if w.quiet %}{% if w.quiet_s > 300 %}<span class="error">quiet for {{ w.quiet }}</span>{% else %}last {{ w.quiet }} ago{% endif %}{% else %}—{% endif %}</dd>
+      {% if w.mem %}<dt>CPU · memory</dt><dd>{{ w.cpu }} % · {{ w.mem | size }}</dd>{% endif %}{% endif %}
+      <dt>Running</dt><dd>{{ w.running }} / {{ w.max_running }}</dd>
+    </dl>
+    {% if w.note and w.color != "green" %}<p class="muted small note-cell">{{ w.note[:200] }}</p>{% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">No worker yet. <a href="{{ base_path }}/workers">Add one on the Workers page</a>, or put a TOML file in <code>/srv/city/workers/</code>.</p>
+{% endif %}
+
+<h2>Services {% if v.stale %}<span class="error small">· the dispatcher is not reporting{% if v.age %} (last sample {{ v.age }} ago){% endif %}</span>{% endif %}</h2>
+{% for e in v.errors %}<p class="error small">{{ e }}</p>{% endfor %}
+<div class="cards">
+  {% for s in v.services %}
+  <article class="lcard {{ s.color }}">
+    <header><a href="{{ base_path }}/services/{{ s.name }}"><strong>{{ s.name }}</strong></a> <span class="muted small">{{ s.about }}</span></header>
+    <p class="state"><span class="dot {{ s.color }}"></span> {{ s.word }}{% if s.down_for %} <span class="muted">· for {{ s.down_for }}</span>{% endif %}{% if s.patching %} <span class="muted">(the patch run)</span>{% endif %}</p>
+    {% if s.word in ("up", "starting", "unhealthy") %}
+    <dl class="facts small">
+      <dt>Traffic</dt><dd>{% if s.transmitting %}<strong>transmitting</strong> · {% endif %}↓ {{ s.rx }} ↑ {{ s.tx }}</dd>
+      {% if s.mem %}<dt>CPU · memory</dt><dd>{{ s.cpu if s.cpu is not none else "…" }} % · {{ s.mem | size }}{% if s.mem_pct is defined %} of {{ s.mem_limit | size }}{% endif %}</dd>{% endif %}
+      {% if s.health_at %}<dt>Health check</dt><dd>{{ s.health_at | ago }}</dd>{% endif %}
+      {% if s.restarts %}<dt>Restarts</dt><dd>{{ s.restarts }}</dd>{% endif %}
+    </dl>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% if restarts %}<p class="muted small">{% for t in restarts %}Restart of {{ (t.options or {}).service }} {{ t.status }} (asked by {{ t.requested_by }}). {% endfor %}</p>{% endif %}
+{% endif %}
+</div>

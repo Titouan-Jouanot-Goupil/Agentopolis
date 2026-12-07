@@ -131,6 +131,77 @@ body.app .gauge h2 { margin: 0 0 .2rem; font-size: .8rem; text-transform: upperc
 meter { display: block; width: 100%; height: .75rem; margin-top: .35rem; }
 td meter { max-width: 10rem; }
 
+/* ---- the city map (phase 9) ---- */
+.dot.green { background: #2e8b47; }
+.dot.hollow { background: transparent; }
+.dot.red { border-color: var(--err); background: var(--err); }
+.dot.grey { border-color: #8a8f99; background: #8a8f99; }
+.note.warn { background: rgb(230 160 0 / .16); }
+.banner { background: rgb(192 57 43 / .14); border: 1px solid rgb(192 57 43 / .5); border-radius: 8px; padding: .6rem 1rem; margin: 0 0 1rem; }
+.banner li { font-weight: 600; }
+.map { background: var(--card); border-radius: 12px; box-shadow: 0 1px 6px rgb(0 0 0 / .05); margin-top: 1.25rem; padding: .5rem; }
+.map svg { display: block; width: 100%; max-height: 30rem; }
+.map a { text-decoration: none; }
+.node { stroke-width: 3; fill: var(--card); stroke: #8a8f99; }
+.node.green { fill: #2e8b47; stroke: #2e8b47; }
+.node.hollow { fill: var(--card); stroke: #2e8b47; }
+.node.amber { fill: #e6a000; stroke: #e6a000; }
+.node.red { fill: var(--err); stroke: var(--err); }
+.node.grey { fill: #8a8f99; stroke: #8a8f99; }
+.node.planner { stroke-width: 4; }
+.node.planner.green { fill: var(--card); }
+.label { fill: var(--fg); font-size: 12px; }
+.label.strong { font-weight: 700; font-size: 13px; }
+.label.small { font-size: 11px; fill: var(--muted); }
+.node.green + .label.small, .node.red + .label.small, .node.amber + .label.small, .node.grey + .label.small { fill: #fff; }
+.spoke { stroke: rgb(127 127 127 / .45); stroke-width: 1.5; }
+.spoke.live { stroke: #2e8b47; stroke-width: 5; }
+.arrowhead { fill: #2e8b47; }
+.lcard { background: var(--card); padding: .8rem 1rem; border-radius: 10px; box-shadow: 0 1px 6px rgb(0 0 0 / .05); border-left: 4px solid #2e8b47; min-width: 0; }
+.lcard header { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+.lcard header a { color: var(--fg); text-decoration: none; }
+.lcard.amber { border-left-color: #e6a000; }
+.lcard.red { border-left-color: var(--err); }
+.lcard.grey { border-left-color: #8a8f99; }
+.lcard .state { margin: .35rem 0; }
+.lcard p { margin: .3rem 0; overflow-wrap: anywhere; }
+.step { font-family: ui-monospace, monospace; font-size: .78rem; }
+svg.chart { display: block; width: 100%; height: auto; }
+.band { fill: #8a8f99; }
+.band.green, .band.working { fill: #2e8b47; }
+.band.hollow { fill: rgb(46 139 71 / .35); }
+.band.amber { fill: #e6a000; }
+.band.red { fill: var(--err); }
+.line { fill: none; stroke-width: 1.2; }
+.line.rx, .key.rx { stroke: var(--accent); background: var(--accent); }
+.line.tx, .key.tx { stroke: #e6a000; background: #e6a000; }
+.axis { stroke: rgb(127 127 127 / .3); }
+.key { display: inline-block; width: .8rem; height: .25rem; vertical-align: middle; }
+.graph { overflow-x: auto; background: var(--card); border-radius: 10px; padding: .4rem; }
+.graph svg { display: block; }
+.graph a { text-decoration: none; }
+.gnode { fill: var(--card); stroke: rgb(127 127 127 / .5); stroke-width: 1.5; }
+.gnode.claimed, .gnode.ready, .gnode.retry { stroke: var(--accent); }
+.gnode.claimed { fill: rgb(47 111 222 / .15); }
+.gnode.in_review, .gnode.accepted { stroke: #2e8b47; }
+.gnode.accepted { fill: rgb(46 139 71 / .18); }
+.gnode.failed, .gnode.cancelled { stroke: var(--err); }
+.gnode.waiting_input { stroke: #e6a000; fill: rgb(230 160 0 / .15); }
+.gnode.split { stroke-dasharray: 4 3; }
+.gedge { fill: none; stroke: rgb(127 127 127 / .6); stroke-width: 1.4; }
+.gedge.split { stroke-dasharray: 5 4; }
+.gtext { fill: var(--fg); font-size: 12px; }
+.gtext.small { fill: var(--muted); font-size: 10.5px; }
+pre.diff { background: var(--card); color: var(--fg); border: 1px solid rgb(127 127 127 / .2); padding: .6rem .8rem; border-radius: 8px; overflow: auto; max-height: 40rem; font-size: .78rem; line-height: 1.35; white-space: pre; }
+pre.diff span { display: block; }
+pre.diff .add { background: rgb(46 160 67 / .16); }
+pre.diff .del { background: rgb(192 57 43 / .14); }
+pre.diff .hunk { color: var(--accent); }
+pre.diff .file { font-weight: 700; margin-top: .6rem; border-top: 1px solid rgb(127 127 127 / .3); padding-top: .3rem; }
+pre.diff .meta { color: var(--muted); }
+.qa dt { font-weight: 600; margin-top: .6rem; }
+.qa dd { margin: .2rem 0 0; white-space: pre-wrap; }
+
 /* ---- narrow screens ---- */
 /* The header holds six links and the sign-out: below ~52rem it takes two rows,
    the links in their own row, scrolling sideways if they still do not fit. */

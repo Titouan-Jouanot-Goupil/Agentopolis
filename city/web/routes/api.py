@@ -92,6 +92,9 @@ def _text(value: Any, field: str, low: int, high: int, problems: list[str], wher
     return text
 
 
+MAX_QUESTIONS = 30          # a job with questions waits for the admin's answers (status waiting_input)
+
+
 def check_jobs(raw: Any, existing: set[int]) -> tuple[list[dict], list[str]]:
     """Validate a batch of job specs. depends_on holds ids of this project's jobs
     (`existing`) or "#n" for the n-th job of this batch (an earlier one)."""
@@ -135,6 +138,14 @@ def check_jobs(raw: Any, existing: set[int]) -> tuple[list[dict], list[str]]:
                                 f" job of this batch (\"#1\" to \"#{i - 1}\")" if i > 1 else
                                 f"{where}: depends_on {d!r} is not a job of this project")
         job["depends_on"] = checked
+        questions = spec.get("questions")
+        if questions is not None:
+            if (not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS
+                    or not all(isinstance(q, str) and 1 <= len(q.strip()) <= 1000 for q in questions)):
+                problems.append(f"{where}: questions must be a list of 1 to {MAX_QUESTIONS} questions"
+                                " of 1 to 1000 characters")
+            else:
+                job["questions"] = [q.strip() for q in questions]
         jobs.append(job)
     return jobs, problems
 
@@ -231,7 +242,8 @@ async def get_job(request: Request, job_id: int) -> JSONResponse:
     j = await _job(request, job_id)
     out = job_summary(j)
     out.update({k: j.get(k) for k in ("goal", "context", "done_criteria", "branch", "base_commit",
-                                      "planner_feedback", "handoff_count", "token_budget", "report")})
+                                      "planner_feedback", "handoff_count", "token_budget", "report",
+                                      "questions")})
     out["log_tail"] = "\n".join((j.get("log_tail") or "").splitlines()[-30:])
     out["project_path"] = j.get("project_path")
     return JSONResponse(out)

@@ -27,6 +27,7 @@ TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-worker-codex": [["codex", "--version"], ["python3", "-c", "import city.adapters.codex"]],
     "city-security": [["trivy", "--version"], ["docker", "--version"], ["docker", "compose", "version"],
                       ["docker", "buildx", "version"], ["city-security", "--help"], ["city-tester", "--help"]],
+    "city-preview": [["node", "--version"], ["npm", "--version"], ["corepack", "--version"]],
     "city-scanner-testssl": [["testssl.sh", "--version"]],
     "city-scanner-zap": [["java", "-version"], ["test", "-x", "/zap/zap-baseline.py"]],
     "city-scanner-nuclei": [["nuclei", "-version"], ["test", "-d", "/opt/nuclei-templates/http"]],

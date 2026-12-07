@@ -20,11 +20,25 @@ JOB_COLUMNS = """
     j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
     j.lease_expires_at, j.attempts, j.handoff_count, j.interruptions, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
-    j.created_at, j.updated_at, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
+    j.created_at, j.updated_at, j.questions, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
     w.slug AS worker_slug,
     w.cost_class AS worker_cost
 """
 JOB_FROM = "FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
+# A job with questions (for you, the admin) waits for your answers instead of a worker.
+INSERT_JOB = (
+    "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
+    " depends_on, priority, token_budget, questions, status)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id"
+)
+LIVE_KEEP_DAYS = 7
+
+
+def job_values(project_id: int, parent_id: int | None, job: dict, deps: list[int]) -> tuple:
+    questions = job.get("questions") or None
+    return (project_id, parent_id, job["title"], job["goal"], job.get("context", ""), job.get("done_criteria", ""),
+            job.get("capability", "code"), deps, job.get("priority", 0), job.get("token_budget"),
+            Jsonb(questions) if questions else None, "waiting_input" if questions else "ready")
 
 
 class Records:
@@ -367,12 +381,7 @@ class Records:
         async with self.pool.connection() as conn, conn.transaction():
             for job in jobs:
                 deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
-                cur = await conn.execute(
-                    "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
-                    " depends_on, priority, token_budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                    (project_id, parent_id, job["title"], job["goal"], job.get("context", ""),
-                     job.get("done_criteria", ""), job.get("capability", "code"), deps, job.get("priority", 0),
-                     job.get("token_budget")))
+                cur = await conn.execute(INSERT_JOB, job_values(project_id, parent_id, job, deps))
                 ids.append((await cur.fetchone())["id"])
                 await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', %s)",
                                    (ids[-1], Jsonb({"parent": parent_id} if parent_id else {})))
@@ -393,12 +402,7 @@ class Records:
             ids: list[int] = []
             for job in jobs:
                 deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
-                cur = await conn.execute(
-                    "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
-                    " depends_on, priority, token_budget) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                    (row["project_id"], job_id, job["title"], job["goal"], job.get("context", ""),
-                     job.get("done_criteria", ""), job.get("capability", "code"), deps, job.get("priority", 0),
-                     job.get("token_budget")))
+                cur = await conn.execute(INSERT_JOB, job_values(row["project_id"], job_id, job, deps))
                 ids.append((await cur.fetchone())["id"])
             await conn.execute(
                 "UPDATE jobs SET depends_on = array_remove(depends_on, %(old)s) || %(new)s::bigint[], updated_at = now()"
@@ -407,6 +411,48 @@ class Records:
                                (job_id, Jsonb({"into": ids, "by": by})))
         await self.notify("job")
         return ids
+
+    async def job_answer(self, job_id: int, answers: list[str], by: str) -> bool:
+        """Your answers to a job's questions: they become its report, and the job goes
+        to review, where the planner reads them (and the jobs that depend on it get
+        them in their prompt)."""
+        job = await self.job_get(job_id)
+        if not job or job["status"] != "waiting_input" or not job.get("questions"):
+            return False
+        pairs = [{"question": q, "answer": a} for q, a in zip(job["questions"], answers, strict=False)]
+        report = {"outcome": "answered", "answers": pairs, "answered_by": by[:100]}
+        n = await self._exec(
+            "UPDATE jobs SET status = 'in_review', report = %s, last_error = NULL, finished_at = now(),"
+            " updated_at = now() WHERE id = %s AND status = 'waiting_input'", (Jsonb(report), job_id))
+        if n:
+            await self.event(job_id, None, "answered", {"by": by[:100], "answers": len(pairs)})
+            await self.notify("job")
+        return n == 1
+
+    async def job_answers_for(self, ids: list[int]) -> list[dict]:
+        """The answered questions among these jobs (a job's dependencies), oldest first."""
+        if not ids:
+            return []
+        rows = await self._all(
+            "SELECT id, title, report FROM jobs WHERE id = ANY(%s) AND questions IS NOT NULL"
+            " AND report ? 'answers' ORDER BY id", (list(ids),))
+        return [{"job": r["id"], "title": r["title"], "answers": r["report"].get("answers") or []} for r in rows]
+
+    async def job_diff_save(self, job_id: int, diff: str, truncated: bool, head: str | None) -> None:
+        await self._exec(
+            "INSERT INTO job_diffs (job_id, diff, truncated, head) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (job_id) DO UPDATE SET diff = EXCLUDED.diff, truncated = EXCLUDED.truncated,"
+            " head = EXCLUDED.head, updated_at = now()", (job_id, diff, truncated, head))
+
+    async def job_diff_get(self, job_id: int) -> dict | None:
+        return await self._one("SELECT * FROM job_diffs WHERE job_id = %s", (job_id,))
+
+    async def job_graph(self, project_id: int, limit: int = 300) -> list[dict]:
+        """The project's jobs for its task graph (newest `limit`), without the big columns."""
+        return await self._all(
+            "SELECT j.id, j.parent_id, j.title, j.status, j.depends_on, j.capability, j.questions IS NOT NULL"
+            " AS has_questions, w.name AS worker_name FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
+            " WHERE j.project_id = %s ORDER BY j.id DESC LIMIT %s", (project_id, limit))
 
     async def job_branches(self, ids: list[int]) -> list[str]:
         """The branches of these jobs, oldest first (a job without one is left out)."""
@@ -660,6 +706,96 @@ class Records:
 
     async def state_delete(self, key: str) -> bool:
         return await self._exec("DELETE FROM city_state WHERE key = %s", (key,)) == 1
+
+    # ---------- the city map: live state, pause, previews ----------
+
+    async def live_save(self, key: str, value: dict) -> None:
+        """The dispatcher's live snapshot (every 2 s) in an unlogged table: no WAL."""
+        await self._exec(
+            "INSERT INTO live_state (key, value) VALUES (%s, %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, Jsonb(value)))
+
+    async def live_get(self, key: str = "live") -> dict | None:
+        row = await self._one("SELECT value, updated_at, now() AS db_now FROM live_state WHERE key = %s", (key,))
+        if not row:
+            return None
+        return {**row["value"], "saved_at": row["updated_at"], "age_s": (row["db_now"] - row["updated_at"]).total_seconds()}
+
+    async def live_minutes_add(self, rows: list[tuple]) -> None:
+        if not rows:
+            return
+        async with self.pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO live_minutes (at, kind, name, state, rx_bps, tx_bps, cpu, mem)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING", rows)
+
+    async def live_minutes_prune(self, days: int = LIVE_KEEP_DAYS) -> int:
+        return await self._exec("DELETE FROM live_minutes WHERE at < now() - make_interval(days => %s)", (days,))
+
+    async def live_minutes_for(self, kind: str, name: str, hours: int = 24) -> list[dict]:
+        return await self._all(
+            "SELECT at, state, rx_bps, tx_bps, cpu, mem FROM live_minutes WHERE kind = %s AND name = %s"
+            " AND at > now() - make_interval(hours => %s) ORDER BY at", (kind, name, hours))
+
+    async def city_pause(self, by: str) -> None:
+        """Pause the whole city: no job or preview build starts; running ones finish."""
+        await self.state_set("city_paused", {"by": by[:100]})
+        await self.notify("claims")
+
+    async def city_resume(self) -> bool:
+        done = await self.state_delete("city_paused")
+        if done:
+            await self.notify("claims")
+        return done
+
+    async def city_paused(self) -> dict | None:
+        return await self.state_get("city_paused")
+
+    async def preview_request(self, job_id: int, by: str) -> bool:
+        """Ask for a (new) preview build; False while one is waiting or building."""
+        n = await self._exec(
+            "INSERT INTO previews (job_id, requested_by) VALUES (%s, %s)"
+            " ON CONFLICT (job_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by,"
+            " error = NULL, log = '', created_at = now(), started_at = NULL, finished_at = NULL"
+            " WHERE previews.status NOT IN ('pending', 'building')", (job_id, by[:100]))
+        if n:
+            await self.notify("preview")
+        return n == 1
+
+    async def preview_get(self, job_id: int) -> dict | None:
+        return await self._one("SELECT * FROM previews WHERE job_id = %s", (job_id,))
+
+    async def preview_claim(self) -> dict | None:
+        return await self._one(
+            "UPDATE previews SET status = 'building', started_at = now() WHERE job_id = ("
+            " SELECT job_id FROM previews WHERE status = 'pending' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            " RETURNING *")
+
+    async def preview_output(self, job_id: int, log: str) -> None:
+        await self._exec("UPDATE previews SET log = %s WHERE job_id = %s AND status = 'building'", (log, job_id))
+
+    async def preview_finish(self, job_id: int, ok: bool, log: str, error: str | None = None,
+                             head: str | None = None) -> None:
+        await self._exec(
+            "UPDATE previews SET status = %s, log = %s, error = %s, head = COALESCE(%s, head), finished_at = now()"
+            " WHERE job_id = %s", ("ready" if ok else "failed", log, (error or None) and error[:2000], head, job_id))
+
+    async def preview_job_ids(self) -> set[int]:
+        return {r["job_id"] for r in await self._all("SELECT job_id FROM previews")}
+
+    async def previews_interrupted(self) -> int:
+        return await self._exec(
+            "UPDATE previews SET status = 'failed', error = 'interrupted by a dispatcher restart: build it again',"
+            " finished_at = now() WHERE status = 'building'")
+
+    async def project_preview_set(self, project_id: int, install_cmd: str, build_cmd: str, output_dir: str) -> None:
+        await self._exec(
+            "UPDATE projects SET install_cmd = %s, build_cmd = %s, output_dir = %s, updated_at = now() WHERE id = %s",
+            (install_cmd, build_cmd, output_dir, project_id))
+
+    async def worker_status_counts(self) -> list[dict]:
+        return await self._all("SELECT slug, name, status, status_since FROM workers WHERE status <> 'removed'")
 
     # ---------- security: claims paused while patching ----------
 

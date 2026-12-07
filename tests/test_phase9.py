@@ -1,0 +1,463 @@
+"""Phase 9 without a database: the live sampler, the City page's colours and
+words, the banner's problems, the charts, the task graph, the diff view, the
+preview links and copies, the framework guess, questions in the API, the
+owner's answers in the prompt, and the incident watch."""
+
+import asyncio
+import json
+import os
+import subprocess
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from city.adapters.common import build_prompt
+from city.dispatcher import live
+from city.dispatcher.live import LiveSampler, service_state, worker_color
+from city.dispatcher.previews import PreviewError, build_script, copy_site, safe_output
+from city.projects import gittask
+from city.tester.incidents import IncidentWatch, current_outages
+from city.web import citymap
+from city.web.routes.api import check_jobs
+from city.web.routes.city import preview_token, preview_token_ok
+
+HAS_GIT = subprocess.run(["git", "--version"], capture_output=True).returncode == 0
+
+
+# ---------- the live sampler ----------
+
+def container(cid, service, state="running"):
+    return {"Id": cid * 8, "State": state, "Labels": {"com.docker.compose.project": "city",
+                                                       "com.docker.compose.service": service}}
+
+
+class LiveDocker:
+    def __init__(self):
+        self.services = [container("a", "db"), container("b", "web"), container("c", "ollama")]
+        self.jobs = [{"Id": "j" * 16, "Names": ["/city-job-7-1-abc"],
+                      "Labels": {"city.role": "job", "city.job": "7", "city.worker": "local"}}]
+        self.states = {"a" * 8: {"Status": "running", "Health": {"Status": "healthy", "Log": [
+            {"End": "2026-12-07T10:00:01.123456789Z"}]}}, "b" * 8: {"Status": "running"},
+            "c" * 8: {"Status": "running", "Health": {"Status": "unhealthy"}}}
+        self.counters = {}       # cid: (rx, tx, cpu, system)
+
+    async def list(self, label, all_=True):
+        return self.jobs if label == "city.role=job" else self.services
+
+    async def inspect(self, cid):
+        return {"State": self.states.get(cid, {"Status": "exited", "ExitCode": 1}), "RestartCount": 2}
+
+    async def stats(self, cid):
+        rx, tx, cpu, system = self.counters.get(cid, (0, 0, 0, 0))
+        return {"networks": {"eth0": {"rx_bytes": rx, "tx_bytes": tx}},
+                "cpu_stats": {"cpu_usage": {"total_usage": cpu}, "system_cpu_usage": system},
+                "memory_stats": {"usage": 300, "limit": 1000, "stats": {"inactive_file": 100}}}
+
+    async def logs(self, cid, tail="all"):
+        return "\x1b[32mready\x1b[0m\nline two\n", ""
+
+
+def test_the_sampler_measures_rates_cpu_memory_and_traffic():
+    d = LiveDocker()
+    s = LiveSampler(d, "city", output_at=lambda job: 1234.5 if job == 7 else None)
+
+    async def body():
+        first = await s.snapshot()
+        for cid in ("a" * 8, "j" * 16):
+            d.counters[cid] = (10_000, 4_000, 50, 1_000)
+        await asyncio.sleep(0.05)
+        return first, await s.snapshot()
+
+    first, snap = asyncio.run(body())
+    assert first["services"]["db"]["rx_bps"] == 0.0 and first["services"]["db"]["cpu_pct"] is None
+    db = snap["services"]["db"]
+    assert db["rx_bps"] > 10_000 and db["tx_bps"] > 4_000 and db["cpu_pct"] == 5.0
+    assert db["mem"] == 200 and db["mem_limit"] == 1000 and db["restarts"] == 2
+    assert db["health"] == "healthy" and db["health_at"].startswith("2026-12-07T10:00:01")
+    assert db["moved_at"] > time.time() - 5                    # more than 512 bytes moved
+    assert "moved_at" not in snap["services"]["web"]           # nothing moved
+    assert snap["services"]["ollama"]["down_since"]            # unhealthy is red
+    job = snap["jobs"]["7"]
+    assert job["worker"] == "local" and job["container"] == "city-job-7-1-abc" and job["output_at"] == 1234.5
+    assert snap["known"] == ["db", "ollama", "web"]
+
+
+def test_a_removed_service_stays_listed_as_missing_and_red():
+    d = LiveDocker()
+    s = LiveSampler(d, "city")
+    asyncio.run(s.snapshot())
+    d.services = d.services[:2]                               # ollama's container is gone
+    snap = asyncio.run(s.snapshot())
+    assert snap["services"]["ollama"]["state"] == "missing" and snap["services"]["ollama"]["down_since"]
+    d.states["b" * 8] = {"Status": "exited", "ExitCode": 0}         # docker stop: inspect says exited
+    snap = asyncio.run(s.snapshot())
+    assert snap["services"]["web"]["state"] == "exited" and service_state(snap["services"]["web"]) == "red"
+
+
+def test_minute_rows_average_and_the_worst_state_wins():
+    s = LiveSampler(LiveDocker(), "city")
+    s.add_minute({"services": {"db": {"state": "running", "health": "healthy", "rx_bps": 10, "tx_bps": 2,
+                                      "cpu_pct": 1.0, "mem": 100}}, "jobs": {}})
+    s.add_minute({"services": {"db": {"state": "exited", "rx_bps": 30, "tx_bps": 4}},
+                  "jobs": {"7": {"worker": "local", "rx_bps": 5, "tx_bps": 1, "cpu_pct": 2, "mem": 50}}})
+    at = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+    rows = {(r[1], r[2]): r for r in s.minute_rows(at)}
+    assert rows[("service", "db")][3:] == ("red", 20.0, 3.0, 1.0, 100)
+    assert rows[("worker", "local")][3:6] == ("working", 5.0, 1.0)
+    assert s.minute_rows(at) == []                            # a fresh minute
+
+
+def test_service_logs_are_plain_text():
+    s = LiveSampler(LiveDocker(), "city")
+    logs = asyncio.run(s.service_logs({"services": {"db": {"id": "aaaa"}, "gone": {"state": "missing"}}}))
+    assert logs == {"db": ["ready", "line two"]}
+
+
+def test_worker_colours():
+    assert [worker_color(s) for s in ("working", "idle", "sleeping", "error", "disabled", "locked")] == \
+        ["green", "hollow", "amber", "red", "grey", "grey"]
+    assert worker_color("idle", running=1) == "green"
+
+
+# ---------- the City page's view ----------
+
+def snapshot(age=1.0, **services):
+    return {"age_s": age, "known": sorted(services), "services": services, "jobs": {}, "dispatcher": {}}
+
+
+def test_services_get_a_colour_and_a_word():
+    now = time.time()
+    v = citymap.city_view(snapshot(
+        db={"state": "running", "health": "healthy", "moved_at": now - 3, "rx_bps": 2500},
+        web={"state": "running", "health": "starting"},
+        ollama={"state": "exited", "exit_code": 137, "down_since": now - 90},
+        tester={"state": "exited", "oom": True, "down_since": now - 5},
+        planner={"state": "missing", "down_since": now - 10},
+        dispatcher={"state": "running", "health": "unhealthy", "down_since": now - 20}), [], {})
+    by = {s["name"]: s for s in v["services"]}
+    assert [s["name"] for s in v["services"]] == ["db", "web", "dispatcher", "ollama", "planner", "tester"]
+    assert (by["db"]["color"], by["db"]["word"], by["db"]["transmitting"], by["db"]["rx"]) == \
+        ("green", "up", True, "2.5 KB/s")
+    assert (by["web"]["color"], by["web"]["word"]) == ("amber", "starting")
+    assert (by["ollama"]["color"], by["ollama"]["word"], by["ollama"]["down_for"]) == \
+        ("red", "stopped (exit code 137)", "1 min")
+    assert by["tester"]["word"] == "killed: out of memory"
+    assert by["planner"]["word"].startswith("missing") and by["dispatcher"]["word"] == "unhealthy"
+    assert citymap.problems(v) == ["Service ollama is stopped (exit code 137) for 1 min."]
+
+
+def test_a_stale_snapshot_turns_the_dispatcher_red_and_the_rest_grey():
+    v = citymap.city_view(snapshot(age=7.0, db={"state": "running", "health": "healthy"}), [], {})
+    by = {s["name"]: s for s in v["services"]}
+    assert v["stale"] and by["db"]["color"] == "grey" and by["dispatcher"]["color"] == "red"
+    assert "not reporting" in by["dispatcher"]["word"] and "7 s old" in by["dispatcher"]["word"]
+    assert citymap.problems(v) == []                          # silent for 7 s: red, but no banner yet
+    v = citymap.city_view(snapshot(age=75.0), [], {})
+    assert citymap.problems(v)[0].startswith("The dispatcher is not reporting")
+    v = citymap.city_view(None, [], {})                       # no snapshot at all: a fresh start
+    assert v["stale"] and citymap.problems(v) == [] and current_outages(v, 1) == {}
+
+
+def worker(**kw):
+    w = {"slug": "local", "name": "Local model", "cost_class": "free", "status": "idle", "running": 0,
+         "running_job": None, "status_since": datetime.now(UTC) - timedelta(minutes=3), "last_error": None,
+         "capabilities": ["cheap"], "max_running": 1, "available_at": datetime.now(UTC)}
+    w.update(kw)
+    return w
+
+
+def test_workers_show_their_job_traffic_and_quiet_time():
+    now = time.time()
+    live = snapshot(db={"state": "running"})
+    live["jobs"] = {"12": {"worker": "local", "moved_at": now - 2, "output_at": now - 400, "rx_bps": 900,
+                           "tx_bps": 100, "cpu_pct": 12.5, "mem": 2048}}
+    titles = {12: ("Write the price table", "step 1\nediting index.html\n")}
+    v = citymap.city_view(live, [worker(status="working", running=1, running_job=12),
+                                 worker(slug="codex", name="Codex", status="sleeping",
+                                        available_at=datetime(2026, 12, 7, 18, 30, tzinfo=UTC)),
+                                 worker(slug="gone", status="removed")], titles)
+    local, codex = v["workers"]
+    assert (local["color"], local["word"], local["transmitting"]) == ("green", "working", True)
+    assert local["jobs"] == [{"id": 12, "title": "Write the price table", "step": "editing index.html"}]
+    assert local["quiet"] == "6 min" and local["quiet_s"] > 300 and local["cpu"] == 12.5
+    assert (codex["color"], codex["word"]) == ("amber", "sleeping until 18:30 UTC (quota)")
+    assert v["transmitting"] == 1 and len(v["circle"]["nodes"]) == 2
+
+
+def test_an_idle_worker_waits_for_a_paused_city_or_for_memory():
+    v = citymap.city_view(snapshot(), [worker()], {}, city={"by": "alice"})
+    assert v["workers"][0]["color"] == "amber" and "paused by alice" in v["workers"][0]["word"]
+    live = snapshot()
+    live["dispatcher"] = {"waiting_memory": True}
+    assert citymap.city_view(live, [worker()], {}, ready_jobs=2)["workers"][0]["word"] == \
+        "waiting: free memory for a job"
+    assert citymap.city_view(live, [worker()], {}, ready_jobs=0)["workers"][0]["color"] == "hollow"
+
+
+def test_a_worker_in_error_for_more_than_a_minute_makes_the_banner():
+    since = datetime.now(UTC) - timedelta(minutes=2)
+    v = citymap.city_view(snapshot(), [worker(status="error", status_since=since, last_error="login expired")], {})
+    assert citymap.problems(v) == ["Worker Local model is in error for 2 min: login expired"]
+    v = citymap.city_view(snapshot(), [worker(status="error", last_error="x",
+                                              status_since=datetime.now(UTC) - timedelta(seconds=20))], {})
+    assert citymap.problems(v) == []
+
+
+def test_the_circle_puts_the_first_worker_at_the_top():
+    c = citymap.circle([{"slug": str(i)} for i in range(4)])
+    tops = [(n["x"], n["y"]) for n in c["nodes"]]
+    assert tops[0] == (320.0, 55.0) and tops[2] == (320.0, 345.0)
+    assert c["nodes"][0]["y2"] > c["nodes"][0]["y"] and c["nodes"][0]["label_y"] < c["nodes"][0]["y"]
+
+
+def test_parse_docker_times_and_durations():
+    assert citymap.parse_time("2026-12-07T10:00:01.123456789Z") == \
+        datetime(2026, 12, 7, 10, 0, 1, 123456, tzinfo=UTC)
+    assert citymap.parse_time("0001-01-01T00:00:00Z") is None and citymap.parse_time(None) is None
+    assert [citymap.duration(s) for s in (5, 125, 7300, 90_000)] == ["5 s", "2 min", "2 h 1 min", "1 d 1 h"]
+    assert citymap.rate(999) == "999 B/s" and citymap.rate(1_500_000) == "1.5 MB/s"
+
+
+def test_the_chart_merges_runs_of_one_state():
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    rows = [{"at": now - timedelta(minutes=m), "state": "green" if m > 10 else "red", "rx_bps": m, "tx_bps": 1}
+            for m in range(30, 0, -1)]
+    ch = citymap.chart(rows, now=now)
+    assert [s["state"] for s in ch["segments"]] == ["green", "red"]
+    assert ch["top"] == "30 B/s" and len(ch["rx"].split()) == 30 and not ch["empty"]
+    assert citymap.chart([], now=now)["empty"]
+
+
+def test_the_task_graph_puts_each_job_right_of_what_it_waits_for():
+    jobs = [{"id": 1, "title": "Inventory", "status": "accepted", "depends_on": []},
+            {"id": 2, "title": "Questions for the owner", "status": "waiting_input", "depends_on": [],
+             "has_questions": True},
+            {"id": 3, "title": "Write the price section with a long title", "status": "ready", "depends_on": [1, 2]},
+            {"id": 4, "title": "Part A", "status": "claimed", "depends_on": [], "parent_id": 3,
+             "worker_name": "Local"},
+            {"id": 5, "title": "Review", "status": "ready", "depends_on": [3, 99]}]   # 99: not in the list
+    g = citymap.task_graph(jobs)
+    x = {n["id"]: n["x"] for n in g["nodes"]}
+    assert x[1] == x[2] < x[3] < x[4] and x[5] == x[4]
+    by = {n["id"]: n for n in g["nodes"]}
+    assert by[3]["title"].endswith("…") and by[2]["questions"] and by[4]["worker"] == "Local"
+    assert len(g["edges"]) == 4 and sum(e["split"] for e in g["edges"]) == 1
+    assert g["width"] > 3 * citymap.NODE_W and citymap.task_graph([])["nodes"] == []
+
+
+def test_diff_lines_get_classes():
+    diff = "diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same"
+    assert [c for c, _ in citymap.diff_lines(diff)] == ["file", "meta", "meta", "meta", "hunk", "del", "add", ""]
+
+
+# ---------- previews ----------
+
+def test_preview_links_are_signed_per_job_and_expire():
+    key = b"k" * 32
+    exp = int(time.time()) + 60
+    token = preview_token(key, 5, exp)
+    assert preview_token_ok(key, 5, token)
+    assert not preview_token_ok(key, 6, token)                         # another job
+    assert not preview_token_ok(b"x" * 32, 5, token)                   # another key
+    assert not preview_token_ok(key, 5, token[:-1] + ("0" if token[-1] != "0" else "1"))
+    assert not preview_token_ok(key, 5, f"{exp + 1}-{token.split('-')[1]}")   # a later expiry, same signature
+    assert not preview_token_ok(key, 5, preview_token(key, 5, exp), now=exp + 1)
+    assert not preview_token_ok(key, 5, "garbage")
+
+
+def test_copy_site_copies_regular_files_only(tmp_path):
+    out = tmp_path / "dist"
+    (out / "assets").mkdir(parents=True)
+    (out / "index.html").write_text("<h1>hi</h1>")
+    (out / "assets" / "app.js").write_text("x")
+    (out / "node_modules").mkdir()
+    (out / "node_modules" / "big.js").write_text("y")
+    secret = tmp_path / "secret"
+    secret.write_text("password")
+    (out / "leak.txt").symlink_to(secret)
+    (out / "linkdir").symlink_to(tmp_path)
+    os.mkfifo(out / "pipe")
+    dest = tmp_path / "previews" / "5"
+    dest.parent.mkdir()
+    assert copy_site(out, dest) == (2, 12)
+    assert sorted(str(p.relative_to(dest)) for p in dest.rglob("*")) == ["assets", "assets/app.js", "index.html"]
+    (out / "index.html").write_text("<h1>v2</h1>")
+    copy_site(out, dest)                                            # replaced in one rename
+    assert (dest / "index.html").read_text() == "<h1>v2</h1>"
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["5"]
+
+
+def test_copy_site_refuses_a_site_too_big(tmp_path, monkeypatch):
+    from city.dispatcher import previews
+
+    monkeypatch.setattr(previews, "MAX_FILES", 2)
+    out = tmp_path / "out"
+    out.mkdir()
+    for i in range(3):
+        (out / f"{i}.html").write_text("x")
+    with pytest.raises(PreviewError, match="too big"):
+        copy_site(out, tmp_path / "7")
+    assert not (tmp_path / "7").exists() and not (tmp_path / "7.new").exists()
+
+
+def test_the_output_folder_stays_inside_the_copy(tmp_path):
+    src = tmp_path / "src"
+    (src / "dist").mkdir(parents=True)
+    assert safe_output(src, "dist") == src / "dist" and safe_output(src, ".") == src / "."
+    assert safe_output(src, "/dist/") == src / "dist"
+    (src / "out").symlink_to(tmp_path)
+    for bad in ("..", "../x", "dist/../..", "out", "missing"):
+        with pytest.raises(PreviewError):
+            safe_output(src, bad)
+
+
+def test_build_script_joins_the_commands():
+    assert build_script("npm ci", "npm run build") == "( npm ci ) && ( npm run build )"
+    assert build_script("", " hugo ") == "( hugo )" and build_script("", "") == ""
+
+
+def test_the_framework_guess(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert gittask.suggest_preview(repo) == {}
+    (repo / "index.html").write_text("<h1>static</h1>")
+    assert gittask.suggest_preview(repo) == {"framework": "static files", "install_cmd": "", "build_cmd": "",
+                                             "output_dir": "."}
+    (repo / "package.json").write_text(json.dumps({"scripts": {"build": "astro build"},
+                                                   "dependencies": {"astro": "^5", "vite": "^6"}}))
+    (repo / "package-lock.json").write_text("{}")
+    assert gittask.suggest_preview(repo) == {"framework": "Astro", "install_cmd": "npm ci",
+                                             "build_cmd": "npm run build", "output_dir": "dist"}
+    (repo / "package-lock.json").unlink()
+    (repo / "pnpm-lock.yaml").write_text("")
+    (repo / "package.json").write_text("not json")
+    s = gittask.suggest_preview(repo)
+    assert s["install_cmd"].startswith("corepack pnpm") and s["build_cmd"] == "" and s["framework"] == "Node.js"
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd, check=True,
+                   capture_output=True, env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"})
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="no git")
+def test_collect_returns_the_diff_and_export_copies_the_branch(tmp_path, monkeypatch):
+    monkeypatch.setattr(gittask, "PROJECTS_ROOT", str(tmp_path))
+    pdir = tmp_path / "demo"
+    repo = pdir / "repo"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "index.html").write_text("<h1>old</h1>\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "start")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    work = pdir / "work" / "9"
+    work.parent.mkdir()
+    git(pdir, "clone", "-q", str(repo), str(work))
+    git(work, "checkout", "-qb", "job/9-x")
+    (work / "index.html").write_text("<h1>new \xe9</h1>\n")
+    (work / "bin.dat").write_bytes(b"\xff\xfe\x00 not utf-8")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "change")
+    res = gittask.op_collect({"project_dir": str(pdir), "job_id": 9, "branch": "job/9-x", "base_commit": base})
+    assert res["branch_found"] and res["commits"] == 1 and not res["diff_truncated"]
+    assert "-<h1>old</h1>" in res["diff"] and "+<h1>new \xe9</h1>" in res["diff"] and "bin.dat" in res["diff"]
+    out = gittask.op_export({"project_dir": str(pdir), "job_id": 9, "branch": "job/9-x"})
+    src = Path(out["dir"])
+    assert out["head"] == res["head"] and (src / "index.html").read_text() == "<h1>new \xe9</h1>\n"
+    assert not (src / ".git").exists() and not (pdir / "preview" / "9" / "src.tar").exists()
+    with pytest.raises(gittask.TaskError, match="not in the project's repository"):
+        gittask.op_export({"project_dir": str(pdir), "job_id": 10, "branch": "job/10-y"})
+
+
+# ---------- questions ----------
+
+def test_the_api_takes_questions():
+    base = {"title": "Ask", "goal": "Ask the owner", "done_criteria": "answered"}
+    jobs, problems = check_jobs([{**base, "questions": [" Which laptop? ", "Price paid?"]}], set())
+    assert problems == [] and jobs[0]["questions"] == ["Which laptop?", "Price paid?"]
+    for bad in ([], "one", [""], ["x" * 1001], [1], ["q"] * 31):
+        assert check_jobs([{**base, "questions": bad}], set())[1], bad
+    assert "questions" not in check_jobs([base], set())[0][0]
+
+
+def test_the_owners_answers_reach_the_prompt():
+    job = {"id": 3, "title": "Write the section", "goal": "Write it.", "answers": [
+        {"job": 2, "title": "Questions", "answers": [{"question": "Which laptop did you buy?",
+                                                      "answer": "A ThinkPad T480, 220 euros."},
+                                                     {"question": "Empty?", "answer": ""}]}]}
+    for commands in (True, False):
+        text = build_prompt(job, commands=commands)
+        assert "## Facts from the owner" in text and "A: A ThinkPad T480, 220 euros." in text
+        assert "Empty?" not in text
+    assert "Facts from the owner" not in build_prompt({"id": 1, "title": "t", "goal": "g"})
+
+
+# ---------- incidents ----------
+
+class FakeRecords:
+    def __init__(self, live, workers=(), claims=None):
+        self.live, self.workers, self.claims, self.state = live, list(workers), claims, {}
+
+    async def workers_list(self, include_removed=True):
+        return self.workers
+
+    async def claims_paused(self):
+        return self.claims
+
+    async def live_get(self, key="live"):
+        return self.live
+
+    async def state_get(self, key):
+        return self.state.get(key)
+
+    async def state_set(self, key, value):
+        self.state[key] = value
+
+
+class S:
+    incident_minutes = 1
+
+
+def test_one_incident_report_per_outage():
+    now = time.time()
+    rec = FakeRecords(snapshot(db={"state": "running"}, ollama={"state": "exited", "exit_code": 1,
+                                                                "down_since": now - 30}))
+    sent = []
+    watch = IncidentWatch(S(), rec, send=lambda m: sent.append(m) or Path("x"))
+    assert asyncio.run(watch.check()) == []                       # down for 30 s only
+    rec.live["services"]["ollama"]["down_since"] = now - 90
+    assert len(asyncio.run(watch.check())) == 1 and "service ollama is stopped" in sent[0]
+    assert asyncio.run(watch.check()) == [] and len(sent) == 1     # still the same outage
+    rec.live["services"]["ollama"] = {"state": "running"}
+    asyncio.run(watch.check())
+    assert rec.state["incidents_open"]["open"] == {}
+    assert rec.state["incidents"]["items"][0]["key"] == "service:ollama"
+    rec.live["services"]["ollama"] = {"state": "exited", "exit_code": 1, "down_since": now - 120}
+    asyncio.run(watch.check())
+    assert len(sent) == 2                                          # a new outage, a new report
+
+
+def test_no_incident_report_while_the_tester_or_a_patch_run_holds_the_queue():
+    rec = FakeRecords(snapshot(web={"state": "exited", "down_since": time.time() - 300}),
+                      claims={"reason": "testing", "by": "crash drills"})
+    sent = []
+    watch = IncidentWatch(S(), rec, send=lambda m: sent.append(m))
+    asyncio.run(watch.check())
+    assert sent == [] and rec.state["incidents_open"]["open"]["service:web"]["reported"] is False
+    rec.claims = None                                              # the drill is over, web still down
+    asyncio.run(watch.check())
+    assert len(sent) == 1
+
+
+def test_outages_cover_a_silent_dispatcher_and_workers_in_error():
+    v = citymap.city_view(snapshot(age=90), [worker(status="error", last_error="crashed",
+                                                    status_since=datetime.now(UTC) - timedelta(minutes=5))], {})
+    out = current_outages(v, 1)
+    assert set(out) == {"service:dispatcher", "worker:local"} and "crashed" in out["worker:local"]
+
+
+def test_live_constants():
+    assert live.LIVE_SECONDS == 2.0 and citymap.STALE_SECONDS + live.LIVE_SECONDS < 10
