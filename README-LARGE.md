@@ -193,6 +193,9 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | Key | Default | Meaning |
 |---|---|---|
 | `base_path` | `/city` | Every page, route, asset and cookie lives under it; `/city` redirects to `/city/` |
+| `port` | 3032 | The port `city web` listens on inside its container (the host port is `CITY_PORT` in `.env`) |
+| `db_host`, `db_port`, `db_name`, `db_user` | `db`, 5432, `city`, `city` | The database; its password is the `db_password` secret |
+| `secrets_dir` | `/run/secrets` | Where the containers find their secret files (`CITY_SECRETS_DIR` overrides it) |
 | `session_idle_hours` | 12 | Sessions end after this long without activity |
 | `login_max_failures` | 5 | Wrong passwords before the account and the IP are locked |
 | `login_lock_minutes` | 15 | Lock duration |
@@ -203,6 +206,8 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
 | `git_credentials_dir` | `/srv/city/secrets/git` | Saved git credentials of private repositories |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
+| `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
+| `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
 | `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
@@ -229,6 +234,8 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `planner_reviews_per_day` | 16 | At most this many automatic reviews in 24 hours |
 | `planner_idle_minutes` | 10 | Your own planner session must have been quiet this long |
 | `planner_review_timeout_minutes` | 40 | An automatic review stops after this long |
+| `planner_image` | `city-planner:latest` | Image of the automatic reviews' containers |
+| `planner_token_file` | `/srv/city/secrets/planner_token` | The planner token on the VM, mounted read-only into the automatic reviews' containers |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
@@ -450,7 +457,7 @@ docker compose exec tester city-tester findings [--all]
 docker compose exec tester city-tester pause         # resume, drills-on
 ```
 
-The scanner images are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
+The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
 
 **Where this differs from PLAN.md:**
 - **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 01:30 UTC, and the VM's upgrades may reboot it at 04:30 local time.
@@ -664,6 +671,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to work on the city: what to read first, how to change and deploy it without breaking it, and what goes into which document (and what never does). `tests/test_docs.py` fails when a setting, a planner tool or a service is missing from the docs, or a link in them is broken.
 
 - Instance files (`settings.toml`, `.env`, `secrets/`) live outside the repo or are git-ignored.
 - `ops/pre-push` refuses a push that adds a token, a private key or an instance file. `ops/make-secrets.sh` installs it; by hand: `ln -sf ../../ops/pre-push .git/hooks/pre-push`. It also runs `trivy fs --scanners secret` on the changed files, in the `city-security` image with no network (skipped, with a note, until that image is built).

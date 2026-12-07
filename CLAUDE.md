@@ -18,6 +18,8 @@ PLAN.md is the full design. Build one phase per session, test it on the VM, then
 
 ## Working conventions
 
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing the city. It covers what to read first, how to change, test and deploy without breaking anything, and what goes into which doc. A change is not done until the docs match it.
+
 - Run the tests before each commit: `docker compose run --rm web pytest`, or `python -m pytest` in a venv under `/srv/city`.
 - Before pushing, check that no secret or instance detail is in the diff.
 - End each phase by listing the commands the user must run as root.
