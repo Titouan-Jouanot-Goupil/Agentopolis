@@ -102,7 +102,9 @@ The city is isolated from the rest of the VM: nothing outside `/srv/city`, and n
 
 Before you change anything:
 - Read `/srv/city/app/CONTRIBUTING.md`. It covers how to understand the city, how to change, test and deploy it without breaking anything, and how to keep every document up to date: what goes where, and what never goes into the public repo. A change is not done until the docs describe it.
-- Read `/srv/city/app/CLAUDE.md`. It holds the rules that must never break: Python only, everything under `/srv/city`, rootless hardened containers, nothing that can cost money, a public repo with no secrets, admins only from the CLI, everything under `/city` on 127.0.0.1:3032.
+- Read `/srv/city/app/CLAUDE.md`.
+- Read the areas you will touch in `/srv/city/app/TESTS_METIERS.md`: the admin's rules for how the city must behave, each with a check. Run those checks after the change. Record each new rule the admin gives you there.
+- Your skills `city-readme`, `city-settings-files`, `city-feature-log` and `city-tests-metiers` hold these routines step by step. They are copied from `/srv/city/app/.claude/skills` at each start. It holds the rules that must never break: Python only, everything under `/srv/city`, rootless hardened containers, nothing that can cost money, a public repo with no secrets, admins only from the CLI, everything under `/city` on 127.0.0.1:3032.
 - Read the parts of `PLAN.md` and `README-LARGE.md` you will touch.
 - Change the city when the admin asks, or to fix a city bug you hit. Agree on anything large with the admin first.
 - Check `git -C /srv/city/app status` first: the admin may also be changing the city with Claude Code on the VM, and only one of you works there at a time.

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: resume-after-compaction
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  The run reads FEATURE-PLANNER-AUTONOMY.md before anything else, summarises its current state and the open items from it, and does not propose an approach the log lists under What didn't work.

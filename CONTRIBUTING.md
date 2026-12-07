@@ -154,6 +154,7 @@ What to rebuild:
 | `README-LARGE.md` | The complete manual | The Status table (one row per phase or version), the repository layout, the `/srv/city` folder table, setup, the Configuration table (every settings key), one section per service and page, where the build differs from PLAN.md, testing, troubleshooting | Stories of how things were built (they go in commit messages and `FEATURE-*.md`) |
 | `PLAN.md` | The design and its intent | Changes to the design that the admin decided, dated | Implementation details, or rewrites to match the code: record differences in README-LARGE |
 | `CLAUDE.md` | The rules for agents (Claude Code on the VM; the planner reads it before changing the city) | The seven rules, the working conventions, a short layout | Long explanations (link to README-LARGE or this file) |
+| `.claude/skills/*/SKILL.md` | The routines of this file as Claude Code skills | The steps, the checks, examples | Instance details; rules that contradict this file |
 | `CONTRIBUTING.md` | How to work on the city (this file) | Reading order, safe change, deploy and docs routines, lessons that cost a failure | What a part does (README-LARGE) |
 | `images/planner/CLAUDE.md` | The planner's rules, baked into its image | How the planner plans, reviews, builds, opens pull requests and changes the city; its tools | City internals (link to this file) |
 | `FEATURE-<NAME>.md` | The log of a complex feature | The goal, the current state, user decisions, measurements, what worked and what failed, untested ideas | Secrets, instance names |
@@ -164,7 +165,17 @@ What to rebuild:
 Not in the repo, on purpose:
 - `/srv/city/projects/CLAUDE.md`: the planner's notes on the projects, with instance details.
 - The Claude Code memory of the VM's sessions.
-- `TESTS_METIERS.md`: personal, git-ignored.
+- `TESTS_METIERS.md`: the admin's rules for how the city must behave, in their words, each with a check. It is personal and git-ignored, but it lives in `/srv/city/app`, so the planner reads it too. Read the areas you touch before a change, run their checks after it, and record each new rule the admin states (the `city-tests-metiers` skill).
+
+### The repo's skills
+
+`.claude/skills/` holds Claude Code skills that turn these routines into steps:
+- `city-readme`: the two READMEs;
+- `city-settings-files`: settings, `.env` and secrets;
+- `city-feature-log`: `FEATURE-*.md`;
+- `city-tests-metiers`: `TESTS_METIERS.md`.
+
+Claude Code sessions in `/srv/city/app` load them, and the planner gets a copy at each start. When you change a rule in this file, change the skill that repeats it in the same commit. Each skill's `evals/` folder holds test cases (`claude plugin eval`).
 
 ### What to update when you change something
 

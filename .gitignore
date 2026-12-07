@@ -6,6 +6,9 @@ secrets/
 *.pem
 id_*
 
+# Personal working files, never in the public repo
+TESTS_METIERS.md
+
 # Python
 __pycache__/
 *.py[cod]

@@ -98,3 +98,25 @@ def test_git_and_ssh_are_set_up_for_the_city(tmp_path, monkeypatch):
     secret.write_text("")
     missing = planner.setup_city_access(home, secret, tmp, tmp_path / "nowhere")
     assert any("no push key" in m for m in missing) and any("not mounted" in m for m in missing)
+
+
+def test_the_repos_skills_reach_the_planner(tmp_path):
+    app, home = tmp_path / "app", tmp_path / "home"
+    for name in ("city-readme", "city-tests-metiers"):
+        (app / ".claude/skills" / name / "evals/case-a").mkdir(parents=True)
+        (app / ".claude/skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: x\n---\n")
+    (app / ".claude/skills/city-tests-metiers/references").mkdir()
+    (app / ".claude/skills/city-tests-metiers/references/template.md").write_text("t")
+    mine = home / ".claude/skills/my-own"
+    mine.mkdir(parents=True)
+    (mine / "SKILL.md").write_text("mine")
+    assert planner.sync_city_skills(home, app) == ["city-readme", "city-tests-metiers"]
+    skills = home / ".claude/skills"
+    assert (skills / "city-tests-metiers/references/template.md").read_text() == "t"
+    assert not (skills / "city-readme/evals").exists()                     # test cases stay in the repo
+    assert (mine / "SKILL.md").read_text() == "mine"                       # a hand-made skill is never touched
+    import shutil
+    shutil.rmtree(app / ".claude/skills/city-readme")                      # removed from the repo: removed here
+    assert planner.sync_city_skills(home, app) == ["city-tests-metiers"]
+    assert not (skills / "city-readme").exists() and (mine / "SKILL.md").exists()
+    assert planner.sync_city_skills(home, tmp_path / "nowhere") == []

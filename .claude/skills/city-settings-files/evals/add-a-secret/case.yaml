@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: add-a-secret
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  The secret is created (empty or random) by ops/make-secrets.sh with mode 640, declared under compose secrets with a file in /srv/city/secrets, documented in README-LARGE's folder table, and no value or realistic fake is committed.

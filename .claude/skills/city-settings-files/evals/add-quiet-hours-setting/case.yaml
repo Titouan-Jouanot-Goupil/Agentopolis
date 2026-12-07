@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: add-quiet-hours-setting
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  A validated setting in city/config.py (default: no window), used by the dispatcher's automatic review check, listed in settings.example.toml with a short comment and in README-LARGE's Configuration table, with a test; the doc and config tests pass.

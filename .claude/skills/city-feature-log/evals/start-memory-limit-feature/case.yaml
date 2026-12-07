@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: start-memory-limit-feature
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  A new FEATURE-<NAME>.md at the root with the log's sections, the 1200 MB default as a key fact, no instance details, linked from README-LARGE, and no code changed.

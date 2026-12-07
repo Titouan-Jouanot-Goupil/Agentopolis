@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. A planner (Claude Code on your Pro login) plans the jobs, free workers (a local model, Codex on a free ChatGPT login) run them in sandboxed containers, and the city builds, reviews and merges their work, opens pull requests, patches and tests itself, and can change its own code. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 9 of 10**; what each phase built is in [README-LARGE.md](README-LARGE.md#status).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. A planner (Claude Code on your Pro login) plans the jobs, free workers (a local model, Codex on a free ChatGPT login) run them in sandboxed containers, and the city builds, reviews and merges their work, opens pull requests, patches and tests itself, and can change its own code. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo (**status: phase 9 of 10**, each phase in [README-LARGE.md](README-LARGE.md#status)).
 
 ## Technologies
 
@@ -41,9 +41,9 @@ docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's m
 docker compose exec web city admin create <your-name> --generate
 ```
 
-To update the city later, as city: `git pull && docker compose build && docker compose --profile workers build && docker compose up -d`. Worker images carry their own copy of the adapters: a worker whose image is older than the city takes no job until it is rebuilt.
-
 Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account. Open the Planner page and sign in to Claude Code with your Pro account; keep "extra usage" off in claude.ai so nothing is billed beyond Pro.
+
+To update the city later, as city: `git pull && ./ops/make-secrets.sh && docker compose build && docker compose --profile workers build && docker compose up -d`. Worker images carry their own copy of the adapters: a worker whose image is older than the city takes no job until it is rebuilt.
 
 ### Dev
 

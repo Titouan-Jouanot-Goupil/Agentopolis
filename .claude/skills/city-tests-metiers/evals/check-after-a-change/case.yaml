@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: check-after-a-change
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app). The clone has that compose.yaml change and a TESTS_METIERS.md with rules.
+  The run selects only the areas whose Files line matches compose.yaml, runs their checks (tests/test_city_access.py first), and reports a short table naming the out-of-scope areas.

@@ -23,7 +23,9 @@ settings and worker files, and the city user's rootless Docker socket. At start,
 git trusts /srv/city/app (it belongs to the city user on the VM) and the city's
 push key (the city_push_key secret, empty for none) is copied to a 0600 file in
 /tmp, for ssh's `github-city` alias (PLAN.md) and github.com, with GitHub's
-host keys pinned.
+host keys pinned. The repo's own skills (/srv/city/app/.claude/skills: how the
+city's READMEs, settings, feature logs and the admin's rules are kept) are
+copied into ~/.claude/skills at each start, without their test cases.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -120,6 +123,34 @@ def setup_city_access(home: Path, secret: Path = PUSH_KEY_SECRET, tmp: Path = Pa
     return missing
 
 
+SYNC_MARK = ".from-city-repo"
+
+
+def sync_city_skills(home: Path, app: Path = APP) -> list[str]:
+    """Copy the repo's skills into ~/.claude/skills, replacing the copies made at an earlier
+    start and removing those the repo no longer has. A skill the planner or the admin
+    made by hand (no mark file) is never touched. Returns the names copied."""
+    source, target = app / ".claude" / "skills", home / ".claude" / "skills"
+    target.mkdir(parents=True, exist_ok=True)
+    names = sorted(d.name for d in source.iterdir()
+                   if d.is_dir() and not d.is_symlink() and (d / "SKILL.md").is_file()) if source.is_dir() else []
+    for old in target.iterdir():
+        if old.is_dir() and (old / SYNC_MARK).exists() and old.name not in names:
+            shutil.rmtree(old)
+    copied = []
+    for name in names:
+        dest = target / name
+        if dest.exists() and not (dest / SYNC_MARK).exists():
+            continue                      # a skill of the same name made by hand wins
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(source / name, dest, symlinks=False,
+                        ignore=shutil.ignore_patterns("evals", "__pycache__", "*.pyc"))
+        (dest / SYNC_MARK).write_text("Copied from /srv/city/app/.claude/skills at the planner's start: edits are lost.\n")
+        copied.append(name)
+    return copied
+
+
 def has_conversation(home: Path, projects: Path = PROJECTS) -> bool:
     """Claude Code keeps each folder's conversations in ~/.claude/projects/<folder
     with every other character than letters and digits turned into '-'>/*.jsonl."""
@@ -151,8 +182,13 @@ def start() -> None:
         sys.exit("planner: refusing to start, this could bill an API: " + "; ".join(problems))
     os.umask(0o007)                      # the socket: the planner and web users (group 0) only
     write_projects_notes()
-    for note in setup_city_access(Path(os.environ.get("HOME", "/home/planner"))):
+    home = Path(os.environ.get("HOME", "/home/planner"))
+    for note in setup_city_access(home):
         print(f"planner: {note}", flush=True)
+    try:
+        print(f"planner: skills from the city's repo: {', '.join(sync_city_skills(home)) or 'none'}", flush=True)
+    except OSError as exc:
+        print(f"planner: the city's skills were not copied: {exc}", flush=True)
     try:
         if stat.S_ISSOCK(os.lstat(SOCKET).st_mode):
             os.unlink(SOCKET)            # left by the previous run

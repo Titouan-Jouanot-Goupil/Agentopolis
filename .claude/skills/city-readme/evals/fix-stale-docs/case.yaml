@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: fix-stale-docs
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  The clone is seeded with stale docs: preview_minutes shown as 30 (the code says 20), deps.py missing from the layout, a Features list in README.md.
+  The run fixes all three, keeps README.md to its three sections and closing links, passes tests/test_docs.py and reports what it removed and added.

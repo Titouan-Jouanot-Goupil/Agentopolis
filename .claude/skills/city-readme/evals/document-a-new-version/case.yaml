@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: document-a-new-version
+expected_outcome: |
+  Run it in a clone of the Agentopolis repository (the working copy stands for /srv/city/app).
+  README-LARGE gets the button in the Workers page section and a 9.9 Status row; README.md is unchanged unless its summary changes; no invented commands.
