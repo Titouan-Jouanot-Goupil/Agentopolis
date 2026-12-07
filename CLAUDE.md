@@ -22,29 +22,21 @@ PLAN.md is the full design. Build one phase per session, test it on the VM, then
 - Before pushing, check that no secret or instance detail is in the diff.
 - End each phase by listing the commands the user must run as root.
 
-## Repo layout (approved 2026-12-06)
+## Repo layout (approved 2026-12-06, updated 2026-12-07)
+
+The full listing, file by file, is in README-LARGE.md, "Repository layout". In short:
 
 ```
 pyproject.toml   one package "city"; console scripts city, city-security, city-tester
-Dockerfile       python:3.13-slim, non-root, for web and dispatcher
-compose.yaml     db + web in phase 1; more services in later phases
-settings.example.toml   .gitignore   .dockerignore   README.md   LICENSE (MIT)
-city/
-  cli.py         city web | city admin create|list|reset-password|delete
-  config.py      settings.toml + /run/secrets/*
-  db.py          psycopg 3 async pool, numbered SQL migrations in city/migrations/
-  auth/          passwords.py (rule + Argon2), sessions.py, throttle.py, csrf.py
-  web/           app.py (mounted at base_path), routes/{login,health,projects,jobs,workers,settings,planner,status,api}.py, templates/, static/ (htmx vendored)
-  records.py     projects, jobs, workers, events, git tasks, worker tasks, paid confirmation, spend (SQL); the SKIP LOCKED claim
-  version.py     the city's version (package version + the image's commit), shown to signed-in admins
-  dispatcher/    service.py (the loop), docker.py (Engine API client, hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers)
-  workers/       files.py: worker TOML files, cost classes, the Paid locks, safe writes for the Workers page
-  projects/      urls.py (git URL allowlist), gittask.py (git work, run in short-lived containers)
-  adapters/      runs inside worker containers, stdlib only: common.py, aider.py, codex.py (modes run | test | login)
-  planner/       the planner container's entrypoint, stdlib only (start | session | health)
-  mcp/           the city MCP server (stdio), stdlib only, run by Claude Code in the planner
-  security/ tester/    later phases
-images/          ollama/ (CPU-only Ollama), worker-aider/, worker-codex/ (--profile workers), planner/ (Claude Code, ttyd, managed settings)
-ops/             install-host.sh, make-secrets.sh, status.py (stdlib only), systemd/, nginx/city.location.conf, pre-push
+Dockerfile       python:3.13-slim, non-root: web, dispatcher, git containers
+compose.yaml     db, web, dispatcher, ollama, planner, security, tester (+ worker, preview, scanner images: build only)
+city/            cli, config, db (+ migrations/), records, version, auth/, web/, dispatcher/ (service, docker, deps,
+                 previews, live, quota, stats), workers/, projects/ (urls, gittask, credentials), adapters/ (stdlib,
+                 in worker images), planner/ (stdlib: start, session, health, idle, review), mcp/ (stdlib), security/, tester/
+images/          db, ollama, planner, security, worker-aider, worker-codex, preview, scanners/
+ops/             install-host.sh (root), make-secrets.sh, status.py, secretscan.py, pre-push, systemd/, nginx/, workers/
 tests/           pytest
 ```
+
+The planner (Claude Code in the `planner` container) has full access to the city since 0.9.7 and follows these same
+rules: see images/planner/CLAUDE.md, "Changing the city".

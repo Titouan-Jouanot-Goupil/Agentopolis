@@ -63,12 +63,14 @@ city/
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
-                        live.py (the City page's live sample, every 2 s), previews.py (preview builds)
+                        live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
+                        deps.py (dependency installs shared read-only, one per lockfile)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, handoff.py, aider.py, codex.py,
                         drill.py (the tester's drill jobs: no model)
-  planner/              runs in the planner container, standard library only: __main__.py (start | session | health), projects-notes.md
+  planner/              runs in the planner image, standard library only: __main__.py (start | session | health | idle | review),
+                        review.py (automatic reviews), projects-notes.md
   mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
   security/             the security service: service.py (the loop, the nightly), scan.py, trivy.py, patch.py (patch runs), images.py (the image catalog),
                         compose.py, smoke.py, backup.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
@@ -79,9 +81,10 @@ images/
   db/Dockerfile         postgres:18 with apt-get upgrade, so it can be rebuilt, tested and rolled back like the others
   security/             Dockerfile (Trivy, Docker CLI, Compose, Buildx: SHA-256 checked), canary.yaml (the throwaway stack)
   ollama/Dockerfile     CPU-only Ollama, non-root
-  worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
-  worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256) + the adapter
-  planner/                  Dockerfile, fetch.py (SHA-256 check), Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md, tmux.conf
+  worker-aider/Dockerfile   Aider, Node.js + the adapter (build context: the repo root)
+  worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256), Node.js + the adapter
+  planner/                  Dockerfile (Claude Code, ttyd, the Docker CLI with Compose and Buildx, ssh), fetch.py (SHA-256 check),
+                            Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md (the planner's rules), tmux.conf
   scanners/                 testssl/, zap/, nuclei/: the tester's scanners, rebuilt and patched like every other image
   preview/Dockerfile        Node.js (npm, corepack) for preview builds, non-root
 ops/
@@ -156,14 +159,14 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 #   add the printed public key to the private repo: Settings, Deploy keys, Allow write access
 ./ops/status.py test
 ./ops/status.py install-user-units     # answers the security service's report requests (a systemd user unit, no root)
-docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex)
+docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex) and city-preview
 docker compose --profile scanners build   # the tester's scanners (testssl.sh, ZAP, Nuclei: about 6 GB)
 docker compose up -d --build
 docker compose ps                      # db, web, dispatcher, ollama, planner, security, tester: running (healthy)
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
 ```
 
-`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security`, `/srv/city/tester` and `/srv/city/backups`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
+`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`; 0.9.7: `city_push_key`, a copy of `~/.ssh/city_code` from PLAN.md, or empty when there is none, and then the planner cannot push). Besides the secrets and `settings.toml` (660: the planner may edit it), it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security`, `/srv/city/tester`, `/srv/city/backups`, `/srv/city/previews` and `/srv/city/cache/deps`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
 
 To use another host port than 3032, put `CITY_PORT=<port>` in `/srv/city/app/.env` (git-ignored) and in your nginx `proxy_pass`.
 
@@ -451,7 +454,7 @@ The scanner images are built with `docker compose --profile scanners build` and 
 
 **Where this differs from PLAN.md:**
 - **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 01:30 UTC, and the VM's upgrades may reboot it at 04:30 local time.
-- **Findings and the weekly review.** Findings go to the Security page and the status repo, never into jobs of a `city` project, and the weekly review is a script, not a worker: the planner and the workers never change the city itself.
+- **Findings and the weekly review.** Findings go to the Security page and the status repo, never into jobs of a `city` project, and the weekly review is a script, not a worker. Workers never change the city itself. Since 0.9.7 the planner can, in your sessions, directly in `/srv/city/app` (see The planner changes the city), rather than through a `city` project of worker jobs.
 - **The reboot drill.** The city never reboots the VM (that needs root). Instead, the tester checks the city after every boot, whoever rebooted.
 - **The kill and offline drills.** A killed job container is seen at once (exit 137), not when its lease expires. A worker cut off its network notices at its next step and hands off, rather than timing out.
 

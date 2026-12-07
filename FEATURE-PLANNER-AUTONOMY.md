@@ -11,14 +11,11 @@ GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner 
   planner, everything under /srv/city, rootless hardened containers, nothing instance-specific in the repo.
 
 ## Current state
-- 0.9.6 committed (be63e38), images rebuilt, deployed 2026-12-07 15:48 UTC; migration 011 applied.
-- Live checks passed: build check of a real Next.js job (shared install 114 s once, build 28 s offline); a second
-  job reused the install (32 s total); get_report shows `build`; the Codex worker image builds the site under the
-  1200 MB job cap with node_modules read-only (writes refused).
-- Auto-review drill passed: job 59 (practice project) reached review at 15:54:32, run 1 started 45 s later, done in
-  20 s (8 turns): accepted, merged, notes updated, no PR (off). No session file added (still 6).
-- Fixed after the drill: docker exec gives umask 0000 (files 666 in repo): idle/review now set umask 007.
-- Not done on purpose: a live push/PR (outward-facing on the user's repo; needs their go and a write-enabled key).
+- DONE. 0.9.6 (be63e38, e8817ae) and 0.9.7 (be76411, bc74bf6) are pushed and deployed (2026-12-07).
+- 0.9.6 live checks: a real Next.js build check (shared install 114 s once, then about 30 s per build, offline); the
+  worker image builds under 1200 MB; the auto-review drill accepted and merged a practice job.
+- 0.9.7: see its section below.
+- Not done on purpose: a live push or PR on a project (needs the admin's go and a write-enabled key).
 - User decisions:
   - PRs: the CITY pushes, in a short-lived git container with the project's saved credential. The key never enters the
     planner. MCP tool `open_pull_request`. Per-project admin switch, off by default. Only non-default branches, never
