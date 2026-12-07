@@ -28,9 +28,10 @@ HAS_GIT = subprocess.run(["git", "--version"], capture_output=True).returncode =
 
 # ---------- the live sampler ----------
 
-def container(cid, service, state="running"):
+def container(cid, service, state="running", **labels):
     return {"Id": cid * 8, "State": state, "Labels": {"com.docker.compose.project": "city",
-                                                       "com.docker.compose.service": service}}
+                                                       "com.docker.compose.service": service,
+                                                       "com.docker.compose.container-number": "1", **labels}}
 
 
 class LiveDocker:
@@ -94,6 +95,24 @@ def test_a_removed_service_stays_listed_as_missing_and_red():
     d.states["b" * 8] = {"Status": "exited", "ExitCode": 0}         # docker stop: inspect says exited
     snap = asyncio.run(s.snapshot())
     assert snap["services"]["web"]["state"] == "exited" and service_state(snap["services"]["web"]) == "red"
+
+
+def test_containers_from_compose_built_images_are_no_services():
+    d = LiveDocker()
+    image_labels = {"com.docker.compose.project": "city", "com.docker.compose.service": "worker-codex"}
+    d.services.append({"Id": "j" * 8, "State": "running", "Labels": {**image_labels, "city.role": "job"}})
+    d.services.append({"Id": "s" * 8, "State": "running", "Labels": image_labels})      # no container number
+    d.services.append(container("o", "web", **{"com.docker.compose.oneoff": "True"}))
+    s = LiveSampler(d, "city")
+    snap = asyncio.run(s.snapshot())
+    assert sorted(snap["services"]) == ["db", "ollama", "web"] and snap["known"] == ["db", "ollama", "web"]
+
+
+def test_a_service_missing_for_a_day_is_forgotten():
+    s = LiveSampler(LiveDocker(), "city", known=["db", "ollama", "web", "old"])
+    s.down_since["old"] = time.time() - live.FORGET_SECONDS - 5
+    snap = asyncio.run(s.snapshot())
+    assert "old" not in snap["services"] and "old" not in snap["known"]
 
 
 def test_minute_rows_average_and_the_worst_state_wins():
@@ -461,3 +480,26 @@ def test_outages_cover_a_silent_dispatcher_and_workers_in_error():
 
 def test_live_constants():
     assert live.LIVE_SECONDS == 2.0 and citymap.STALE_SECONDS + live.LIVE_SECONDS < 10
+
+
+def test_service_containers_skip_containers_from_the_service_image():
+    import httpx
+
+    from city.dispatcher.docker import Docker
+    compose = {"com.docker.compose.project": "city", "com.docker.compose.service": "web"}
+    listed = [{"Id": "web1", "Labels": {**compose, "com.docker.compose.container-number": "1"}},
+              {"Id": "git1", "Labels": {**compose, "city.role": "git"}},            # a git task on the city image
+              {"Id": "run1", "Labels": {**compose, "com.docker.compose.container-number": "1",
+                                        "com.docker.compose.oneoff": "True"}}]
+
+    def answer(request):
+        return httpx.Response(200, json=listed)
+
+    async def body():
+        d = Docker(transport=httpx.MockTransport(answer))
+        try:
+            return [c["Id"] for c in await d.service_containers("city", "web", all_=True)]
+        finally:
+            await d.close()
+
+    assert asyncio.run(body()) == ["web1"]

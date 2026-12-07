@@ -205,12 +205,24 @@ class Docker:
             out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
     async def service_containers(self, project: str, service: str, all_: bool = False) -> list[dict]:
-        """The containers of one compose service."""
+        """The containers of one compose service (never a job or git container from its image)."""
         r = await self._req("GET", "/containers/json", params={
             "all": "true" if all_ else "false",
             "filters": json.dumps({"label": [f"com.docker.compose.project={project}",
                                              f"com.docker.compose.service={service}"]})})
-        return r.json()
+        return [c for c in r.json() if service_of(c) == service]
+
+
+def service_of(c: dict) -> str | None:
+    """The compose service a container runs, or None. Images built by compose carry
+    its project and service labels, and containers inherit their image's labels:
+    a job, git, preview or scanner container started from such an image is no
+    service. Only compose's own containers get a container number."""
+    labels = c.get("Labels") or {}
+    if (labels.get("com.docker.compose.oneoff") == "True" or "city.role" in labels
+            or not labels.get("com.docker.compose.container-number")):
+        return None
+    return labels.get("com.docker.compose.service") or None
 
 
 def demux(raw: bytes) -> tuple[str, str]:

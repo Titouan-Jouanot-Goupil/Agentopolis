@@ -255,9 +255,10 @@ def test_restart_tasks_are_run_by_the_dispatcher(pg_dsn, tmp_path):
     async def body():
         records, pool = await open_records(pg_dsn)
         docker = Phase9Docker(tmp_path / "aider")
-        docker.services = [{"Id": "ollama-1", "Labels": {"com.docker.compose.service": "ollama"}},
-                           {"Id": "oneoff", "Labels": {"com.docker.compose.service": "ollama",
-                                                       "com.docker.compose.oneoff": "True"}}]
+        compose = {"com.docker.compose.service": "ollama", "com.docker.compose.container-number": "1"}
+        docker.services = [{"Id": "ollama-1", "Labels": compose},
+                           {"Id": "oneoff", "Labels": {**compose, "com.docker.compose.oneoff": "True"}},
+                           {"Id": "job-1", "Labels": {**compose, "city.role": "job"}}]
         d = Dispatcher(settings, records, docker)
         try:
             t1 = await records.stask_create("restart", "alice", {"service": "ollama"})

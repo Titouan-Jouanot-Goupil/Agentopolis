@@ -64,7 +64,7 @@ import httpx
 from city.adapters.common import strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
-from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, worker_color
+from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
 from city.dispatcher.previews import remove_preview, run_preview
 from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
@@ -1116,8 +1116,7 @@ class Dispatcher:
         project = self.settings.compose_project
         try:
             found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
-                     if (c.get("Labels") or {}).get("com.docker.compose.service") == service
-                     and (c.get("Labels") or {}).get("com.docker.compose.oneoff") != "True"]
+                     if service_of(c) == service]          # never a job container from a compose-built image
             if not found:
                 await self.records.stask_finish(task["id"], False, f"no container for the service {service!r}")
                 return

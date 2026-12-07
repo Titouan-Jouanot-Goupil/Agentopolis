@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from city.dispatcher.docker import service_of
 from city.security import report
 
 PROJECT = "city"
@@ -139,8 +140,8 @@ async def services_state(docker, project: str = PROJECT) -> dict[str, dict]:
     """{service: {status, health, restarts, started, id}} of the city's containers."""
     out: dict[str, dict] = {}
     for c in await docker.list(f"com.docker.compose.project={project}", all_=True):
-        svc = (c.get("Labels") or {}).get("com.docker.compose.service")
-        if not svc or (c.get("Labels") or {}).get("com.docker.compose.oneoff") == "True":
+        svc = service_of(c)
+        if not svc:
             continue
         info = await docker.inspect(c["Id"]) or {}
         st = info.get("State") or {}

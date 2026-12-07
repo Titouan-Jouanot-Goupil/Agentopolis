@@ -19,6 +19,7 @@ import time
 from datetime import UTC, datetime
 
 from city.adapters.common import strip_ansi
+from city.dispatcher.docker import service_of  # noqa: F401 - the sampler's and the dispatcher's
 
 log = logging.getLogger("city.dispatcher.live")
 
@@ -27,6 +28,7 @@ LOG_SECONDS = 10.0
 MINUTE = 60.0
 MOVED_BYTES = 512             # more than this in one sample counts as traffic
 LOG_LINES = 40
+FORGET_SECONDS = 86400       # a known service missing this long is forgotten
 
 
 def health_of(info: dict) -> str:
@@ -109,9 +111,8 @@ class LiveSampler:
             containers = None
         if containers is not None:
             for c in containers:
-                labels = c.get("Labels") or {}
-                svc = labels.get("com.docker.compose.service")
-                if not svc or labels.get("com.docker.compose.oneoff") == "True":
+                svc = service_of(c)
+                if not svc:
                     continue
                 seen.add(svc)
                 try:
@@ -128,6 +129,11 @@ class LiveSampler:
                     entry.update(await self.measure(c["Id"], now))
                 snap["services"][svc] = entry
             for svc in self.known - seen:
+                since = self.down_since.get(svc, now)
+                if now - since > FORGET_SECONDS:            # gone for a day: a service removed from compose.yaml
+                    self.known.discard(svc)
+                    self.down_since.pop(svc, None)
+                    continue
                 snap["services"][svc] = {"state": "missing", "health": "none", "restarts": 0}
             self.known |= seen
             for svc, entry in snap["services"].items():
