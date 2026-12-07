@@ -121,7 +121,7 @@ async def project_page(request: Request, project_id: int) -> Response:
     return render(request, "project.html", session, project=project, jobs=jobs, task=task,
                   capabilities=CAPABILITIES, error=request.query_params.get("error"),
                   graph=citymap.task_graph(await records.job_graph(project_id)), suggested=suggested,
-                  credentials=_credentials(request))
+                  credentials=_credentials(request), pushes=await records.tasks_recent(project_id, "push", 5))
 
 
 @router.get("/projects/{project_id}/repo", response_class=HTMLResponse)
@@ -191,6 +191,13 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
             await records.project_set_credential(project_id, _credential_for(request, form, url))
         except (UrlError, CredentialError) as exc:
             return back(str(exc))
+    elif action == "pull-requests":
+        allow = str(form.get("allow", "")) == "on"
+        if allow and not (project["repo_url"] and project.get("credential")):
+            return back("Pull requests need a remote repository and a saved credential that can write.")
+        await records.project_set_pull_requests(project_id, allow)
+        await records.event(None, None, "pull_requests", {"project": project["name"], "allowed": allow,
+                                                          "by": session.admin_name})
     elif action == "jobs":
         return await _job_create(request, session, form, project)
     elif action == "preview":

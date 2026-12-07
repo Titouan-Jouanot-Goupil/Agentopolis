@@ -20,6 +20,9 @@ Operations:
            repo's default branch (the planner's merges), with its dependencies merged in
   collect  bring the job's branch back into <project>/repo, measure it, and return its diff
   export   a fresh copy of a job's branch (no .git) in <project>/preview/<id>/src, for a preview build
+  push     push a branch of <project>/repo to a branch of the remote and open a pull request (merge
+           request), from a bare copy in /tmp: the repository's own config, which the planner can
+           write, is never used while the credential is mounted
 """
 
 from __future__ import annotations
@@ -30,6 +33,9 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from city.projects.urls import UrlError, parse_git_url
@@ -325,6 +331,7 @@ def op_prepare(spec: dict) -> dict:
 
     if work.exists() and any(work.iterdir()):
         # A later attempt continues in the same workspace, with its commits and handoff.
+        exclude_node_modules(work)
         return {"created": False, "fetched": fetched, "workdir": str(work), "base_commit": None}
     if work.exists():
         work.rmdir()
@@ -350,8 +357,25 @@ def op_prepare(spec: dict) -> dict:
         base = git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(work)).strip()   # the job's own changes start here
     git("remote", "remove", "origin", cwd=str(work))
     git("config", "core.hooksPath", "/dev/null", cwd=str(work))
+    exclude_node_modules(work)
     return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base,
             "dependencies_merged": merged}
+
+
+def exclude_node_modules(work: Path) -> None:
+    """The city mounts the shared node_modules into the workspace: never commit it,
+    even in a repository whose .gitignore forgets it (.git/info/exclude is local)."""
+    info = work / ".git" / "info"
+    if not (work / ".git").is_dir() or (work / ".git").is_symlink():
+        return
+    info.mkdir(exist_ok=True)
+    exclude = info / "exclude"
+    if exclude.is_symlink():
+        return
+    text = exclude.read_text(errors="replace") if exclude.exists() else ""
+    if "/node_modules/" not in text.splitlines():
+        exclude.write_text(text + ("" if not text or text.endswith("\n") else "\n")
+                           + "# the city's shared, read-only install\n/node_modules/\n")
 
 
 def op_collect(spec: dict) -> dict:
@@ -402,12 +426,15 @@ def op_export(spec: dict) -> dict:
 
     d = project_dir(spec)
     repo = d / "repo"
-    job_id = int(spec["job_id"])
+    folder = str(spec.get("folder") or int(spec["job_id"]))      # a job's id, or push-<task> for a push's build
+    if not re.fullmatch(r"[0-9]{1,12}|push-[0-9]{1,12}", folder):
+        raise TaskError("invalid export folder")
     branch = checked_branch(spec["branch"])
     head = rev(f"refs/heads/{branch}", str(repo))
     if head is None:
-        raise TaskError("the job's branch is not in the project's repository yet: it arrives when a run of the job ends")
-    target = d / "preview" / str(job_id)
+        raise TaskError(f"the branch {branch} is not in the project's repository yet"
+                        + (": it arrives when a run of the job ends" if folder.isdigit() else ""))
+    target = d / "preview" / folder
     if target.exists():
         shutil.rmtree(target)
     src = target / "src"
@@ -424,8 +451,151 @@ def op_export(spec: dict) -> dict:
     return {"dir": str(src), "head": head}
 
 
+PUSH_PREFIX = "agentopolis/"
+MAX_TITLE = 200
+MAX_BODY = 20_000
+MR_RE = re.compile(r"https://\S+?/-/merge_requests/\d+")
+MR_NEW_RE = re.compile(r"https://\S+?/-/merge_requests/new\?\S+")
+GH_NEW_RE = re.compile(r"https://github\.com/\S+?/pull/new/\S+")
+GITHUB_API = os.environ.get("CITY_GITHUB_API", "https://api.github.com")
+
+
+def push_branch_name(raw: str) -> str:
+    """The remote branch: always under agentopolis/, so a push never lands on a branch
+    a person works on."""
+    name = (raw or "").strip().strip("/")
+    if not name.startswith(PUSH_PREFIX):
+        name = PUSH_PREFIX + name
+    return checked_branch(name)
+
+
+def push_options(host: str, default: str, title: str, body: str) -> list[str]:
+    """GitLab opens (or updates) the merge request from the push itself. A push option
+    is one line: the description's line breaks become <br>."""
+    if host != "gitlab.com":
+        return []
+    one_line = "<br>".join(body.splitlines())[:MAX_BODY]
+    return ["-o", "merge_request.create", "-o", f"merge_request.target={default}",
+            "-o", f"merge_request.title={title}", "-o", f"merge_request.description={one_line}",
+            "-o", "merge_request.remove_source_branch"]
+
+
+def remote_links(text: str) -> dict:
+    """The links a GitLab or GitHub remote prints after a push."""
+    out: dict = {}
+    m = MR_RE.search(text)
+    if m:
+        out["pull_request"] = m.group(0)
+    for rx in (MR_NEW_RE, GH_NEW_RE):
+        m = rx.search(text)
+        if m:
+            out["create_link"] = m.group(0)
+    return out
+
+
+def github_pull_request(path: str, token: str, head: str, base: str, title: str, body: str) -> str:
+    """Open a pull request with the REST API (an HTTPS token with Pull requests: write),
+    or find the open one for this branch. Returns its URL."""
+    repo = re.sub(r"\.git$", "", path)
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo):
+        raise TaskError("the GitHub repository path is not owner/repo")
+    owner = repo.split("/")[0]
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "agentopolis-city",
+               "Content-Type": "application/json"}
+
+    def call(method: str, url: str, data: dict | None = None):
+        req = urllib.request.Request(url, method=method, headers=headers,
+                                     data=json.dumps(data).encode() if data is not None else None)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read() or b"null")
+
+    try:
+        made = call("POST", f"{GITHUB_API}/repos/{repo}/pulls",
+                    {"title": title, "head": head, "base": base, "body": body, "maintainer_can_modify": False})
+        return str(made["html_url"])
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(4000).decode(errors="replace")
+        if exc.code == 422 and "already exists" in detail:
+            query = urllib.parse.urlencode({"head": f"{owner}:{head}", "state": "open"})
+            found = call("GET", f"{GITHUB_API}/repos/{repo}/pulls?{query}")
+            if isinstance(found, list) and found:
+                return str(found[0]["html_url"])
+        raise TaskError(f"GitHub refused the pull request (HTTP {exc.code}): {detail[:300]}") from None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
+        raise TaskError(f"GitHub's API did not answer: {type(exc).__name__}") from None
+
+
+def op_push(spec: dict) -> dict:
+    d = project_dir(spec)
+    repo = d / "repo"
+    try:
+        url = parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", []))
+    except UrlError as exc:
+        raise TaskError(str(exc)) from None
+    source = checked_branch(spec.get("source") or "")
+    target = push_branch_name(spec.get("branch") or source)
+    default = checked_branch(spec.get("default_branch") or "main")
+    if target == default:
+        raise TaskError("the city never pushes the default branch: pick a branch name of its own")
+    title = " ".join(str(spec.get("title") or "").split())[:MAX_TITLE]
+    body = str(spec.get("description") or "")[:MAX_BODY]
+    if not title:
+        raise TaskError("a pull request needs a title")
+    head = rev(f"refs/heads/{source}", str(repo))
+    if head is None:
+        raise TaskError(f"no branch {source} in the project's repository")
+    if spec.get("expect_head") and spec["expect_head"] != head:
+        raise TaskError(f"{source} moved while it was being built: ask again")
+
+    # A bare copy of the one branch, fetched through upload-pack: nothing of repo's
+    # config (which the planner can write) applies while the credential is here.
+    bare = TMP / "city-push.git"
+    if bare.exists():
+        shutil.rmtree(bare)
+    git("init", "--quiet", "--bare", str(bare))
+    git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
+    git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{source}:refs/heads/{target}",
+        cwd=str(bare), timeout=600)
+    head = rev(f"refs/heads/{target}", str(bare)) or head
+    if spec.get("expect_head") and spec["expect_head"] != head:
+        raise TaskError(f"{source} moved while it was being built: ask again")
+
+    cmd = ["git", *NO_HOOKS, "push", "--porcelain", *push_options(url.host, default, title, body), "--", url.url,
+           f"refs/heads/{target}:refs/heads/{target}"]
+    try:
+        p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=600, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        raise TaskError("git push timed out after 600 s") from None
+    remote = (p.stderr or "") + "\n" + (p.stdout or "")
+    if p.returncode != 0:
+        lines = [ln for ln in remote.splitlines() if ln.strip()][-6:]
+        hint = ""
+        if "non-fast-forward" in remote or "[rejected]" in remote:
+            hint = " The remote branch has commits this one lacks: never forced. Use a new branch name."
+        elif "denied" in remote.lower() or "permission" in remote.lower() or "403" in remote:
+            hint = " The credential cannot write: give the deploy key write access, or use a token that can push."
+        raise TaskError("git push failed: " + " / ".join(lines)[-800:] + hint)
+    shutil.rmtree(bare, ignore_errors=True)
+
+    out = {"pushed": True, "branch": target, "head": head, "target": default, **remote_links(remote)}
+    cred = load_credential()
+    if url.host == "github.com" and cred and cred["kind"] == "token":
+        out["pull_request"] = github_pull_request(url.path, str(cred.get("token", "")), target, default, title, body)
+    if not out.get("pull_request"):
+        if url.host == "github.com":
+            out["create_link"] = (f"https://github.com/{re.sub(r'[.]git$', '', url.path)}/compare/"
+                                  f"{urllib.parse.quote(default)}...{urllib.parse.quote(target)}?expand=1")
+            out["note"] = ("pushed. A deploy key cannot open a pull request on GitHub: open it with create_link, or"
+                           " save an HTTPS token with Contents and Pull requests write access.")
+        else:
+            out["note"] = "pushed, but the remote opened no merge request: open it with create_link."
+    return out
+
+
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
-       "export": op_export}
+       "export": op_export, "push": op_push}
 
 
 def run(spec: dict) -> dict:

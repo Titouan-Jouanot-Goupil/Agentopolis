@@ -267,6 +267,9 @@ class RunSpec:
     labels: dict[str, str] = field(default_factory=dict)
     workdir: str | None = None
     volumes: list[tuple[str, str]] = field(default_factory=list)   # (named volume, target)
+    # More writable in-memory folders, path -> MB: the cache folders inside a
+    # read-only node_modules (they must exist in it, as empty folders).
+    tmpfs_extra: dict[str, int] = field(default_factory=dict)
 
     def to_api(self) -> dict[str, Any]:
         mem = self.memory_mb * 1024 * 1024
@@ -285,7 +288,8 @@ class RunSpec:
                 "Memory": mem,
                 "MemorySwap": mem,            # no swap: the cap is the cap
                 "PidsLimit": self.pids,
-                "Tmpfs": {"/tmp": f"rw,nosuid,nodev,size={self.tmpfs_mb}m,mode=1777"},
+                "Tmpfs": {"/tmp": f"rw,nosuid,nodev,size={self.tmpfs_mb}m,mode=1777",
+                          **{path: f"rw,nosuid,nodev,size={mb}m,mode=1777" for path, mb in self.tmpfs_extra.items()}},
                 "Init": True,
                 "Privileged": False,
                 "LogConfig": {"Type": "json-file", "Config": {"max-size": "10m", "max-file": "2"}},

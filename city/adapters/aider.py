@@ -82,6 +82,11 @@ def command(job: dict, model: str, prompt_file: str) -> list[str]:
     text = job_text(job)
     for path in mentioned_files(text) + new_files_named(text):
         cmd += ["--file", path]
+    build = job.get("build") or {}
+    if build.get("node_modules") and (build.get("build_cmd") or "").strip():
+        # The city mounted the project's dependencies: Aider runs the build after its
+        # edits and gives the model the errors to fix (a few rounds at most).
+        cmd += ["--test-cmd", build["build_cmd"].strip(), "--auto-test"]
     return cmd
 
 

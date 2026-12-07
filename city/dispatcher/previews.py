@@ -6,7 +6,9 @@
    project's page) run in a short-lived hardened container from the preview
    image: the same user as every city container, read-only root, no
    capabilities, a memory cap, the internet for the package registry, and only
-   that folder mounted. A build counts toward max_running.
+   that folder mounted. A build counts toward max_running. The dependencies
+   come from the shared install of the lockfile (city/dispatcher/deps.py),
+   mounted read-only: only the build runs, without the internet.
 3. The output folder's regular files (never a link, a device or a pipe; with
    a size and file cap) are copied to /srv/city/previews/<id>, which the web
    container serves read-only behind the admin login.
@@ -19,9 +21,9 @@ import logging
 import os
 import shutil
 import stat
-import time
 from pathlib import Path
 
+from city.dispatcher import deps
 from city.dispatcher.docker import Mount, RunSpec
 
 log = logging.getLogger("city.dispatcher.previews")
@@ -124,10 +126,12 @@ async def run_preview(d, preview: dict) -> None:
             raise PreviewError(str(res))
         src, head = Path(res["dir"]), res["head"]
         await say(f"commit {head[:12]}")
-        script = build_script(project.get("install_cmd") or "", project.get("build_cmd") or "")
-        if script:
-            await say(f"$ {script}")
-            await build(d, job_id, src, script, say, lines)
+        async def show(text: str) -> None:
+            await records.preview_output(job_id, "\n".join(lines + [text])[-20_000:])
+
+        await build_tree(d, project, src, say, lines, show, f"city-preview-{job_id}",
+                         {"city.role": "preview", "city.job": str(job_id)},
+                         {"CITY_PREVIEW_BASE": f"{settings.base_path}/preview/{job_id}/"})
         out = safe_output(src, project.get("output_dir") or ".")
         files, size = await asyncio.to_thread(copy_site, out, Path(settings.previews_dir) / str(job_id))
         await say(f"{files} files ({size // 1024} KiB) ready")
@@ -142,45 +146,50 @@ async def run_preview(d, preview: dict) -> None:
             await asyncio.to_thread(shutil.rmtree, work, True)
 
 
-async def build(d, job_id: int, src: Path, script: str, say, lines: list[str]) -> None:
+async def build_tree(d, project: dict, src: Path, say, lines: list[str], show, name: str, labels: dict,
+                     env: dict | None = None) -> None:
+    """Install (from the shared install when it can) and build one exported tree.
+    say(text) adds a line; show(text) shows a live log tail. Raises PreviewError."""
     settings = d.settings
-    rs = RunSpec(
-        image=settings.preview_image,
-        cmd=["sh", "-c", script],
-        env={"HOME": "/tmp", "CI": "1", "npm_config_cache": "/tmp/.npm", "npm_config_update_notifier": "false",
-             "COREPACK_HOME": "/tmp/corepack", "NEXT_TELEMETRY_DISABLED": "1", "ASTRO_TELEMETRY_DISABLED": "1",
-             "CITY_PREVIEW_BASE": f"{settings.base_path}/preview/{job_id}/",
-             "NODE_OPTIONS": f"--max-old-space-size={max(256, settings.preview_memory_mb - 512)}"},
-        mounts=[Mount(str(src), "/src")],
-        network=d.net("egress"),
-        memory_mb=settings.preview_memory_mb,
-        pids=512,
-        tmpfs_mb=1024,
-        workdir="/src",
-        labels={"city.role": "preview", "city.job": str(job_id)},
-    )
-    if not await d.image_ready(settings.preview_image):
-        raise PreviewError(f"image {settings.preview_image} is not built: docker compose --profile workers build preview")
-    cid = await d.docker.create(f"city-preview-{job_id}-{int(time.time()) % 100000}", rs.to_api())
+    install, build_cmd = project.get("install_cmd") or "", project.get("build_cmd") or ""
+    mounts, extra, held = [Mount(str(src), "/src")], {}, None
+    network = "egress"
     try:
-        await d.docker.start(cid)
-        waiter = asyncio.create_task(d.docker.wait(cid))
-        deadline = time.monotonic() + settings.preview_minutes * 60
-        timed_out = False
-        while True:
-            done, _ = await asyncio.wait({waiter}, timeout=2.0)
-            if done:
-                break
-            out, err = await d.docker.logs(cid, tail=80)
-            await d.records.preview_output(job_id, "\n".join(lines + [d.clean_log(out + err)])[-20_000:])
-            if time.monotonic() > deadline and not timed_out:
-                timed_out = True
-                await d.docker.kill(cid)
-        code = waiter.result()
-        out, err = await d.docker.logs(cid, tail=200)
+        node_modules = await deps.ensure(d, project, src, say)
+    except deps.DepsError as exc:
+        await say(f"{exc}\nthe shared install failed: installing in the copy instead")
+        node_modules = None
+    else:
+        if node_modules is not None:
+            install, network = "", "none"           # nothing to download: no internet for the build
+            more, extra = deps.mounts_for(node_modules, "/src")
+            mounts += more
+            held = deps.hold(d, node_modules)
+    try:
+        script = build_script(install, build_cmd)
+        if not script:
+            return
+        await say(f"$ {script}")
+        rs = RunSpec(
+            image=settings.preview_image,
+            cmd=["sh", "-c", script],
+            env={**deps.node_env(settings), **(env or {}),
+                 "NODE_OPTIONS": f"--max-old-space-size={max(256, settings.preview_memory_mb - 512)}"},
+            mounts=mounts,
+            network=d.net(network) if network != "none" else "none",
+            memory_mb=settings.preview_memory_mb,
+            pids=512,
+            tmpfs_mb=1024,
+            tmpfs_extra=extra,
+            workdir="/src",
+            labels=labels,
+        )
+        if not await d.image_ready(settings.preview_image):
+            raise PreviewError(f"image {settings.preview_image} is not built: docker compose --profile workers build preview")
+        code, timed_out, text = await deps.run_container(d, rs, name, settings.preview_minutes, show)
     finally:
-        await d.remove_quietly(cid)
-    lines.append(d.clean_log(out + err))
+        deps.release(d, held)
+    lines.append(text)
     if timed_out:
         raise PreviewError(f"the build took longer than {settings.preview_minutes} minutes")
     if code != 0:

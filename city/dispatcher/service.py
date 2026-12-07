@@ -43,6 +43,13 @@ to ready.
 Git work runs in short-lived containers (city.projects.gittask), never in this
 process, which holds the Docker socket. Files written by jobs are read with
 O_NOFOLLOW and a size cap.
+
+0.9.6: a project's dependencies are installed once per lockfile (city.dispatcher.deps)
+and mounted read-only into job containers and builds. A job that reaches review
+with commits gets a build check (its preview). A 'push' git task builds a branch,
+then pushes it and opens a pull request. Every minute, when jobs wait in review,
+the dispatcher may start an automatic review: a headless planner run, by docker
+exec in the planner container (city.planner review).
 """
 
 from __future__ import annotations
@@ -63,9 +70,10 @@ import httpx
 
 from city.adapters.common import code_hash, strip_ansi
 from city.config import Settings
+from city.dispatcher import deps
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
-from city.dispatcher.previews import remove_preview, run_preview
+from city.dispatcher.previews import PreviewError, build_tree, remove_preview, run_preview
 from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.projects import credentials
@@ -79,7 +87,9 @@ REPORT_MAX_BYTES = 256 * 1024
 LOG_TAIL_LINES = 200
 TICK = 5.0
 MAX_GIT_TASKS = 2
-GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600}
+GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900}
+REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
+DEPS_PRUNE_SECONDS = 3600
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 CREDENTIAL_TARGET = "/run/city-git/credential.json"   # where a git container finds its credential
@@ -271,6 +281,11 @@ class Dispatcher:
         self.restarts: set[asyncio.Task] = set()
         self.output_at: dict[int, float] = {}            # job id -> when its log last changed (quiet time)
         self._tails: dict[int, str] = {}
+        self.deps_locks: dict[str, asyncio.Lock] = {}    # "<project>/<key>" -> its install
+        self.deps_in_use: dict[str, int] = {}            # "<project>/<key>" -> containers mounting it
+        self._deps_pruned = 0.0
+        self.review_task: asyncio.Task | None = None     # the automatic review running, if any
+        self._review_checked = 0.0
 
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
@@ -303,6 +318,8 @@ class Dispatcher:
             log.info("%d worker tasks (test, login) were interrupted", n)
         if await self.records.previews_interrupted():
             log.info("preview builds were interrupted")
+        if await self.records.reviews_interrupted():
+            log.info("an automatic review was interrupted")
         await self.records.stasks_interrupted(("restart",), "the dispatcher")
         if not self.settings.allow_paid_workers and await self.records.paid_lock():
             # Turning the setting off closes the first lock for good: PAID must be typed again.
@@ -338,7 +355,7 @@ class Dispatcher:
                 if t:
                     t.cancel()
             running = (list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
-                       + list(self.previews.values()))
+                       + list(self.previews.values()) + ([self.review_task] if self.review_task else []))
             for t in running:
                 t.cancel()
             if running:
@@ -448,6 +465,8 @@ class Dispatcher:
         await self.start_restarts()
         await self.start_jobs()
         await self.start_previews()
+        await self.maybe_review()
+        await self.prune_deps()
 
     def busy(self) -> int:
         """Containers that count toward max_running: jobs and preview builds."""
@@ -726,6 +745,7 @@ class Dispatcher:
                                          {"branches": res["dependencies_merged"]})
         logs_dir = pdir / "logs" / str(job_id)
         work_dir = pdir / "work" / str(job_id)
+        node_modules = await self.job_deps(job_id, project, work_dir, worker)
         task = {
             "id": job_id, "project": project["name"], "title": job["title"], "goal": job["goal"],
             "context": job["context"], "done_criteria": job["done_criteria"], "capability": job["capability"],
@@ -734,6 +754,8 @@ class Dispatcher:
             "resumed_from": job.get("resumed_from"), "token_budget": job.get("token_budget"),
             "previous_outcome": (job.get("report") or {}).get("outcome"),
             "answers": await self.records.job_answers_for(job.get("depends_on") or []),
+            "build": {"node_modules": node_modules is not None,
+                      "build_cmd": (project.get("build_cmd") or "").strip() if node_modules is not None else ""},
         }
         write_file_safely(logs_dir, "job.json", json.dumps(task, indent=2).encode())
         # The last run's report (kept in the database) must not pass for this run's
@@ -747,20 +769,33 @@ class Dispatcher:
         env, volumes = self.worker_env(worker)
         env.update({"CITY_JOB_ID": str(job_id), "CITY_JOB_MINUTES": str(minutes)})
         await self.ensure_volumes(worker, volumes)
+        mounts, extra, held = [Mount(str(work_dir), "/work"), Mount(str(logs_dir), "/logs")], {}, None
+        if node_modules is not None:
+            # The shared install, read-only: the worker can build without downloading anything.
+            more, extra = deps.mounts_for(node_modules, "/work")
+            mounts += more
+            held = deps.hold(self, node_modules)
+            env.update({k: v for k, v in deps.node_env(self.settings).items() if k != "HOME"})
+            env["NODE_OPTIONS"] = f"--max-old-space-size={max(256, self.settings.job_memory_mb - 512)}"
         spec = RunSpec(
             image=worker["image"],
             env=env,
-            mounts=[Mount(str(work_dir), "/work"), Mount(str(logs_dir), "/logs")],
+            mounts=mounts,
             volumes=volumes,
             network=self.net(cfg.get("network", "none")),
             memory_mb=self.settings.job_memory_mb,
             tmpfs_mb=512,
+            tmpfs_extra=extra,
             workdir="/work",
             labels={"city.role": "job", "city.job": str(job_id), "city.worker": worker["slug"],
                     "city.project": project["name"]},
         )
         name = f"city-job-{job_id}-{job['attempts']}-{secrets.token_hex(3)}"
-        cid = await self.docker.create(name, spec.to_api())
+        try:
+            cid = await self.docker.create(name, spec.to_api())
+        except BaseException:
+            deps.release(self, held)
+            raise
         try:
             await self.docker.start(cid)
             await self.records.job_started(job_id, cid)
@@ -776,6 +811,7 @@ class Dispatcher:
                 stdout, stderr = "", "(the container was removed before its log could be read)"
         finally:
             await self.remove_quietly(cid)
+            deps.release(self, held)
         log_tail = tail_lines(stdout + ("\n" + stderr if stderr.strip() else ""))
 
         # 3. The report, and the branch brought back into the main repository.
@@ -812,6 +848,7 @@ class Dispatcher:
                 "commits": (verified or {}).get("commits"), "files": len((verified or {}).get("files") or []),
             })
             log.info("job %s: report written (%s), in review", job_id, report.get("outcome"))
+            await self.build_check(job_id, project, verified, worker["id"])
             return
         if report is None and not timed_out and (oom or code in KILLED_CODES):
             await self.job_killed(job_id, worker, code, log_tail, oom=oom)
@@ -824,6 +861,125 @@ class Dispatcher:
                                       log_tail=log_tail, error=error)
         await self.records.event(job_id, worker["id"], "failed", {"error": error, "exit_code": code})
         log.info("job %s failed: %s", job_id, error)
+
+    async def job_deps(self, job_id: int, project: dict, work_dir: Path, worker: dict) -> Path | None:
+        """The shared node_modules for a job's workspace (installed once per lockfile), or None."""
+        try:
+            node_modules = await deps.ensure(self, project, work_dir)
+        except deps.DepsError as exc:
+            log.info("job %s: no shared dependencies: %s", job_id, str(exc).splitlines()[0])
+            await self.records.event(job_id, worker["id"], "dependencies failed", {"error": str(exc)[-1500:]})
+            return None
+        except (OSError, DockerError) as exc:
+            log.warning("job %s: no shared dependencies: %s", job_id, exc)
+            return None
+        finally:
+            await self.records.job_renew_lease(job_id)      # a first install can take minutes
+        return node_modules
+
+    async def build_check(self, job_id: int, project: dict, verified: dict | None, worker_id: int | None) -> None:
+        """A job in review with commits is built (its preview), when its project has preview settings."""
+        if (not self.settings.build_on_review or not (verified or {}).get("commits")
+                or project.get("output_dir") is None
+                or not ((project.get("build_cmd") or "").strip() or (project.get("install_cmd") or "").strip())):
+            return
+        if await self.records.preview_request(job_id, "city"):
+            await self.records.event(job_id, worker_id, "build check", {"head": str((verified or {}).get("head", ""))[:12]})
+            log.info("job %s: build check queued", job_id)
+
+    async def prune_deps(self) -> None:
+        if time.monotonic() - self._deps_pruned < DEPS_PRUNE_SECONDS:
+            return
+        self._deps_pruned = time.monotonic()
+        root = Path(self.settings.deps_dir)
+        if not root.is_dir():
+            return
+        names = {p["name"] for p in await self.records.project_list()}
+        removed = await asyncio.to_thread(deps.prune_gone, root, names)
+        for name in names:
+            removed += await asyncio.to_thread(deps.prune_project, root / name, self.settings.deps_keep,
+                                               deps.busy_keys(self, name))
+        if removed:
+            log.info("dependency installs removed: %s", ", ".join(removed))
+
+    # ----- automatic reviews -----
+
+    async def planner_container(self) -> str | None:
+        found = await self.docker.service_containers(self.settings.compose_project, "planner")
+        return found[0]["Id"] if found else None
+
+    async def maybe_review(self) -> None:
+        """Once a minute: when jobs reached review since the last run, and the gap, the
+        daily cap, a limit's reset and the admin's own planner session allow it, start
+        a headless planner run in the planner container."""
+        s = self.settings
+        if not s.planner_auto_review or self.review_task is not None or self.docker is None:
+            return
+        if time.monotonic() - self._review_checked < REVIEW_CHECK_SECONDS:
+            return
+        self._review_checked = time.monotonic()
+        if await self.records.city_paused():
+            return
+        now = datetime.now(UTC)
+        last = await self.records.review_last()
+        if last:
+            if last["status"] == "limit" and last.get("sleep_until") and last["sleep_until"] > now:
+                return
+            if last["started_at"] > now - timedelta(minutes=s.planner_review_minutes):
+                return
+        if await self.records.reviews_since(now - timedelta(days=1)) >= s.planner_reviews_per_day:
+            self.warn_once("review-cap", "automatic reviews: %s runs in 24 hours, none more until then",
+                           s.planner_reviews_per_day)
+            return
+        self._warned.discard("review-cap")
+        jobs = await self.records.jobs_awaiting_review()
+        done = await self.records.review_last(("done", "failed"))
+        new = [j["id"] for j in jobs if done is None or j["updated_at"] > done["started_at"]]
+        if not new:
+            return
+        cid = await self.planner_container()
+        if cid is None:
+            self.warn_once("review-planner", "automatic reviews: the planner container is not running")
+            return
+        self._warned.discard("review-planner")
+        code, out, _ = await self.docker.exec_run(cid, ["python", "-m", "city.planner", "idle",
+                                                        str(s.planner_idle_minutes)], timeout=60)
+        if code != 0:
+            log.debug("automatic review waits: %s", out.strip()[-200:])
+            return
+        ids = [j["id"] for j in jobs]
+        rid = await self.records.review_start(ids)
+        log.info("automatic review %s: jobs %s in review (new: %s)", rid, ids, new)
+        self.review_task = asyncio.create_task(self.run_review(rid, cid, ids, new))
+
+    async def run_review(self, rid: int, cid: str, ids: list[int], new: list[int]) -> None:
+        minutes = self.settings.planner_review_timeout_minutes
+        try:
+            code, out, err = await self.docker.exec_run(
+                cid, ["python", "-m", "city.planner", "review", "--id", str(rid), "--jobs", ",".join(map(str, ids)),
+                      "--new", ",".join(map(str, new)), "--minutes", str(minutes)],
+                timeout=(minutes + 5) * 60)
+            ok, res, error = parse_task_output(out, "the planner")
+            if not ok or not isinstance(res, dict):
+                await self.records.review_finish(rid, "failed", error=error or (err or out)[-1500:])
+                log.info("automatic review %s failed: %s", rid, error)
+                return
+            status = res.get("status") if res.get("status") in ("done", "failed", "busy", "limit") else "failed"
+            sleep_until = parse_utc(res.get("resets_at")) if res.get("resets_at") else None
+            await self.records.review_finish(rid, status, summary=str(res.get("summary") or ""),
+                                             error=res.get("error"), turns=res.get("turns"), sleep_until=sleep_until)
+            log.info("automatic review %s: %s%s", rid, status,
+                     f", sleeping until {sleep_until:%H:%M} UTC" if sleep_until else "")
+            await self.records.reviews_prune()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.exception("automatic review %s: dispatcher error", rid)
+            if not self.stopping:
+                await self.records.review_finish(rid, "failed", error=f"dispatcher error: {type(exc).__name__}: {exc}")
+        finally:
+            self.review_task = None
+            self.wake.set()
 
     async def remove_quietly(self, cid: str) -> None:
         """Remove a container in a cleanup step: a failure (the Docker client closing
@@ -1291,6 +1447,61 @@ class Dispatcher:
         ok, result, error = parse_task_output(stdout)
         return ok, (result if ok else error), tail_lines(stderr, 30)
 
+    async def run_push(self, tid: int, project: dict, args: dict, pdir: Path) -> None:
+        """Build the branch (when the project has a build command), then push it to a branch
+        of the remote and open a pull request, with the project's saved credential."""
+        lines: list[str] = []
+
+        async def say(text: str) -> None:
+            lines.append(text)
+            await self.records.task_output(tid, "\n".join(lines)[-20_000:])
+
+        async def show(text: str) -> None:
+            await self.records.task_output(tid, "\n".join(lines + [text])[-20_000:])
+
+        async def fail(message: str) -> None:
+            await self.records.task_finish(tid, False, "\n".join(lines)[-20_000:], None, message[:1000])
+            log.info("project %s: push %s refused: %s", project["name"], tid, message.splitlines()[0])
+
+        if not project.get("allow_pull_requests"):
+            return await fail("pull requests are off for this project: an admin turns them on on its page")
+        if not project.get("repo_url"):
+            return await fail("the project has no remote repository")
+        if not project.get("credential"):
+            return await fail("the project has no saved git credential: an admin picks one that can write")
+        source = str(args.get("source") or project.get("default_branch") or "main")
+        expect = None
+        if project.get("output_dir") is not None and (project.get("build_cmd") or "").strip():
+            await say(f"building {source} first: a branch that does not build is never pushed")
+            ok, res, _ = await self.git("export", {"folder": f"push-{tid}", "branch": source}, pdir, network=False)
+            if not ok:
+                return await fail(str(res))
+            src, expect = Path(res["dir"]), res["head"]
+            await say(f"commit {expect[:12]}")
+            try:
+                await build_tree(self, project, src, say, lines, show, f"city-pushbuild-{tid}",
+                                 {"city.role": "build", "city.project": project["name"]})
+            except PreviewError as exc:
+                return await fail(f"{exc}: nothing was pushed")
+            finally:
+                await asyncio.to_thread(shutil.rmtree, src.parent, True)
+            await say("build passed")
+        await say(f"pushing {source}")
+        ok, res, out = await self.git("push", {
+            "url": project["repo_url"], "allowed_hosts": self.settings.git_hosts, "source": source,
+            "branch": args.get("branch") or "", "default_branch": project.get("default_branch") or "main",
+            "title": args.get("title") or "", "description": args.get("description") or "", "expect_head": expect,
+        }, pdir, network=True, credential=project.get("credential"))
+        if not ok:
+            return await fail(str(res))
+        await say(res.get("pull_request") or res.get("create_link") or "pushed")
+        await self.records.task_finish(tid, True, "\n".join(lines)[-20_000:], res, None)
+        await self.records.event(None, None, "pull_request", {"project": project["name"], "task": tid,
+                                                              "branch": res.get("branch"),
+                                                              "url": res.get("pull_request") or res.get("create_link")})
+        log.info("project %s: %s pushed (%s)", project["name"], res.get("branch"),
+                 res.get("pull_request") or res.get("create_link") or "no link")
+
     async def delete_project_folder(self, name: str) -> tuple[bool, str]:
         """Remove a deleted project's folder, unless a new project took the name meanwhile."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
@@ -1353,6 +1564,9 @@ class Dispatcher:
             await self.records.task_finish(tid, False, "", None, "the project no longer exists")
             return
         pdir = self.projects_root / project["name"]
+        if kind == "push":
+            await self.run_push(tid, project, args, pdir)
+            return
         if kind == "clone":
             ok, res, out = await self.git("clone", {"url": project["repo_url"], "allowed_hosts": hosts,
                                                     "branch": args.get("branch")},

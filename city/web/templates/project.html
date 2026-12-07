@@ -17,6 +17,19 @@
       <button type="submit" class="secondary">Save</button>
     </form>
     <span class="muted small">Used to clone and fetch. Add one in <a href="{{ base_path }}/settings#git">Settings, Git credentials</a>.</span></dd>{% endif %}
+  {% if project.repo_url %}<dt>Pull requests</dt><dd>
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pull-requests" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="allow" value="{{ 'off' if project.allow_pull_requests else 'on' }}">
+      <strong>{{ "On" if project.allow_pull_requests else "Off" }}</strong>
+      <button type="submit" class="secondary">{{ "Turn off" if project.allow_pull_requests else "Turn on" }}</button>
+    </form>
+    <span class="muted small">On: the planner may ask the city to push a branch to <code>agentopolis/…</code> on the remote and open a pull request (GitLab: a merge request) into <strong>{{ project.default_branch or "the default branch" }}</strong>. The city builds the branch first, pushes with this project's credential (it needs write access; on GitHub, only a token can open the pull request itself), never the default branch and never forced. The planner never holds the key.</span>
+    {% if pushes %}<ul class="small">{% for t in pushes %}<li>{{ t.created_at | dt }}: {{ t.args.title or "" }}, <span class="badge {{ t.status }}">{{ t.status }}</span>
+      {% set link = (t.result or {}).get("pull_request") or (t.result or {}).get("create_link") %}
+      {% if link and link.startswith("https://") %}<a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ "pull request" if (t.result or {}).get("pull_request") else "open the pull request" }}</a>{% endif %}
+      {% if t.error %}<span class="error">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+  </dd>{% endif %}
   <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
   <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
 </dl>
@@ -63,6 +76,7 @@
   {% set unset = project.output_dir is none %}
   {% if unset and suggested %}<p class="note">Proposed from the repository's files ({{ suggested.framework }}): check them, then save to confirm.</p>{% endif %}
   <p class="muted">Each job's version of the site can be built and shown on its page. These commands run in a sandboxed container (no capabilities, a memory cap, the internet for the package registry), on a copy of the job's branch, never as root. <code>$CITY_PREVIEW_BASE</code> holds the path the site is served under, for frameworks that need a base path.</p>
+  <p class="muted">The install command runs once per lockfile; its <code>node_modules</code> is then mounted read-only into every job and build, so workers can build their work without downloading anything. Each job with commits is built when it reaches review: that build is its build check.</p>
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/preview">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="cols three">

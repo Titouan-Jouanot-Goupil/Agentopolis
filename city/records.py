@@ -22,9 +22,12 @@ JOB_COLUMNS = """
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
     j.created_at, j.updated_at, j.questions, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
     w.slug AS worker_slug,
-    w.cost_class AS worker_cost
+    w.cost_class AS worker_cost, b.status AS build_status, b.head AS build_head, b.error AS build_error,
+    b.requested_by AS build_requested_by
 """
-JOB_FROM = "FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
+# b: the job's preview build, which is also its build check (0.9.6).
+JOB_FROM = ("FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN workers w ON w.id = j.worker_id"
+            " LEFT JOIN previews b ON b.job_id = j.id")
 # A job with questions (for you, the admin) waits for your answers instead of a worker.
 INSERT_JOB = (
     "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
@@ -80,6 +83,10 @@ class Records:
     async def project_set_credential(self, project_id: int, credential: str | None) -> None:
         await self._exec("UPDATE projects SET credential = %s, updated_at = now() WHERE id = %s",
                          (credential, project_id))
+
+    async def project_set_pull_requests(self, project_id: int, allowed: bool) -> None:
+        await self._exec("UPDATE projects SET allow_pull_requests = %s, updated_at = now() WHERE id = %s",
+                         (allowed, project_id))
 
     async def credential_users(self) -> dict[str, list[str]]:
         """{credential name: [project names]}"""
@@ -157,8 +164,20 @@ class Records:
 
     async def task_latest(self, project_id: int) -> dict | None:
         return await self._one(
-            "SELECT * FROM git_tasks WHERE project_id = %s ORDER BY id DESC LIMIT 1", (project_id,)
+            "SELECT * FROM git_tasks WHERE project_id = %s AND kind IN ('clone', 'init') ORDER BY id DESC LIMIT 1",
+            (project_id,)
         )
+
+    async def tasks_recent(self, project_id: int, kind: str, limit: int = 10) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM git_tasks WHERE project_id = %s AND kind = %s ORDER BY id DESC LIMIT %s",
+            (project_id, kind, limit))
+
+    async def task_open(self, project_id: int, kind: str) -> dict | None:
+        """A task of this kind still waiting or running for the project."""
+        return await self._one(
+            "SELECT * FROM git_tasks WHERE project_id = %s AND kind = %s AND status IN ('pending', 'running')"
+            " ORDER BY id LIMIT 1", (project_id, kind))
 
     async def task_claim(self) -> dict | None:
         async with self.pool.connection() as conn, conn.transaction():
@@ -801,6 +820,49 @@ class Records:
         return await self._exec(
             "UPDATE previews SET status = 'failed', error = 'interrupted by a dispatcher restart: build it again',"
             " finished_at = now() WHERE status = 'building'")
+
+    async def jobs_awaiting_review(self) -> list[dict]:
+        """Jobs in review whose build check (if any) is over: what an automatic review may take."""
+        return await self._all(
+            f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'in_review' AND p.status <> 'archived'"
+            " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building')) ORDER BY j.id")
+
+    # ---------- automatic reviews (the planner, started by the dispatcher) ----------
+
+    async def review_start(self, jobs: list[int]) -> int:
+        row = await self._one("INSERT INTO planner_reviews (jobs) VALUES (%s) RETURNING id", (jobs,))
+        return row["id"]
+
+    async def review_finish(self, review_id: int, status: str, summary: str = "", error: str | None = None,
+                            turns: int | None = None, sleep_until: datetime | None = None) -> None:
+        await self._exec(
+            "UPDATE planner_reviews SET status = %s, summary = %s, error = %s, turns = %s, sleep_until = %s,"
+            " finished_at = now() WHERE id = %s",
+            (status, summary[:20_000], (error or None) and error[:2000], turns, sleep_until, review_id))
+
+    async def reviews_recent(self, limit: int = 10) -> list[dict]:
+        return await self._all("SELECT * FROM planner_reviews ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def review_last(self, statuses: tuple[str, ...] = ("running", "done", "failed", "limit")) -> dict | None:
+        """The last run that counts (a 'busy' skip is not a run)."""
+        return await self._one("SELECT * FROM planner_reviews WHERE status = ANY(%s) ORDER BY id DESC LIMIT 1",
+                               (list(statuses),))
+
+    async def reviews_since(self, since: datetime) -> int:
+        row = await self._one(
+            "SELECT count(*) AS n FROM planner_reviews WHERE started_at >= %s AND status IN ('running', 'done', 'failed')",
+            (since,))
+        return int(row["n"])
+
+    async def reviews_interrupted(self) -> int:
+        return await self._exec(
+            "UPDATE planner_reviews SET status = 'failed', error = 'interrupted by a dispatcher restart',"
+            " finished_at = now() WHERE status = 'running'")
+
+    async def reviews_prune(self, keep: int = 500) -> int:
+        return await self._exec(
+            "DELETE FROM planner_reviews WHERE id < (SELECT min(id) FROM"
+            " (SELECT id FROM planner_reviews ORDER BY id DESC LIMIT %s) t)", (keep,))
 
     async def project_preview_set(self, project_id: int, install_cmd: str, build_cmd: str, output_dir: str) -> None:
         await self._exec(

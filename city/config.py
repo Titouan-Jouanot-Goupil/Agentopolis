@@ -82,6 +82,17 @@ class Settings:
     preview_memory_mb: int = 2048
     preview_minutes: int = 20
     incident_minutes: int = 1                # a service down this long: banner and incident report
+    # 0.9.6: dependencies installed once per lockfile and shared read-only; each job built when it reaches review.
+    deps_dir: str = "/srv/city/cache/deps"
+    deps_keep: int = 2                       # installs kept per project (each can be hundreds of MB)
+    build_on_review: bool = True             # a job with commits gets a build check (its preview) in review
+    # 0.9.6: automatic reviews. The dispatcher starts a headless planner run (Claude Pro limits) when jobs
+    # reach review and the admin's planner session is idle.
+    planner_auto_review: bool = True
+    planner_review_minutes: int = 30         # at least this long between two runs
+    planner_reviews_per_day: int = 16        # at most this many runs in 24 hours
+    planner_idle_minutes: int = 10           # the admin's planner session must be this quiet
+    planner_review_timeout_minutes: int = 40
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -119,6 +130,11 @@ class Settings:
             raise ConfigError(f"invalid preview_minutes: {self.preview_minutes}")
         if not 1 <= int(self.incident_minutes) <= 60:
             raise ConfigError(f"invalid incident_minutes: {self.incident_minutes}")
+        for key, low, high in (("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440),
+                               ("planner_reviews_per_day", 1, 200), ("planner_idle_minutes", 0, 240),
+                               ("planner_review_timeout_minutes", 5, 180)):
+            if not low <= int(getattr(self, key)) <= high:
+                raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
 
     def secret(self, name: str) -> str:

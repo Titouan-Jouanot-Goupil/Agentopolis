@@ -103,7 +103,8 @@ def test_mcp_handshake_and_tool_list(mcp):
     assert init["capabilities"] == {"tools": {"listChanged": False}}
     names = [t["name"] for t in out[1]["result"]["tools"]]
     assert names == ["list_projects", "create_project", "clone_repo", "pause_project", "add_jobs", "list_jobs",
-                     "get_report", "get_handoff", "accept", "retry", "split", "list_workers"]
+                     "get_report", "get_handoff", "accept", "retry", "split", "list_workers",
+                     "build_job", "open_pull_request", "get_task", "list_reviews"]
     assert all(t["inputSchema"]["type"] == "object" for t in out[1]["result"]["tools"])
     assert out[2]["result"] == {} and out[3]["error"]["code"] == -32601
     assert fake.calls == []                                              # nothing called the API yet

@@ -209,6 +209,7 @@ def build_prompt(job: dict, *, commands: bool = True) -> str:
         " over at any time.",
         "- Do not invent facts, prices, names or sources.",
     ]
+    parts += build_section(job)
     if reason:
         has_handoff = bool((job.get("pickup") or {}).get("handoff"))
         parts += ["", "## Your task now",
@@ -217,6 +218,20 @@ def build_prompt(job: dict, *, commands: bool = True) -> str:
                   + ": change the files, one step at a time. Do not stop at a plan or a report."]
     parts += ["", "When the work is done, and only then, end your reply with this short report:", "  " + FINAL_REPORT]
     return "\n".join(parts) + "\n"
+
+
+def build_section(job: dict) -> list[str]:
+    """When the city mounted the project's dependencies (read-only node_modules)."""
+    build = job.get("build") or {}
+    if not build.get("node_modules"):
+        return []
+    lines = ["", "## Build",
+             "- The project's dependencies are already installed in node_modules, read-only, by the city. Never run"
+             " npm install, npm ci or another install, and do not add a dependency unless the job asks for it."]
+    if (build.get("build_cmd") or "").strip():
+        lines.append(f"- Before your last commit, run `{build['build_cmd'].strip()}` and fix what your change broke."
+                     " Errors that were there before your change: leave them, and name them in your report.")
+    return lines
 
 
 def handoff_section(text: str, name: str, limit: int = 800) -> str:

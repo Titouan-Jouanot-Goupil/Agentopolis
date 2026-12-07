@@ -20,6 +20,10 @@ RUN if [ "$TARGETARCH" = "arm64" ]; then SUM="$CODEX_SHA256_ARM64"; HOST="$HOST_
  && python /fetch_codex.py "$CODEX_VERSION" "${TARGETARCH:-amd64}" "$HOST" /codex-code-mode-host codex-code-mode-host \
  && chmod 755 /codex /codex-code-mode-host
 
+# Node.js and npm, from the image the preview builds use (same version): jobs build a
+# site with the read-only node_modules the city mounts, without downloading anything.
+FROM node:24-trixie-slim AS node
+
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get upgrade -y \
@@ -28,6 +32,13 @@ RUN apt-get update && apt-get upgrade -y \
  && useradd --uid 10001 --gid 0 --home-dir /tmp/home --no-create-home --shell /usr/sbin/nologin worker \
  && mkdir -m 770 /login && chown 10001:0 /login
 COPY --from=fetch /codex /codex-code-mode-host /usr/local/bin/
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && node --version && npm --version
 
 COPY city/__init__.py /opt/city/city/__init__.py
 COPY city/adapters/ /opt/city/city/adapters/

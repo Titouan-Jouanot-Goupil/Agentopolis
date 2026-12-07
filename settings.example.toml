@@ -70,3 +70,20 @@ preview_minutes = 20
 # A service down, or a worker in error, this long: a banner on every page and
 # one incident report to the status repo.
 incident_minutes = 1
+
+# Dependencies (node_modules) are installed once per lockfile, in a sandboxed
+# container, and mounted read-only into previews, build checks and job
+# containers: no download in each container. Installs kept per project:
+deps_keep = 2
+# A job that reaches review with commits is built (its preview is its build
+# check), when its project has preview settings. The planner sees the result.
+build_on_review = true
+
+# Automatic reviews: when jobs reach review, the dispatcher starts a headless
+# planner run (Claude Code on your Claude Pro login: it uses your Pro limits,
+# never an API key). It waits until your own planner session has been quiet
+# for planner_idle_minutes; a limit message makes it sleep until the reset.
+planner_auto_review = true
+planner_review_minutes = 30
+planner_reviews_per_day = 16
+planner_idle_minutes = 10

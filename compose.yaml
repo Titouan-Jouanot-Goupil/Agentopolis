@@ -76,6 +76,7 @@ services:
 
   # Claims jobs and starts one container per job (and short-lived git containers)
   # through the rootless Docker socket. No internet: the containers it starts get it.
+  # It also starts the automatic reviews, by docker exec in the planner container.
   dispatcher:
     <<: *hardened
     image: city-app:latest
@@ -91,6 +92,8 @@ services:
       - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/previews, target: /srv/city/previews, bind: {create_host_path: false}}
+      # Shared dependency installs (node_modules per lockfile), mounted read-only into jobs and builds.
+      - {type: bind, source: /srv/city/cache, target: /srv/city/cache, bind: {create_host_path: false}}
       # Saved git credentials: one is mounted, read-only, into the git container that needs it.
       - {type: bind, source: /srv/city/secrets/git, target: /srv/city/secrets/git, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}

@@ -30,4 +30,30 @@
   <p class="small">On the VM, as the <code>city</code> user: <code>cd /srv/city/app && docker compose up -d --build planner</code></p>
 </section>
 {% endif %}
+
+<section class="panel" id="reviews">
+  <h2>Automatic reviews</h2>
+  {% if s.planner_auto_review %}
+  <p class="muted small">When jobs reach review (and their build check is done), the dispatcher starts a headless planner run that reviews, accepts and merges, retries, and opens pull requests. It waits until your own session here has been quiet for {{ s.planner_idle_minutes }} min; at most one run every {{ s.planner_review_minutes }} min and {{ s.planner_reviews_per_day }} a day. Each run uses your Pro limits; a limit message makes it sleep until the reset. What needs you goes under "For the admin" in the planner's notes. Settings: <code>planner_auto_review</code> and the lines after it in settings.toml.</p>
+  {% else %}
+  <p class="muted small">Off (<code>planner_auto_review = false</code> in settings.toml): jobs wait in review until you ask the planner.</p>
+  {% endif %}
+  {% if reviews %}
+  <table class="small">
+    <thead><tr><th>Started</th><th>Jobs</th><th>Result</th><th>Summary</th></tr></thead>
+    <tbody>
+    {% for r in reviews %}
+    <tr>
+      <td>{{ r.started_at | dt }}</td>
+      <td>{% for j in r.jobs %}<a href="{{ base_path }}/jobs/{{ j }}">#{{ j }}</a> {% endfor %}</td>
+      <td><span class="badge {{ r.status }}">{{ r.status }}</span>{% if r.turns %} <span class="muted">{{ r.turns }} turns</span>{% endif %}{% if r.sleep_until %}<br><span class="muted">sleeps until {{ r.sleep_until | dt }}</span>{% endif %}</td>
+      <td>{% if r.summary %}<details><summary>{{ (r.summary.splitlines() | first or "")[:120] }}</summary><pre class="log short">{{ r.summary | plain }}</pre></details>{% endif %}{% if r.error %}<span class="error">{{ r.error }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted small">No automatic review yet.</p>
+  {% endif %}
+</section>
 {% endblock %}

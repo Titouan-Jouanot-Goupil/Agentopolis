@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,18 +21,22 @@ from pathlib import Path
 from typing import Any, Callable
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "city", "title": "Agentopolis city", "version": "4"}
+SERVER_INFO = {"name": "city", "title": "Agentopolis city", "version": "5"}
 API = os.environ.get("CITY_API", "http://web:3032/city/api/planner").rstrip("/")
 TOKEN_FILE = os.environ.get("CITY_PLANNER_TOKEN_FILE", "/run/secrets/planner_token")
 PROJECTS = Path(os.environ.get("CITY_PROJECTS_DIR", "/srv/city/projects"))
 MAX_TEXT = 60_000
+PUSH_WAIT_SECONDS = int(os.environ.get("CITY_PUSH_WAIT_SECONDS", "600"))
 
 INSTRUCTIONS = (
     "Tools of the Agentopolis city. Write small jobs with clear done criteria in batches (add_jobs), let the"
     " workers run them, then review: list_jobs(status='in_review'), get_report, and accept, retry with"
     " feedback, or split each one. Accept only what meets its done criteria; merge an accepted branch in"
-    " <project>/repo yourself. Facts about the owner come only from the owner: file a job with `questions`"
-    " and make the jobs that need the answers depend on it. Never ask for paid workers or API keys."
+    " <project>/repo yourself. get_report shows the city's build check (`build`) of each job; retry or file a"
+    " fix job when it failed. When a goal is merged and builds, open_pull_request asks the city to push it and"
+    " open a pull request (projects whose admin allows it). Facts about the owner come only from the owner: file"
+    " a job with `questions` and make the jobs that need the answers depend on it. Never ask for paid workers or"
+    " API keys."
 )
 
 JOB_SCHEMA = {
@@ -104,6 +109,31 @@ TOOLS: list[dict] = [
     {"name": "list_workers", "description": "List the workers: state, cost class, capabilities, jobs running,"
                                             " quota reset time.",
      "inputSchema": _obj({})},
+    {"name": "build_job", "description": "Build a job's branch again (its preview, which is its build check). The"
+                                         " city already builds each job with commits when it reaches review;"
+                                         " get_report shows the result in `build`.",
+     "inputSchema": _obj({"job_id": {"type": "integer"}}, ["job_id"])},
+    {"name": "open_pull_request",
+     "description": "Ask the city to push a branch of <project>/repo (default: its default branch, with your merges)"
+                    " to agentopolis/<branch> on the project's remote and open a pull request (GitLab: merge"
+                    " request) into the default branch. The city builds it first when the project has a build"
+                    " command, and pushes nothing that fails. Never forced. Only for projects whose admin allows pull"
+                    " requests (list_projects: pull_requests). Waits for the result, up to 10 minutes.",
+     "inputSchema": _obj({"project": {"type": "string"},
+                          "title": {"type": "string", "description": "The pull request's title (200 characters)."},
+                          "description": {"type": "string", "description": "What it changes and how it was"
+                                                                           " checked (markdown)."},
+                          "branch": {"type": "string", "description": "Remote branch name, put under agentopolis/"
+                                                                      " (default: from the title). Reuse it to add"
+                                                                      " commits to an open pull request."},
+                          "source": {"type": "string", "description": "Local branch to push (default: the default"
+                                                                      " branch)."}},
+                         ["project", "title"])},
+    {"name": "get_task", "description": "A git task's state (a push: its build log, the pull request link).",
+     "inputSchema": _obj({"task_id": {"type": "integer"}}, ["task_id"])},
+    {"name": "list_reviews", "description": "The last automatic reviews (headless planner runs the city starts when"
+                                            " jobs reach review): status, jobs, summary.",
+     "inputSchema": _obj({"limit": {"type": "integer", "minimum": 1, "maximum": 50}})},
 ]
 
 
@@ -166,6 +196,27 @@ def get_handoff(args: dict) -> Any:
     return {"job_id": job_id, "path": str(path), "handoff": text[-MAX_TEXT:]}
 
 
+def _task_id(args: dict) -> int:
+    value = args.get("task_id")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ToolError("task_id must be a positive whole number")
+    return value
+
+
+def open_pull_request(args: dict, wait: float | None = None, sleep=time.sleep) -> Any:
+    body = {k: args.get(k) for k in ("title", "description", "branch", "source") if args.get(k)}
+    made = api("POST", f"/projects/{_name(args)}/pull-requests", body)
+    tid = made["task_id"]
+    deadline = time.monotonic() + (PUSH_WAIT_SECONDS if wait is None else wait)
+    while True:
+        task = api("GET", f"/tasks/{tid}")
+        if task.get("status") in ("done", "failed"):
+            return task
+        if time.monotonic() >= deadline:
+            return {**task, "note": f"still {task.get('status')}: check later with get_task(task_id={tid})"}
+        sleep(5)
+
+
 HANDLERS: dict[str, Callable[[dict], Any]] = {
     "list_projects": lambda a: api("GET", "/projects"),
     "create_project": lambda a: api("POST", "/projects", {"name": _name(a, "name")}),
@@ -180,6 +231,10 @@ HANDLERS: dict[str, Callable[[dict], Any]] = {
     "retry": lambda a: api("POST", f"/jobs/{_job_id(a)}/retry", {"feedback": str(a.get("feedback") or "")}),
     "split": lambda a: api("POST", f"/jobs/{_job_id(a)}/split", {"jobs": a.get("jobs")}),
     "list_workers": lambda a: api("GET", "/workers"),
+    "build_job": lambda a: api("POST", f"/jobs/{_job_id(a)}/build", {}),
+    "open_pull_request": open_pull_request,
+    "get_task": lambda a: api("GET", f"/tasks/{_task_id(a)}"),
+    "list_reviews": lambda a: api("GET", "/reviews", query={"limit": a.get("limit")}),
 }
 assert set(HANDLERS) == {t["name"] for t in TOOLS}
 

@@ -55,6 +55,8 @@ mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/
 mkdir -p "$CITY/tester" && chmod 2770 "$CITY/tester"
 # Built previews of jobs: written by the dispatcher, read by the website.
 mkdir -p "$CITY/previews" && chmod 2770 "$CITY/previews"
+# Shared dependency installs (node_modules, one per lockfile): written by the dispatcher.
+mkdir -p "$CITY/cache/deps" && chmod 2770 "$CITY/cache" "$CITY/cache/deps"
 # Saved git credentials (Settings, Git credentials): written by the website, files 640.
 mkdir -p "$CITY/secrets/git" && chmod 2770 "$CITY/secrets/git"
 

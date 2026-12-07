@@ -3,6 +3,8 @@
     python -m city.planner start     ttyd on a unix socket (the default command)
     python -m city.planner session   what runs in the tmux session: Claude Code, then a shell
     python -m city.planner health    the container's health check
+    python -m city.planner idle M    exit 0 if the admin's session was quiet M minutes (city.planner.review)
+    python -m city.planner review    an automatic review run, started by the dispatcher (city.planner.review)
 
 ttyd listens on a unix socket in a volume shared only with the web container,
 so nothing on a Docker network can reach the terminal. Each browser that opens
@@ -156,6 +158,12 @@ def main(argv: list[str]) -> int:
         session()
     elif mode == "health":
         return health()
+    elif mode == "idle":
+        from city.planner.review import idle
+        return idle(argv[1:])
+    elif mode == "review":
+        from city.planner.review import review
+        return review(argv[1:])
     else:
         print(__doc__, file=sys.stderr)
         return 2

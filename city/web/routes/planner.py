@@ -78,7 +78,8 @@ async def planner_page(request: Request) -> Response:
     session = await admin(request)
     size = text_size(request)
     return render(request, "planner.html", session, up=planner_up(socket_path(request)),
-                  text=size, sizes=list(TEXT_SIZES), font_size=TEXT_SIZES[size])
+                  text=size, sizes=list(TEXT_SIZES), font_size=TEXT_SIZES[size],
+                  reviews=await request.app.state.records.reviews_recent(10), s=request.app.state.settings)
 
 
 @router.get("/planner/tty")

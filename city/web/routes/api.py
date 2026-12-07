@@ -7,12 +7,18 @@ is involved, so there is no CSRF token either.
 The planner can create projects (a clone waits for an admin's approval), add,
 list, accept, retry and split jobs, read reports, list workers and pause or
 start a project. It cannot touch worker files, settings or the Paid lock.
+
+0.9.6: it can ask for a job's build check, and ask the city to push a branch and
+open a pull request on a project whose admin turned pull requests on (the city
+pushes with the project's saved credential: the planner never holds it). It can
+read the automatic reviews' summaries.
 """
 
 from __future__ import annotations
 
 import hmac
 import json
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -155,14 +161,27 @@ def job_summary(j: dict) -> dict:
             "capability": j["capability"], "depends_on": list(j.get("depends_on") or []),
             "worker": j.get("worker_slug"), "attempts": j.get("attempts"), "parent_id": j.get("parent_id"),
             "pause_reason": j.get("pause_reason"), "last_error": j.get("last_error"),
+            "build": j.get("build_status"),
             "updated_at": j["updated_at"].isoformat() if j.get("updated_at") else None}
+
+
+def has_build(project: dict) -> bool:
+    return project.get("output_dir") is not None and bool(
+        (project.get("build_cmd") or "").strip() or (project.get("install_cmd") or "").strip())
 
 
 @router.get("/projects", dependencies=[Depends(planner_only)])
 async def list_projects(request: Request) -> JSONResponse:
     projects = await _records(request).project_list(include_archived=False)
-    keys = ("id", "name", "status", "repo_state", "repo_url", "default_branch", "path", "requested_by")
-    return JSONResponse({"projects": [{k: p.get(k) for k in keys} for p in projects]})
+    keys = ("id", "name", "status", "repo_state", "repo_url", "default_branch", "path", "requested_by",
+            "allow_pull_requests", "install_cmd", "build_cmd")
+    out = []
+    for p in projects:
+        item = {k: p.get(k) for k in keys}
+        item["build_check"] = has_build(p)
+        item["pull_requests"] = bool(p.get("allow_pull_requests") and p.get("repo_url") and p.get("credential"))
+        out.append(item)
+    return JSONResponse({"projects": out})
 
 
 @router.post("/projects", dependencies=[Depends(planner_only)])
@@ -246,7 +265,29 @@ async def get_job(request: Request, job_id: int) -> JSONResponse:
                                       "questions")})
     out["log_tail"] = "\n".join((j.get("log_tail") or "").splitlines()[-30:])
     out["project_path"] = j.get("project_path")
+    if j.get("build_status"):
+        p = await _records(request).preview_get(job_id) or {}
+        out["build"] = {"status": j["build_status"], "commit": (j.get("build_head") or "")[:12] or None,
+                        "error": j.get("build_error"), "requested_by": j.get("build_requested_by"),
+                        "log_tail": "\n".join((p.get("log") or "").splitlines()[-40:])}
     return JSONResponse(out)
+
+
+@router.post("/jobs/{job_id}/build", dependencies=[Depends(planner_only)])
+async def build_job(request: Request, job_id: int) -> JSONResponse:
+    """Build the job's branch (its preview): the result shows in get_report's `build`."""
+    j = await _job(request, job_id)
+    records = _records(request)
+    project = await records.project_get(j["project_id"])
+    if not has_build(project):
+        raise ApiError(409, f"project {project['name']} has no build settings: an admin sets the install and build"
+                            " commands on its page")
+    if not j.get("branch"):
+        raise ApiError(409, f"job {job_id} has no branch yet")
+    if not await records.preview_request(job_id, WHO):
+        raise ApiError(409, f"job {job_id}'s build is already waiting or running")
+    return JSONResponse({"id": job_id, "build": "pending", "note": "get_report shows the result when it is done"},
+                        status_code=202)
 
 
 @router.post("/jobs/{job_id}/accept", dependencies=[Depends(planner_only)])
@@ -282,6 +323,68 @@ async def split_job(request: Request, job_id: int) -> JSONResponse:
     if ids is None:
         raise ApiError(409, f"job {job_id} is {j['status']}: a running, accepted or already split job cannot be split")
     return JSONResponse({"id": job_id, "status": "split", "into": ids}, status_code=201)
+
+
+PR_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,150}$")
+
+
+@router.post("/projects/{name}/pull-requests", dependencies=[Depends(planner_only)])
+async def open_pull_request(request: Request, name: str) -> JSONResponse:
+    """Ask the city to build a branch of <project>/repo, push it to agentopolis/<branch> on
+    the remote and open a pull request into the default branch."""
+    data = await _body(request)
+    project = await _project(request, name)
+    records = _records(request)
+    if not project.get("allow_pull_requests"):
+        raise ApiError(403, f"pull requests are off for {name}: an admin turns them on on the project's page")
+    if not project.get("repo_url"):
+        raise ApiError(409, f"{name} has no remote repository")
+    if not project.get("credential"):
+        raise ApiError(409, f"{name} has no saved git credential: an admin picks one that can write")
+    title = " ".join(str(data.get("title") or "").split())
+    description = str(data.get("description") or "").strip()
+    source = str(data.get("source") or project.get("default_branch") or "main").strip()
+    branch = str(data.get("branch") or "").strip().strip("/")
+    if not 1 <= len(title) <= 200:
+        raise ApiError(400, "title must be 1 to 200 characters")
+    if len(description) > 20_000:
+        raise ApiError(400, "description must be at most 20000 characters")
+    for label, value in (("source", source), ("branch", branch)):
+        if label == "branch" and not value:
+            continue
+        if not PR_BRANCH_RE.match(value) or ".." in value or value.startswith("-") or value.endswith(".lock"):
+            raise ApiError(400, f"{label} is not a valid branch name")
+    if not branch:
+        branch = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "changes"
+    if branch.removeprefix("agentopolis/") == (project.get("default_branch") or "main"):
+        raise ApiError(400, "the pull request needs a branch of its own, not the default branch")
+    if await records.task_open(project["id"], "push"):
+        raise ApiError(409, f"a push of {name} is already waiting or running: get_task shows it")
+    tid = await records.task_create("push", {"source": source, "branch": branch, "title": title,
+                                             "description": description, "requested_by": WHO}, project["id"])
+    await records.event(None, None, "planner_push", {"project": name, "task": tid, "source": source})
+    return JSONResponse({"task_id": tid, "status": "pending", "branch": "agentopolis/" + branch.removeprefix("agentopolis/"),
+                         "note": "the city builds the branch first when the project has a build command"},
+                        status_code=202)
+
+
+@router.get("/tasks/{task_id}", dependencies=[Depends(planner_only)])
+async def get_task(request: Request, task_id: int) -> JSONResponse:
+    t = await _records(request).task_get(task_id)
+    if t is None:
+        raise ApiError(404, f"no task {task_id}")
+    return JSONResponse({"id": t["id"], "kind": t["kind"], "status": t["status"], "error": t.get("error"),
+                         "result": t.get("result"), "output_tail": "\n".join((t.get("output") or "").splitlines()[-40:]),
+                         "finished_at": t["finished_at"].isoformat() if t.get("finished_at") else None})
+
+
+@router.get("/reviews", dependencies=[Depends(planner_only)])
+async def list_reviews(request: Request, limit: int = 5) -> JSONResponse:
+    runs = await _records(request).reviews_recent(max(1, min(int(limit), 50)))
+    return JSONResponse({"reviews": [
+        {"id": r["id"], "status": r["status"], "jobs": list(r["jobs"] or []), "summary": r["summary"],
+         "error": r.get("error"), "started_at": r["started_at"].isoformat(),
+         "sleep_until": r["sleep_until"].isoformat() if r.get("sleep_until") else None} for r in runs]})
 
 
 @router.get("/workers", dependencies=[Depends(planner_only)])

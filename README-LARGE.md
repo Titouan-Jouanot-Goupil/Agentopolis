@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you | Built |
+| 9.6 | Shared dependency installs mounted read-only into jobs and builds, Node.js in worker images, a build check for each job in review, pull requests opened by the city for the planner, automatic reviews started by the dispatcher (see [FEATURE-PLANNER-AUTONOMY.md](FEATURE-PLANNER-AUTONOMY.md)) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -110,6 +111,7 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/projects/<name>/logs/<job>` | `job.json`, `progress.log`, `report.json`, `REPORT.md`, Aider's chat log | |
 | `/srv/city/projects/<name>/preview/<job>` | A preview build's copy of the job's branch, removed after the build | |
 | `/srv/city/previews/<job>` | Built previews, written by the dispatcher, served read-only by the website | 2770 |
+| `/srv/city/cache/deps/<project>/<key>/node_modules` | Shared dependency installs, one per lockfile (the last `deps_keep` per project), written by the dispatcher | 2770 |
 | `/srv/city/status/` | Local clone of the private status repo; reports queue here | |
 | `/srv/city/status/requests/` | Report requests from the security service, answered by the status reporter; never committed | 2775 |
 | `/srv/city/security/` | The security service's clean clone for builds (`build/`), the throwaway stack's secrets (`canary/`), the VM's package list (`vm/`) | 2770 |
@@ -215,6 +217,14 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `preview_image` | `city-preview:latest` | Image of the preview builds |
 | `preview_memory_mb` | 2048 | Memory cap of a preview build (512 to 8192); a build counts toward `max_running` |
 | `preview_minutes` | 20 | A preview build stops after this long |
+| `deps_dir` | `/srv/city/cache/deps` | Shared dependency installs (one per lockfile) |
+| `deps_keep` | 2 | Installs kept per project (1 to 20) |
+| `build_on_review` | true | Build each job with commits when it reaches review (its build check) |
+| `planner_auto_review` | true | Automatic reviews: the dispatcher starts a headless planner run when jobs reach review |
+| `planner_review_minutes` | 30 | At least this long between two automatic reviews |
+| `planner_reviews_per_day` | 16 | At most this many automatic reviews in 24 hours |
+| `planner_idle_minutes` | 10 | Your own planner session must have been quiet this long |
+| `planner_review_timeout_minutes` | 40 | An automatic review stops after this long |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
@@ -237,12 +247,31 @@ A clone the planner asks for (`clone_repo`) appears on the Projects page as `awa
 Settings, **Git credentials** (`/city/settings#git`) keeps one JSON file per credential in `/srv/city/secrets/git` (folder 2770, files 640, never overwritten). A token or a private key is never shown again; only the website writes the folder, and the dispatcher reads it.
 
 - **Deploy key (recommended):** **Create key** makes an ed25519 key pair with `ssh-keygen`. The page shows the public half: add it to the repository's deploy keys (GitLab: Settings, Repository, Deploy keys; GitHub: Settings, Deploy keys) without write access, then clone with the SSH URL (`git@gitlab.com:you/repo.git`). Nothing secret passes through your browser.
-- **HTTPS token:** a GitLab project access token (role Reporter, scope `read_repository`) or a GitHub fine-grained token (Contents: read-only), for one repository and one host, with the HTTPS URL.
+- **HTTPS token:** a GitLab project access token (role Reporter, scope `read_repository`) or a GitHub fine-grained token (Contents: read-only), for one repository and one host, with the HTTPS URL. For pull requests (below), the token needs write access: GitLab role Developer with `write_repository`; GitHub Contents and Pull requests read and write.
 - The clone form and the Check button refuse a credential that cannot work for the URL (a deploy key with an HTTPS URL, a token for another host). A credential used by a project cannot be deleted; delete it on the git host too.
 - Only the git containers that need it (check, clone, and the fetch before each job) get it: the dispatcher mounts that one file read-only at `/run/city-git/credential.json`. A token reaches git through a credential helper (`python -m city.projects.gittask credential`, configured by environment) that answers only for the token's host over HTTPS: it is never in a URL, an argument, an environment variable or `.git/config`. A deploy key is copied to a 0600 file on the container's tmpfs. Job containers never see a credential: workers do not push.
 - SSH host keys of github.com and gitlab.com are pinned (ed25519, checked against the published fingerprints): a changed key is refused. Other hosts in `git_hosts` are trusted on first use, within one container.
 
+### Pull requests
+
+The planner can have its work pushed and a pull request opened, but it never holds a key: the city pushes.
+
+- **Turn it on per project:** **Pull requests, Turn on** on the project's page (off by default). It needs the project's credential with write access: a deploy key with "write access" ticked, or a token that can push.
+- The planner calls `open_pull_request` (title, description, optional branch and source). The website's API queues a `push` git task; the dispatcher runs it:
+  1. when the project has build settings, the branch is exported and built first, with the shared install (below). A branch that does not build is never pushed;
+  2. a git container with the project's credential copies the branch into a bare repository in its `/tmp` (through `git fetch`, so nothing of `<project>/repo`'s config, which the planner can write, runs while the credential is mounted), then pushes it to `agentopolis/<branch>` on the project's URL from the database;
+  3. **GitLab:** push options open (or update) the merge request into the default branch. **GitHub:** a token opens the pull request through the REST API; a deploy key can only push, and the task returns the link that opens it in one click.
+- Never the default branch, never forced: a remote branch that moved is refused. One push per project at a time. The project's page lists the last pushes and their links.
+
 Job statuses: `ready`, `claimed` (a container runs it), `in_review` (a report is in), `accepted`, `failed` (no report: crash, time limit, out of memory), `cancelled`, `retry` (sent back, ready again), `split` (replaced by smaller jobs; jobs that waited for it wait for all of them), and `waiting_input` (questions for you, below).
+
+## Dependencies and build checks
+
+- **Installed once per lockfile:** for a project with preview settings and a `package.json` (not a workspace or Yarn Plug'n'Play), the install command runs once, in a container from `city-preview` (internet for the registry, no secret mounted, only a folder with `package.json` and the lockfiles), into `/srv/city/cache/deps/<project>/<key>/node_modules`. The key hashes the install command, the preview image and the manifest files: a job that changes none of them reuses the install. A half install is never used (it is renamed when it succeeded). The last `deps_keep` installs per project are kept; installs of deleted projects go within an hour.
+- **Mounted read-only** at `node_modules` in each job container (`/work/node_modules`), preview build and push build, with in-memory folders over the caches tools write there (`.cache`, `.vite`, `.vite-temp`, `.astro`). A preview build with the shared install runs without the internet. `.git/info/exclude` in each workspace lists `/node_modules/`, so it is never committed.
+- **Workers build their work:** both worker images carry Node.js and npm (copied from `node:24-trixie-slim`, as in `city-preview`). Codex gets the build command in its prompt ("## Build": run it, fix what your change broke, never install); Aider runs it after its edits (`--test-cmd`, `--auto-test`). The local model, which has no internet, builds too.
+- **A build check for each job:** a job that reaches review with commits gets its preview built (`build_on_review`). The job's page shows it under "Preview and build check"; the planner reads it in `get_report` (`build`: status, commit, the end of its log) and asks for another with `build_job`.
+- Measured on a Next.js 16 static site with 365 packages: the install takes about 100 s and 800 MB once; each build then takes 35 to 45 s, within the job's 1200 MB memory cap.
 
 ## The dispatcher
 
@@ -436,8 +465,18 @@ The planner is you working with Claude Code, in a tmux session in the `planner` 
   - The container refuses to start, and the session refuses to run Claude Code, if `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, a Bedrock, Vertex or Foundry switch, or an `apiKeyHelper` setting is present.
 - **Extra usage:** a Pro plan can be billed at API rates after its limits if "extra usage" is on in claude.ai, Settings, Usage. Only the account can turn it off: keep it off.
 - **Its rules:** `/etc/claude-code/CLAUDE.md` (read-only, from `images/planner/CLAUDE.md`) tells the planner to write small jobs with done criteria in batches, review reports, accept, retry or split, merge only accepted branches, and never pay. `/srv/city/projects/CLAUDE.md` holds your and the planner's notes: written once, never overwritten.
-- **City tools:** the city MCP server is the only MCP server Claude Code may load (`managed-mcp.json`). Its tools: `list_projects`, `create_project`, `clone_repo` (waits for your approval), `pause_project`, `add_jobs` (a batch of up to 50; `"#n"` in `depends_on` points at the n-th job of the batch), `list_jobs`, `get_report`, `get_handoff`, `accept`, `retry` (feedback required), `split`, `list_workers`. It calls the website's API at `/city/api/planner/*` with the token in `/srv/city/secrets/planner_token` (`Authorization: Bearer`). The planner cannot touch worker files, settings or the Paid lock.
+- **City tools:** the city MCP server is the only MCP server Claude Code may load (`managed-mcp.json`). Its tools: `list_projects`, `create_project`, `clone_repo` (waits for your approval), `pause_project`, `add_jobs` (a batch of up to 50; `"#n"` in `depends_on` points at the n-th job of the batch), `list_jobs`, `get_report`, `get_handoff`, `accept`, `retry` (feedback required), `split`, `list_workers`, `build_job`, `open_pull_request` (projects that allow it; it waits up to 10 minutes for the push), `get_task`, `list_reviews`. It calls the website's API at `/city/api/planner/*` with the token in `/srv/city/secrets/planner_token` (`Authorization: Bearer`). The planner cannot touch worker files, settings or the Paid lock.
 - **Files:** the container mounts `/srv/city/projects` (read-write, to review and merge in `<project>/repo`), its home volume, and the socket volume. Its network `egress` reaches Claude. The internal network `planner` reaches the website's API only. Claude Code's file tools are limited to `/srv/city/projects`.
+
+### Automatic reviews
+
+The planner reviews by itself: you do not have to open the Planner page when jobs come to review.
+
+- **The trigger:** every minute, the dispatcher looks for jobs in review whose build check is done. When one reached review since the last finished run, and the gap (`planner_review_minutes`, 30), the daily cap (`planner_reviews_per_day`, 16 in 24 hours) and a limit's reset allow it, it runs `python -m city.planner idle <planner_idle_minutes>` in the planner container (docker exec: the dispatcher already holds the Docker socket; the planner gets no new access).
+- **Your session first:** the run waits while your own tmux session had input or output in the last `planner_idle_minutes` (10), or while another run holds the lock.
+- **The run:** `python -m city.planner review` runs `claude -p` in `/srv/city/projects` with the city's prompt: review each job, accept and merge what meets its criteria and builds, retry with the build error, split, file one fix job, open a pull request when a goal is done, and write what needs you under "## For the admin" in `/srv/city/projects/CLAUDE.md`. It cannot ask anything, and the `ask` rules (`git push`, recursive `rm`, `git clean`) are refused in this mode. `--no-session-persistence`: `claude --continue` in your terminal never picks it up. Its transcript is kept in `~/reviews/<id>.jsonl` in the planner's home (the last 50).
+- **Limits:** it uses your Pro limits, never an API key (the same refusals as the session). A message such as "You've hit your session limit · resets 3:45pm" makes the next runs wait until that time; nothing switches to another path.
+- **The Planner page** lists the last runs: jobs, result (`done`, `failed`, `busy`, `limit` with its reset), turns and summary. `planner_auto_review = false` in `settings.toml` turns them off.
 
 How the terminal reaches you:
 - ttyd listens on a unix socket in the `planner-run` volume. It has no TCP port, so no container on a Docker network can reach it.
@@ -515,7 +554,7 @@ The adapter (`python -m city.adapters`, the entry point of every worker image) h
 
 Every adapter refuses to start when a key that would bill an API is set: `ANTHROPIC_API_KEY` for claude; `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` for codex.
 
-- **aider:** checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names.
+- **aider:** checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names. With the city's shared dependencies mounted, Aider runs the project's build command after its edits.
 - **codex:** writes the city's `config.toml` in the login volume on every start (`forced_login_method = "chatgpt"`, credentials in a file, no update check, no analytics, no saved transcripts), checks `codex login status` says "Logged in using ChatGPT" (an API-key login is refused), then runs `codex exec --ephemeral` with the job's prompt on stdin. Its last message becomes the report's summary.
 
 Codex sandbox (`[codex] sandbox` in the file): `container` (the default) runs Codex without its own sandbox, because that sandbox needs user namespaces that the city's hardened containers do not have; the job container is the sandbox. A job can then read the worker's ChatGPT login and reach the internet, so sign it in with an account made for the city, with no payment method. `codex` uses Codex's own `workspace-write` sandbox, for hosts that allow it.

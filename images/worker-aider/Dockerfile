@@ -2,6 +2,10 @@
 # adapter code (standard library only). Build context: the repo root.
 #   docker compose --profile workers build
 # Aider supports Python up to 3.12.
+# Node.js and npm, from the image the preview builds use (same version): jobs build a
+# site with the read-only node_modules the city mounts, without downloading anything.
+FROM node:24-trixie-slim AS node
+
 FROM python:3.12-slim
 
 ARG AIDER_VERSION=0.86.2
@@ -22,6 +26,13 @@ RUN unset PIP_UPLOADED_PRIOR_TO && python -m pip install "pip==26.2.2" \
  && python -m venv /opt/aider && /opt/aider/bin/pip install "pip==26.2.2"
 RUN if [ -n "$PIP_UPLOADED_PRIOR_TO" ]; then export PIP_UPLOADED_PRIOR_TO; else unset PIP_UPLOADED_PRIOR_TO; fi \
  && /opt/aider/bin/pip install "aider-chat==${AIDER_VERSION}"
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && node --version && npm --version
 
 COPY city/__init__.py /opt/city/city/__init__.py
 COPY city/adapters/ /opt/city/city/adapters/
