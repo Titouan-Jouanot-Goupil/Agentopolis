@@ -24,6 +24,8 @@ memory_reserve_mb = 500
 
 # Hosts the city may clone from (HTTPS or SSH).
 git_hosts = ["github.com", "gitlab.com"]
+# Saved git credentials for private repositories (Settings, Git credentials).
+# git_credentials_dir = "/srv/city/secrets/git"
 
 # Other public ports on this VM (besides 22, 80 and 443), so the tester's health
 # check does not report them.

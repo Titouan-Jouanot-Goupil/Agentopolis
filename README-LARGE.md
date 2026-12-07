@@ -19,7 +19,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you | Built |
 | 10 | First project | Not started |
 
-Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
+Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
 
@@ -103,6 +103,7 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/app` | This repo | |
 | `/srv/city/settings.toml` | Instance settings (base path, limits) | 640 |
 | `/srv/city/secrets/` | `db_password`, `session_key`, `status_deploy_key` | folder 700, files 640 (key 600) |
+| `/srv/city/secrets/git/` | Saved git credentials (Settings, Git credentials), one JSON file each | folder 2770, files 640 |
 | `/srv/city/workers/` | One TOML file per worker, read by the dispatcher, written by the Workers page | folder 770, files 660 |
 | `/srv/city/projects/<name>/repo` | The project's main clone; job branches are brought back here | 770 |
 | `/srv/city/projects/<name>/work/<job>` | The job's workspace: a full copy of `repo` on branch `job/<id>-<slug>` | |
@@ -194,6 +195,7 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `job_memory_mb` | 1200 | Memory cap of each job container (no swap) |
 | `memory_reserve_mb` | 500 | A job starts only if `job_memory_mb + memory_reserve_mb` MB are available on the VM |
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
+| `git_credentials_dir` | `/srv/city/secrets/git` | Saved git credentials of private repositories |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
 | `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
@@ -221,14 +223,24 @@ Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (de
 
 Projects page (`/city/projects`):
 
-- **Clone a repository:** paste an HTTPS or SSH URL; **Check** runs `git ls-remote` and shows the branches; **Clone** creates the project and clones it, with live progress. Only hosts in `git_hosts` are accepted; URLs with a user name or token, local paths, `file://`, `git://`, `ext::` and custom ports are refused. Only public repositories for now.
+- **Clone a repository:** paste an HTTPS or SSH URL; **Check** runs `git ls-remote` and shows the branches; **Clone** creates the project and clones it, with live progress. Only hosts in `git_hosts` are accepted; URLs with a user name or token, local paths, `file://`, `git://`, `ext::` and custom ports are refused. For a private repository, pick a saved **credential** (below); a project's page can change it later.
 - **Start an empty project:** a new repository with one empty commit on `main`.
 - Every project starts **paused**: press **Start** when jobs may run. **Pause** stops new claims, **Archive** hides it, **Delete** (type its name) removes its rows and its folder.
 - From the command line: `docker compose exec web city project clone <url> [--name N] [--branch B]`, `city project new <name>`, `city project list`.
 
 Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Accept** (a job in review met its done criteria: jobs that depend on it can start), **Retry** (with feedback) and **Cancel** are there. Cancel works on any job not accepted yet: it stops a running one and drops one in review or failed (a duplicate, an abandoned idea). Jobs are never deleted: a cancelled job keeps its history and stays under the `cancelled` filter, and Retry brings it back. Merging an accepted branch into the project is the planner's step, in `<project>/repo`.
 
-A clone the planner asks for (`clone_repo`) appears on the Projects page as `awaiting_approval`: nothing is downloaded until you press **Approve and clone** (or **Reject**) on its page.
+A clone the planner asks for (`clone_repo`) appears on the Projects page as `awaiting_approval`: nothing is downloaded until you press **Approve and clone** (or **Reject**) on its page. For a private repository, pick its credential on that page first.
+
+### Private repositories: git credentials
+
+Settings, **Git credentials** (`/city/settings#git`) keeps one JSON file per credential in `/srv/city/secrets/git` (folder 2770, files 640, never overwritten). A token or a private key is never shown again; only the website writes the folder, and the dispatcher reads it.
+
+- **Deploy key (recommended):** **Create key** makes an ed25519 key pair with `ssh-keygen`. The page shows the public half: add it to the repository's deploy keys (GitLab: Settings, Repository, Deploy keys; GitHub: Settings, Deploy keys) without write access, then clone with the SSH URL (`git@gitlab.com:you/repo.git`). Nothing secret passes through your browser.
+- **HTTPS token:** a GitLab project access token (role Reporter, scope `read_repository`) or a GitHub fine-grained token (Contents: read-only), for one repository and one host, with the HTTPS URL.
+- The clone form and the Check button refuse a credential that cannot work for the URL (a deploy key with an HTTPS URL, a token for another host). A credential used by a project cannot be deleted; delete it on the git host too.
+- Only the git containers that need it (check, clone, and the fetch before each job) get it: the dispatcher mounts that one file read-only at `/run/city-git/credential.json`. A token reaches git through a credential helper (`python -m city.projects.gittask credential`, configured by environment) that answers only for the token's host over HTTPS: it is never in a URL, an argument, an environment variable or `.git/config`. A deploy key is copied to a 0600 file on the container's tmpfs. Job containers never see a credential: workers do not push.
+- SSH host keys of github.com and gitlab.com are pinned (ed25519, checked against the published fingerprints): a changed key is refused. Other hosts in `git_hosts` are trusted on first use, within one container.
 
 Job statuses: `ready`, `claimed` (a container runs it), `in_review` (a report is in), `accepted`, `failed` (no report: crash, time limit, out of memory), `cancelled`, `retry` (sent back, ready again), `split` (replaced by smaller jobs; jobs that waited for it wait for all of them), and `waiting_input` (questions for you, below).
 
@@ -589,6 +601,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_phase8.py`: drill jobs (steps, a fault fired once, a lost network), drill worker files, the schedule, the tester's settings, the reboot check, health findings (disk, memory, restarts, open ports), header and cookie findings, every route listed for the session check, scanner reports (ZAP alerts outside the city's path ignored), hardened scanner containers, the code review (open routes, shell calls), the restore comparison, the GitHub block, and a patch run waiting for the tester.
 - `test_phase8_pg.py`: test runs, findings (new, resolved, reported once, open again), the task queue shared by the security service and the tester, drill jobs while the tester holds the queue (a fake quota moves the job to the other drill worker, an OOM sends it back to ready), a worker that loses its network, the Tests panel and its buttons, and every route refusing a stranger.
 - `test_phase9.py`: the live sampler (rates, CPU, memory, traffic, a removed service kept as missing, minute averages), the City page's colours and words, a stale snapshot, quiet time, the banner, the circle, charts, the task graph, diff colours, signed preview links, copying only regular files, the output folder kept inside the copy, the framework guess, the diff and export git operations, questions in the API, the owner's answers in the prompt, one incident report per outage, and the adapter code check of worker images (the `version` mode, its verdicts).
+- `test_git_credentials.py` and `test_git_credentials_pg.py`: saved credentials (mode 640, never overwritten or listed), the URL fit, the credential helper through real `git credential fill`, the deploy key file and pinned host keys, the Settings page, the clone form, the project page, and the dispatcher mounting one credential read-only.
 - `test_phase9_pg.py`: the new tables (the unlogged live state, minutes, `status_since`, questions, diffs, previews), a run that saves its diff, gets the answers and waits while the city is paused, a preview built and pruned, restart tasks, a worker whose image has old adapter code kept from jobs until it is rebuilt, and the City page, banner, Pause, service pages and Restart, answers, preview settings and the task graph, and previews served sandboxed by a signed link.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 
@@ -615,6 +628,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - A project stays on "Cloning" with "waiting for the dispatcher": `docker compose ps dispatcher` and `docker compose logs dispatcher`.
 - The Planner page says "The planner is not running": `docker compose up -d --build planner`, then `docker compose logs planner`. "refusing to start, this could bill an API" names the variable or setting to remove.
 - `bind source path does not exist: /srv/city/secrets/planner_token`: run `./ops/make-secrets.sh` (phase 4 added that secret).
+- `bind source path does not exist: /srv/city/secrets/git`: run `./ops/make-secrets.sh` (git credentials added that folder).
 - The planner's tools answer "a valid planner token is required": the token changed; `docker compose restart web planner`.
 - A worker is "Sleeping until …": it hit its quota (its page shows the message's time or the back-off). Its jobs went back to Ready for the other workers. Nothing to do: it wakes by itself. A passing Test wakes it early.
 - A job is back in Ready with "killed" after a container was stopped by hand or by the host: it runs again by itself. A job that keeps getting killed (3 times in a row) fails: check `docker compose logs dispatcher` and the VM's memory (Status page).

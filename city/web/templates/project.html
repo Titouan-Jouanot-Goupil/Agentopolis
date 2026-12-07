@@ -6,6 +6,17 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <dl class="facts">
   <dt>Source</dt><dd>{{ project.repo_url or "empty project" }}</dd>
+  {% if project.repo_url %}<dt>Credential</dt><dd>
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/credential" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select name="credential" aria-label="Git credential">
+        <option value="">None: a public repository</option>
+        {% for c in credentials %}<option value="{{ c.name }}"{% if project.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ "deploy key" if c.kind == "ssh" else "token for " ~ c.host }})</option>{% endfor %}
+        {% if project.credential and project.credential not in credentials | map(attribute="name") | list %}<option value="{{ project.credential }}" selected>{{ project.credential }} (missing)</option>{% endif %}
+      </select>
+      <button type="submit" class="secondary">Save</button>
+    </form>
+    <span class="muted small">Used to clone and fetch. Add one in <a href="{{ base_path }}/settings#git">Settings, Git credentials</a>.</span></dd>{% endif %}
   <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
   <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
 </dl>

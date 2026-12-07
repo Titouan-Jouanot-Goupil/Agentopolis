@@ -30,7 +30,13 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="url">Git URL</label>
       <input id="url" name="url" value="{{ form.url or '' }}" placeholder="https://github.com/you/site.git" required maxlength="300">
-      <p class="muted">HTTPS or SSH, on {{ hosts | join(", ") }}. Public repositories only for now: saved credentials arrive later.</p>
+      <p class="muted">HTTPS or SSH, on {{ hosts | join(", ") }}.</p>
+      <label for="ccred">Credential <span class="muted">(for a private repository)</span></label>
+      <select id="ccred" name="credential">
+        <option value="">None: a public repository</option>
+        {% for c in credentials %}<option value="{{ c.name }}"{% if form.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ "deploy key: SSH URL" if c.kind == "ssh" else "token for " ~ c.host ~ ": HTTPS URL" }})</option>{% endfor %}
+      </select>
+      <p class="muted small">{% if credentials %}A deploy key needs the SSH URL (<code>git@gitlab.com:you/repo.git</code>), a token the HTTPS one. {% endif %}Add one in <a href="{{ base_path }}/settings#git">Settings, Git credentials</a>.</p>
       <label for="cname">Name <span class="muted">(optional, taken from the URL)</span></label>
       <input id="cname" name="name" value="{{ form.name or '' }}" maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}">
       <div class="row">

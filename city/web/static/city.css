@@ -58,6 +58,8 @@ ul.plain li { padding: .25rem 0; }
 .text { white-space: pre-wrap; }
 pre.log { background: #10131a; color: #d8dde8; padding: .8rem 1rem; border-radius: 8px; overflow: auto; max-height: 32rem; font-size: .8rem; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
 pre.log.short { max-height: 12rem; }
+pre.copyable { user-select: all; }
+tr.highlight td { background: rgba(80, 140, 255, .12); }
 .badge { display: inline-block; white-space: nowrap; padding: .05rem .5rem; border-radius: 999px; font-size: .8rem; background: rgb(127 127 127 / .18); }
 .badge.active, .badge.accepted, .badge.in_review { background: rgb(46 160 67 / .2); }
 .badge.claimed, .badge.ready, .badge.retry { background: rgb(47 111 222 / .18); }

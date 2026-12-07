@@ -10,6 +10,8 @@ from fastapi.responses import HTMLResponse, Response
 
 import re
 
+from city.projects import credentials
+from city.projects.credentials import CredentialError
 from city.projects.urls import UrlError, check_name, parse_git_url
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
@@ -24,11 +26,27 @@ def _records(request: Request):
     return request.app.state.records
 
 
+def _credentials(request: Request) -> list[dict]:
+    return [c for c in credentials.list_all(request.app.state.settings.git_credentials_dir)
+            if c["kind"] in credentials.KINDS]
+
+
+def _credential_for(request: Request, form, url) -> str | None:
+    """The saved credential picked in the form, checked against the URL; None for none."""
+    name = str(form.get("credential", "") or "").strip()
+    if not name:
+        return None
+    if url is None:
+        raise CredentialError("an empty project needs no credential")
+    credentials.check_fits(request.app.state.settings.git_credentials_dir, name, url.scheme, url.host)
+    return name
+
+
 async def _projects_page(request: Request, session, *, error: str | None = None, form: dict | None = None,
                          status: int = 200) -> HTMLResponse:
     projects = await _records(request).project_list()
     return render(request, "projects.html", session, status=status, projects=projects, error=error,
-                  form=form or {}, hosts=request.app.state.settings.git_hosts)
+                  form=form or {}, hosts=request.app.state.settings.git_hosts, credentials=_credentials(request))
 
 
 @router.get("/projects", response_class=HTMLResponse)
@@ -44,9 +62,10 @@ async def project_check(request: Request) -> Response:
     form = await checked_form(request, session)
     try:
         url = parse_git_url(str(form.get("url", "")), request.app.state.settings.git_hosts)
-    except UrlError as exc:
+        credential = _credential_for(request, form, url)
+    except (UrlError, CredentialError) as exc:
         return render(request, "partials/task.html", session, task=None, error=str(exc))
-    task_id = await _records(request).task_create("check", {"url": url.url})
+    task_id = await _records(request).task_create("check", {"url": url.url, "credential": credential})
     task = await _records(request).task_get(task_id)
     return render(request, "partials/task.html", session, task=task, suggested=url.suggested_name)
 
@@ -67,13 +86,16 @@ async def project_create(request: Request) -> Response:
     settings = request.app.state.settings
     records = _records(request)
     raw_url = str(form.get("url", "")).strip()
-    values = {"url": raw_url, "name": str(form.get("name", "")).strip()}
+    values = {"url": raw_url, "name": str(form.get("name", "")).strip(),
+              "credential": str(form.get("credential", "") or "").strip()}
     try:
         url = parse_git_url(raw_url, settings.git_hosts) if raw_url else None
         name = check_name(values["name"] or (url.suggested_name if url else ""))
-    except UrlError as exc:
+        credential = _credential_for(request, form, url)
+    except (UrlError, CredentialError) as exc:
         return await _projects_page(request, session, error=str(exc), form=values, status=400)
-    project_id = await records.project_create(name, f"{settings.projects_dir}/{name}", url.url if url else None)
+    project_id = await records.project_create(name, f"{settings.projects_dir}/{name}", url.url if url else None,
+                                              credential=credential)
     if project_id is None:
         return await _projects_page(request, session, error=f"a project named {name} already exists",
                                     form=values, status=409)
@@ -98,7 +120,8 @@ async def project_page(request: Request, project_id: int) -> Response:
         suggested = task["result"].get("preview") or {}
     return render(request, "project.html", session, project=project, jobs=jobs, task=task,
                   capabilities=CAPABILITIES, error=request.query_params.get("error"),
-                  graph=citymap.task_graph(await records.job_graph(project_id)), suggested=suggested)
+                  graph=citymap.task_graph(await records.job_graph(project_id)), suggested=suggested,
+                  credentials=_credentials(request))
 
 
 @router.get("/projects/{project_id}/repo", response_class=HTMLResponse)
@@ -160,6 +183,14 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         await records.project_delete(project_id)
         await records.task_create("delete", {"name": project["name"]})
         return go(request, "/projects")
+    elif action == "credential":
+        if not project["repo_url"]:
+            return back("An empty project needs no credential.")
+        try:
+            url = parse_git_url(project["repo_url"], request.app.state.settings.git_hosts)
+            await records.project_set_credential(project_id, _credential_for(request, form, url))
+        except (UrlError, CredentialError) as exc:
+            return back(str(exc))
     elif action == "jobs":
         return await _job_create(request, session, form, project)
     elif action == "preview":

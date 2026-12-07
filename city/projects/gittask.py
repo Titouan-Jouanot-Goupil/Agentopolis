@@ -7,6 +7,11 @@ no capabilities, and has network access only for check, clone and fetch. Hooks
 are off in every repository. Progress goes to stderr; the last stdout line is
 "CITY-RESULT <json>" on success or "CITY-ERROR <message>" on failure.
 
+A private repository's credential is mounted read-only at $CITY_GIT_CREDENTIAL (see
+city/projects/credentials.py). A token reaches git through a credential helper (this
+module, "credential get"), for its own host only; a deploy key is copied to a private
+file in /tmp. The SSH host keys of github.com and gitlab.com are pinned.
+
 Operations:
   check    git ls-remote: the branches and the default branch of a URL
   clone    clone a URL into <project>/repo
@@ -37,8 +42,47 @@ MAX_FILES = 300
 MAX_DIFF = 400_000           # characters of a job's diff kept for its page
 
 
+# Published ed25519 host keys (checked against the fingerprints GitHub and GitLab publish).
+# Other allowed hosts are trusted on first use, within one container.
+KNOWN_HOSTS = {
+    "github.com": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+    "gitlab.com": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf",
+}
+TMP = Path(os.environ.get("CITY_GIT_TMP", "/tmp"))
+CREDENTIAL_ENV = "CITY_GIT_CREDENTIAL"
+
+
 class TaskError(Exception):
     pass
+
+
+def load_credential() -> dict | None:
+    path = os.environ.get(CREDENTIAL_ENV)
+    if not path:
+        return None
+    from city.projects.credentials import CredentialError, load
+    try:
+        return load(path)
+    except (CredentialError, OSError) as exc:
+        raise TaskError(f"the git credential cannot be read: {exc}") from None
+
+
+def ssh_command() -> str:
+    """ssh for git: pinned host keys, and the deploy key when there is one."""
+    known = TMP / "city-known-hosts"
+    if not known.exists():
+        known.write_text("".join(f"{h} {k}\n" for h, k in KNOWN_HOSTS.items()))
+    cmd = (f"ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={known}"
+           " -o ConnectTimeout=20")
+    cred = load_credential()
+    if cred and cred["kind"] == "ssh":
+        key = TMP / "city-git-key"
+        if not key.exists():
+            fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(str(cred.get("private_key", "")).rstrip("\n") + "\n")
+        cmd += f" -i {key} -o IdentitiesOnly=yes -o IdentityAgent=none"
+    return cmd
 
 
 def git_env(network: bool) -> dict:
@@ -55,7 +99,37 @@ def git_env(network: bool) -> dict:
                            " -o UserKnownHostsFile=/tmp/known_hosts -o ConnectTimeout=20",
         "GIT_ALLOW_PROTOCOL": "https:ssh" if network else "file",
     }
+    if network:
+        env["GIT_SSH_COMMAND"] = ssh_command()
+        cred = load_credential()
+        if cred and cred["kind"] == "token":
+            # Only this helper answers, and only for the token's own host.
+            env.update({CREDENTIAL_ENV: os.environ[CREDENTIAL_ENV], "GIT_CONFIG_COUNT": "2",
+                        "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+                        "GIT_CONFIG_KEY_1": "credential.helper",
+                        "GIT_CONFIG_VALUE_1": f"!{sys.executable} -m city.projects.gittask credential"})
+            if os.environ.get("PYTHONPATH"):
+                env["PYTHONPATH"] = os.environ["PYTHONPATH"]
     return env
+
+
+def credential_helper(action: str, stdin=None) -> int:
+    """git's credential helper protocol: answer "get" for the token's host over HTTPS."""
+    if action != "get":
+        return 0                          # store and erase: nothing is ever written
+    fields = {}
+    for line in (stdin or sys.stdin).read(10_000).splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            fields[key] = value
+    try:
+        cred = load_credential()
+    except TaskError:
+        return 0
+    if (cred and cred["kind"] == "token" and fields.get("protocol") == "https"
+            and fields.get("host", "").lower() == str(cred.get("host", "")).lower()):
+        sys.stdout.write(f"username={cred['username']}\npassword={cred['token']}\n")
+    return 0
 
 
 def git(*args: str, cwd: str | None = None, network: bool = False, timeout: int = 600,
@@ -362,6 +436,8 @@ def run(spec: dict) -> dict:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["credential"]:
+        return credential_helper(sys.argv[2] if len(sys.argv) > 2 else "")
     os.umask(0o007)  # group-writable: the city user on the host shares group 0 with the containers
     try:
         spec = json.loads(os.environ.get("CITY_TASK", "{}"))

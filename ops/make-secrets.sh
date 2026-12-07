@@ -55,6 +55,8 @@ mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/
 mkdir -p "$CITY/tester" && chmod 2770 "$CITY/tester"
 # Built previews of jobs: written by the dispatcher, read by the website.
 mkdir -p "$CITY/previews" && chmod 2770 "$CITY/previews"
+# Saved git credentials (Settings, Git credentials): written by the website, files 640.
+mkdir -p "$CITY/secrets/git" && chmod 2770 "$CITY/secrets/git"
 
 # The rootless Docker socket must belong to the city's own group, which is group 0
 # inside containers: the dispatcher (user 10001, group 0) can then use it. By

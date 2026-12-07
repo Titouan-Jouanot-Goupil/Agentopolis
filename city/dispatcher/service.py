@@ -68,6 +68,7 @@ from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler,
 from city.dispatcher.previews import remove_preview, run_preview
 from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
+from city.projects import credentials
 from city.records import CHANNEL, Records
 from city.workers.files import cap_status, file_status, scan
 
@@ -81,6 +82,7 @@ MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600}
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
+CREDENTIAL_TARGET = "/run/city-git/credential.json"   # where a git container finds its credential
 ADAPTER_CODE = code_hash()          # the city's adapter code: a worker image must carry the same
 PROBE_SECONDS = 60                  # the adapter code check of an image (python -m city.adapters version)
 PROBE_RETRY_SECONDS = 600           # a check that could not tell is tried again after this long
@@ -712,7 +714,7 @@ class Dispatcher:
         ok, res, out = await self.git("prepare", {
             "job_id": job_id, "branch": branch, "default_branch": project["default_branch"] or "main",
             "dependencies": await self.records.job_branches(job.get("depends_on") or []),
-        }, pdir, network=bool(project["repo_url"]))
+        }, pdir, network=bool(project["repo_url"]), credential=project.get("credential"))
         if not ok:
             await self.records.job_finish(job_id, "failed", error=f"could not prepare the workspace: {res}")
             return
@@ -1239,18 +1241,29 @@ class Dispatcher:
     # ----- git tasks -----
 
     async def git(self, op: str, spec: dict, pdir: Path | None, *, network: bool,
-                  on_progress=None) -> tuple[bool, dict | str, str]:
-        """Run one git operation in a short-lived container. Returns (ok, result or error, progress)."""
+                  on_progress=None, credential: str | None = None) -> tuple[bool, dict | str, str]:
+        """Run one git operation in a short-lived container. Returns (ok, result or error, progress).
+        A credential (a saved one's name) is mounted read-only, alone, for a private repository."""
         task = {"op": op, **spec}
         mounts = []
+        env = {"CITY_TASK": json.dumps(task), "HOME": "/tmp", "CITY_PROJECTS_DIR": str(self.projects_root)}
+        if credential and network:
+            try:
+                cred_path = credentials.path_of(self.settings.git_credentials_dir, credential)
+            except credentials.CredentialError:
+                return False, (f"the git credential {credential!r} is gone: pick another one on the project's page"
+                               " (Settings, Git credentials)"), ""
+            mounts.append(Mount(str(cred_path), CREDENTIAL_TARGET, read_only=True))
+            env["CITY_GIT_CREDENTIAL"] = CREDENTIAL_TARGET
         if pdir is not None:
             pdir.mkdir(mode=0o770, exist_ok=True)
             task["project_dir"] = str(pdir)
+            env["CITY_TASK"] = json.dumps(task)
             mounts.append(Mount(str(pdir), str(pdir)))
         rs = RunSpec(
             image=self.settings.git_image,
             cmd=["python", "-m", "city.projects.gittask"],
-            env={"CITY_TASK": json.dumps(task), "HOME": "/tmp", "CITY_PROJECTS_DIR": str(self.projects_root)},
+            env=env,
             mounts=mounts,
             network=self.net("egress") if network else "none",
             memory_mb=512,
@@ -1326,7 +1339,7 @@ class Dispatcher:
 
         if kind == "check":
             ok, res, out = await self.git("check", {"url": args.get("url", ""), "allowed_hosts": hosts}, None,
-                                          network=True)
+                                          network=True, credential=args.get("credential"))
             await self.records.task_finish(tid, ok, out, res if ok else None, None if ok else str(res))
             return
 
@@ -1343,7 +1356,7 @@ class Dispatcher:
         if kind == "clone":
             ok, res, out = await self.git("clone", {"url": project["repo_url"], "allowed_hosts": hosts,
                                                     "branch": args.get("branch")},
-                                          pdir, network=True, on_progress=progress)
+                                          pdir, network=True, on_progress=progress, credential=project.get("credential"))
         else:
             ok, res, out = await self.git("init", {"branch": args.get("branch") or "main"}, pdir, network=False)
         await self.records.task_finish(tid, ok, out, res if ok else None, None if ok else str(res))

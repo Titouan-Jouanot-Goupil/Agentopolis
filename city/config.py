@@ -53,6 +53,7 @@ class Settings:
     workers_dir: str = "/srv/city/workers"
     compose_project: str = "city"           # prefix of the Docker networks: city_egress, city_models
     git_image: str = "city-app:latest"      # image of the short-lived git containers
+    git_credentials_dir: str = "/srv/city/secrets/git"   # saved git credentials (Settings, Git credentials)
     job_memory_mb: int = 1200               # memory cap of each job container
     memory_reserve_mb: int = 500            # a job starts only if this much is left after its cap
     # Phase 4: the planner's ttyd socket, in the volume shared by planner and web.

@@ -40,6 +40,55 @@
   {% endif %}
 </section>
 
+<section class="panel" id="git">
+  <h2>Git credentials</h2>
+  <p class="muted small">For private repositories. Saved in <code>/srv/city/secrets/git</code>; a token or a private key is never shown again. Pick one when you clone, or on a project's page. Give each one only what the city needs: reading the repository.</p>
+  {% if credentials %}
+  <table class="stack">
+    <thead><tr><th>Name</th><th>Kind</th><th>Details</th><th>Used by</th><th></th></tr></thead>
+    <tbody>{% for c in credentials %}
+      <tr{% if shown == c.name %} class="highlight"{% endif %}><td class="lead"><strong>{{ c.name }}</strong></td>
+        <td data-label="Kind">{{ {"ssh": "SSH deploy key", "token": "HTTPS token"}.get(c.kind, c.kind) }}</td>
+        <td data-label="Details">{% if c.kind == "ssh" %}
+          <p class="small">Public key: add it to the repository's deploy keys (GitLab: Settings, Repository, Deploy keys; GitHub: Settings, Deploy keys), without write access. Then clone with the SSH URL, <code>git@host:owner/repo.git</code>.</p>
+          <pre class="log short copyable">{{ c.public_key }}</pre>
+        {% elif c.kind == "token" %}{{ c.username }} on {{ c.host }}{% else %}<span class="error">unreadable file</span>{% endif %}
+        {% if c.created_at %}<br><span class="muted small">added {{ c.created_at }}{% if c.created_by %} by {{ c.created_by }}{% endif %}</span>{% endif %}</td>
+        <td data-label="Used by">{{ c.projects | join(", ") if c.projects else "no project" }}</td>
+        <td>{% if not c.projects %}<form method="post" action="{{ base_path }}/settings/git-delete" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ c.name }}">
+          <button type="submit" class="secondary">Delete</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}
+  <p class="muted">No saved credential: only public repositories can be cloned.</p>
+  {% endif %}
+  <div class="cols">
+    <form method="post" action="{{ base_path }}/settings/git-key">
+      <h3>Create a deploy key (recommended)</h3>
+      <p class="muted small">The city makes an SSH key pair and keeps the private half. You paste only the public half into the repository.</p>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="kname">Name</label>
+      <input id="kname" name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="my-site">
+      <button type="submit">Create key</button>
+    </form>
+    <form method="post" action="{{ base_path }}/settings/git-token" autocomplete="off">
+      <h3>Save an HTTPS token</h3>
+      <p class="muted small">A GitLab project access token (role Reporter, scope <code>read_repository</code>) or a GitHub fine-grained token (Contents: read-only) for this repository only.</p>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="tname">Name</label>
+      <input id="tname" name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="my-site-token">
+      <label for="thost">Host</label>
+      <select id="thost" name="host">{% for h in s.git_hosts %}<option>{{ h }}</option>{% endfor %}</select>
+      <label for="tuser">User name</label>
+      <input id="tuser" name="username" required maxlength="100" placeholder="oauth2">
+      <label for="ttoken">Token</label>
+      <input id="ttoken" name="token" type="password" required maxlength="500" autocomplete="new-password">
+      <button type="submit">Save token</button>
+    </form>
+  </div>
+</section>
+
 <section class="panel">
   <h2>From <code>/srv/city/settings.toml</code></h2>
   <p class="muted small">Read-only here: no container can write that file. Edit it on the VM, then <code>docker compose restart web dispatcher</code>.</p>

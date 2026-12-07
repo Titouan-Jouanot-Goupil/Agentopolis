@@ -61,6 +61,8 @@ services:
       - {type: volume, source: planner-run, target: /run/planner, read_only: true}
       # Built previews of jobs (written by the dispatcher), served behind the login.
       - {type: bind, source: /srv/city/previews, target: /srv/city/previews, read_only: true, bind: {create_host_path: false}}
+      # Saved git credentials: the Settings page writes them (files 640, never shown again).
+      - {type: bind, source: /srv/city/secrets/git, target: /srv/city/secrets/git, bind: {create_host_path: false}}
     depends_on: {db: {condition: service_healthy}}
     secrets: [db_password, session_key, planner_token]
     networks: [internal, front, planner]
@@ -89,6 +91,8 @@ services:
       - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/previews, target: /srv/city/previews, bind: {create_host_path: false}}
+      # Saved git credentials: one is mounted, read-only, into the git container that needs it.
+      - {type: bind, source: /srv/city/secrets/git, target: /srv/city/secrets/git, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
     depends_on:
       db: {condition: service_healthy}

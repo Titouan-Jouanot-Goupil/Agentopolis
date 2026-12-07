@@ -66,15 +66,28 @@ class Records:
     # ---------- projects ----------
 
     async def project_create(self, name: str, path: str, repo_url: str | None,
-                             status: str = "paused", requested_by: str | None = None) -> int | None:
+                             status: str = "paused", requested_by: str | None = None,
+                             credential: str | None = None) -> int | None:
         """status 'awaiting_approval' is a clone the planner asked for: no git work
         happens until an admin approves it on the Projects page."""
         row = await self._one(
-            "INSERT INTO projects (name, path, repo_url, status, requested_by) VALUES (%s, %s, %s, %s, %s)"
-            " ON CONFLICT (name) DO NOTHING RETURNING id",
-            (name, path, repo_url, status, requested_by),
+            "INSERT INTO projects (name, path, repo_url, status, requested_by, credential)"
+            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (name) DO NOTHING RETURNING id",
+            (name, path, repo_url, status, requested_by, credential),
         )
         return row["id"] if row else None
+
+    async def project_set_credential(self, project_id: int, credential: str | None) -> None:
+        await self._exec("UPDATE projects SET credential = %s, updated_at = now() WHERE id = %s",
+                         (credential, project_id))
+
+    async def credential_users(self) -> dict[str, list[str]]:
+        """{credential name: [project names]}"""
+        rows = await self._all("SELECT name, credential FROM projects WHERE credential IS NOT NULL ORDER BY name")
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            out.setdefault(r["credential"], []).append(r["name"])
+        return out
 
     async def project_approve(self, project_id: int) -> bool:
         """An admin approves the planner's clone request: the clone starts, the project stays paused."""
