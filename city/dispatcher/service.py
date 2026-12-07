@@ -21,9 +21,15 @@ When a run ends:
   its step): back to ready with one more handoff and the same attempt. Handed off
   more than MAX_HANDOFFS times (quota or not), the job waits in review instead,
   for the planner to split it;
-- killed from outside (exit 137 or 143, no report): back to ready, the same
-  workspace, unless it was the third time in a row;
-- a time limit, out of memory or any other exit without a report: failed.
+- a report with outcome "unreachable" (the worker lost its network): the worker
+  sleeps UNREACHABLE_SLEEP, then a test request decides; the job, its work
+  committed, goes back to ready for any worker (never counted against its cap);
+- killed from outside (exit 137 or 143, no report), or stopped by its memory
+  cap (only that container stops): back to ready, the same workspace, unless
+  it was the third time in a row;
+- a time limit or any other exit without a report: failed.
+While the tester holds the queue (claims paused for "testing": an attack scan
+or the crash drills), only drill jobs start; running jobs go on.
 After a restart, recover() removes leftover containers and returns claimed jobs
 to ready.
 
@@ -43,8 +49,10 @@ import secrets
 import shutil
 import stat
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import httpx
 
 from city.adapters.common import strip_ansi
 from city.config import Settings
@@ -67,6 +75,7 @@ WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 WAKE_CHECK = "dispatcher: wake-up check"      # requested_by of the test sent after a quota back-off
 KILLED_CODES = (137, 143)                       # SIGKILL, SIGTERM: stopped from outside
 MAX_INTERRUPTIONS = 3                           # killed that many times in a row: failed
+UNREACHABLE_SLEEP = 300                         # seconds a worker that lost its network sleeps before a test
 WATCH_SECONDS = 15                              # a running job: lease, log tail and stop request this often
 MAX_HANDOFFS = 5                                # handed off more often: back to the planner, to split it
 STOP_WHEN = ("disabled", "removed", "locked")   # a running job's worker in one of these: finish the step, hand off
@@ -212,6 +221,10 @@ def clean_report(raw: bytes | None) -> dict | None:
         out["resets_at"] = reset.isoformat(timespec="seconds") if reset else None
         if isinstance(data.get("quota_message"), str):
             out["quota_message"] = data["quota_message"][:500]
+    if data.get("unreachable") is True:
+        out["unreachable"] = True
+        if isinstance(data.get("unreachable_message"), str):
+            out["unreachable_message"] = data["unreachable_message"][:300]
     return out
 
 
@@ -412,12 +425,16 @@ class Dispatcher:
 
     async def start_jobs(self) -> None:
         paused = await self.records.claims_paused()
+        only: set[str] | None = None
         if paused:
             if "claims" not in self._warned:
                 log.info("job claims paused (%s, by %s)", paused.get("reason"), paused.get("by"))
                 self._warned.add("claims")
-            return
-        self._warned.discard("claims")
+            if paused.get("reason") != "testing":
+                return
+            only = {"drill"}                     # the tester's drills run while it holds the queue
+        else:
+            self._warned.discard("claims")
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
@@ -437,7 +454,10 @@ class Dispatcher:
                     break
                 if not self.memory_ok():
                     return
-                job = await self.records.job_claim(w["id"], list(w["capabilities"]))
+                caps = [c for c in w["capabilities"] if only is None or c in only]
+                if not caps:
+                    break
+                job = await self.records.job_claim(w["id"], caps)
                 if not job:
                     break
                 log.info("job %s claimed by %s", job["id"], w["slug"])
@@ -510,6 +530,9 @@ class Dispatcher:
         except Exception as exc:  # noqa: BLE001
             if self.stopping:          # not the job's fault: leave it claimed for recover()
                 log.info("job %s: interrupted by the dispatcher's stop (%s)", job_id, type(exc).__name__)
+                return
+            if isinstance(exc, httpx.TransportError):
+                await self.docker_unreachable(job_id, worker, exc)
                 return
             log.exception("job %s: dispatcher error", job_id)
             await self.records.job_finish(job_id, "failed", error=f"dispatcher error: {type(exc).__name__}: {exc}"[:2000])
@@ -619,6 +642,9 @@ class Dispatcher:
         if report is not None and report.get("outcome") == "handoff" and not timed_out:
             await self.handed_off(job_id, worker, report, log_tail, verified, code)
             return
+        if report is not None and report.get("outcome") == "unreachable" and not timed_out:
+            await self.unreachable(job_id, worker, report, log_tail, verified)
+            return
         if report is not None and not timed_out:
             await self.records.worker_quota_ok(worker["id"])
             report.update({"exit_code": code, "oom_killed": oom, "verified": verified})
@@ -629,13 +655,11 @@ class Dispatcher:
             })
             log.info("job %s: report written (%s), in review", job_id, report.get("outcome"))
             return
-        if report is None and not timed_out and not oom and code in KILLED_CODES:
-            await self.job_killed(job_id, worker, code, log_tail)
+        if report is None and not timed_out and (oom or code in KILLED_CODES):
+            await self.job_killed(job_id, worker, code, log_tail, oom=oom)
             return
         if timed_out:
             error = f"stopped after its {minutes}-minute time limit"
-        elif oom:
-            error = f"the container ran out of memory ({self.settings.job_memory_mb} MB) and wrote no report"
         else:
             error = f"the container exited with code {code} without writing a report"
         await self.records.job_finish(job_id, "failed", report={"verified": verified} if verified else None,
@@ -693,21 +717,67 @@ class Dispatcher:
         log.info("job %s: %s handed it off (%s, handoff written by the %s); the job is %s", job_id, worker["slug"],
                  report.get("handoff_reason"), report.get("handoff_by"), status)
 
-    async def job_killed(self, job_id: int, worker: dict, code: int, log_tail: str) -> None:
-        """Stopped from outside (docker kill, the host's OOM killer, a daemon restart):
-        the job is not at fault, so it runs again in the same workspace."""
+    async def job_killed(self, job_id: int, worker: dict, code: int, log_tail: str, *, oom: bool = False) -> None:
+        """Stopped from outside (docker kill, the host's OOM killer, a daemon restart),
+        or by its own memory cap (only that container stops): it runs again in the
+        same workspace, from its last commit, unless that happened MAX_INTERRUPTIONS
+        times in a row."""
+        mb = self.settings.job_memory_mb
+        how = f"hit its memory cap ({mb} MB)" if oom else f"was stopped from outside (exit {code})"
         status = await self.records.job_interrupted(
             job_id,
-            f"its container was stopped from outside (exit {code}) before it wrote a report: back to ready",
-            f"its container was stopped from outside {MAX_INTERRUPTIONS} times in a row (last exit {code})",
-            MAX_INTERRUPTIONS, log_tail)
+            f"its container {how} before it wrote a report: back to ready",
+            f"its container {'hit its memory cap' if oom else 'was stopped from outside'} {MAX_INTERRUPTIONS} times"
+            f" in a row ({how})",
+            MAX_INTERRUPTIONS, log_tail, pause_reason="oom" if oom else "killed")
+        reason = "oom" if oom else "killed"
         if status == "ready":
-            await self.records.event(job_id, worker["id"], "requeued", {"reason": "killed", "exit_code": code})
-            log.info("job %s: container killed (exit %s), back to ready", job_id, code)
+            await self.records.event(job_id, worker["id"], "requeued", {"reason": reason, "exit_code": code})
+            log.info("job %s: container %s, back to ready", job_id, how)
         elif status == "failed":
             await self.records.event(job_id, worker["id"], "failed", {
-                "error": f"killed {MAX_INTERRUPTIONS} times in a row", "exit_code": code})
-            log.info("job %s failed: its container was killed %s times in a row", job_id, MAX_INTERRUPTIONS)
+                "error": f"{reason} {MAX_INTERRUPTIONS} times in a row", "exit_code": code})
+            log.info("job %s failed: its container %s %s times in a row", job_id, how, MAX_INTERRUPTIONS)
+
+    async def docker_unreachable(self, job_id: int, worker: dict, exc: Exception) -> None:
+        """The Docker daemon did not answer in time (busy, or restarting): not the
+        job's fault. Once no container of the job is left running, it goes back to
+        ready, counted like a kill (three in a row fail it). If even that cannot be
+        checked, the job stays claimed and its lease expiry brings it back."""
+        why = f"{type(exc).__name__}: {exc}".strip(": ")[:200]
+        try:
+            for c in await self.docker.list(f"city.job={job_id}"):
+                await self.docker.remove(c["Id"])
+        except Exception as again:  # noqa: BLE001
+            log.warning("job %s: Docker did not answer (%s), nor when asked to clean up (%s): the job waits for "
+                        "its lease to expire", job_id, why, type(again).__name__)
+            return
+        status = await self.records.job_interrupted(
+            job_id, f"the Docker daemon did not answer in time ({why}): back to ready",
+            f"the Docker daemon did not answer in time {MAX_INTERRUPTIONS} times in a row ({why})",
+            MAX_INTERRUPTIONS, pause_reason="docker")
+        await self.records.event(job_id, worker["id"], "requeued" if status == "ready" else "failed",
+                                 {"reason": "docker", "error": why})
+        log.warning("job %s: the Docker daemon did not answer in time (%s); the job is %s", job_id, why, status)
+
+    async def unreachable(self, job_id: int, worker: dict, report: dict, log_tail: str,
+                          verified: dict | None) -> None:
+        """The worker lost its network (the model server or its provider does not
+        answer). It sleeps a few minutes, then a test request decides; the job, its
+        work committed and a handoff written, goes back to ready for any worker.
+        Not the job's fault: it never counts against its handoff cap."""
+        until = datetime.now(UTC) + timedelta(seconds=UNREACHABLE_SLEEP)
+        why = (report.get("unreachable_message") or "no detail")[:200]
+        note = f"network unreachable ({why}): sleeping until {until:%H:%M} UTC, then a test request"
+        await self.records.worker_sleep(worker["id"], until, True, note)
+        report.update({"verified": verified})
+        status = await self.records.job_handoff(job_id, "unreachable", f"{worker['slug']}: {note}", log_tail,
+                                                report=report, max_handoffs=None)
+        await self.records.event(job_id, worker["id"], "unreachable", {
+            "message": why, "until": until.isoformat(timespec="seconds"),
+            "commits": (verified or {}).get("commits"), "status": status})
+        log.info("job %s: %s lost its network (%s); it sleeps until %s, the job is %s", job_id, worker["slug"],
+                 why, until.isoformat(timespec="minutes"), status)
 
     # ----- sleeping workers -----
 

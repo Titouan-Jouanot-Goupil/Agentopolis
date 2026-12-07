@@ -29,7 +29,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from city.adapters.common import AdapterError, LOGS, build_prompt, progress, quota_fields, run_streaming
+from city.adapters.common import (AdapterError, LOGS, build_prompt, progress, quota_fields, run_streaming,
+                                 unreachable_fields)
 from city.adapters.handoff import TokenCount
 
 DEFAULT_MODEL = "codex default"
@@ -193,6 +194,8 @@ def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     quota = quota_fields(lines, USAGE_LIMIT_RE, QUOTA_RE, code)
     if quota:
         extra.update(quota, error="Codex stopped: usage limit of the ChatGPT plan (see the log)")
+    elif lost := unreachable_fields(lines, code):
+        extra.update(lost)
     return code, lines, extra
 
 

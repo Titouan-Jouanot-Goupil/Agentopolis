@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 COST_CLASSES = ("free", "included", "paid")
-CAPABILITIES = ("code", "research", "long_context", "hard", "cheap")
-ADAPTERS = ("claude", "codex", "aider", "command")
+CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
+ADAPTERS = ("claude", "codex", "aider", "command", "drill")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
 # After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
@@ -49,6 +49,10 @@ ADAPTER_SPECS = {
                          "Aider with a model name and an endpoint: the local model, or a free API tier"),
     "codex": AdapterSpec("city-worker-codex:latest", "egress", True, False,
                          "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
+    # The tester's crash drills: no model, a few committed steps, a fault on request.
+    # On `models` so a drill can cut a running job's network.
+    "drill": AdapterSpec("city-worker-aider:latest", "models", False, False,
+                         "Crash drills only: no model; commits a few steps (the tester's drill-a and drill-b)"),
 }
 BUILT_ADAPTERS = tuple(ADAPTER_SPECS)
 DEFAULT_IMAGES = {
@@ -181,6 +185,15 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         err(f"capabilities: a list taken from {', '.join(CAPABILITIES)}")
         caps = [c for c in caps if c in CAPABILITIES] if isinstance(caps, list) else []
     wf.capabilities = list(dict.fromkeys(caps))
+    # Drill jobs are for drill workers only, and drill workers take nothing else.
+    if wf.adapter == "drill" and wf.capabilities != ["drill"]:
+        err('the drill adapter takes only capabilities = ["drill"]')
+        wf.capabilities = ["drill"]
+    elif wf.adapter != "drill" and "drill" in wf.capabilities:
+        err("the drill capability is for the drill adapter only")
+        wf.capabilities = [c for c in wf.capabilities if c != "drill"]
+    if wf.adapter == "drill" and wf.cost_class != "free":
+        err("a drill worker costs nothing: [cost] class must be free")
 
     mr = data.get("max_running", 1)
     if not isinstance(mr, int) or isinstance(mr, bool) or not 0 <= mr <= 8:

@@ -15,6 +15,9 @@ DEFAULT_SETTINGS_PATH = "/srv/city/settings.toml"
 DEFAULT_SECRETS_DIR = "/run/secrets"
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
 class ConfigError(Exception):
     pass
 
@@ -59,6 +62,19 @@ class Settings:
     security_auto_patch: bool = True         # roll out rebuilt images at night
     security_keep_backups: int = 14
     security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
+    # Phase 8: the tester. public_url is the city's address on the internet
+    # (https://example.com/city/); empty, the checks of the public site are skipped.
+    public_url: str = ""
+    tests_enabled: bool = True               # false: no scheduled test (buttons still work)
+    tester_health_minutes: int = 15
+    tester_website_hours: int = 6
+    tester_passive_utc: str = "06:00"        # ZAP baseline of the live site, daily
+    tester_weekly_day: str = "sun"           # attack scan, crash drills, restore test, code review
+    tester_attack_utc: str = "04:00"
+    tester_drills_utc: str = "05:00"
+    tester_restore_utc: str = "06:30"
+    tester_review_utc: str = "07:00"
+    tester_drills: bool = True               # the weekly crash drills (they also stop after a failed recovery)
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -72,6 +88,25 @@ class Settings:
             raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")
         if not 1 <= int(self.security_keep_backups) <= 365:
             raise ConfigError(f"invalid security_keep_backups: {self.security_keep_backups}")
+        for key in ("tester_passive_utc", "tester_attack_utc", "tester_drills_utc", "tester_restore_utc",
+                    "tester_review_utc"):
+            hh, _, mm = str(getattr(self, key)).partition(":")
+            if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
+                raise ConfigError(f"invalid {key} (HH:MM): {getattr(self, key)!r}")
+        self.tester_weekly_day = str(self.tester_weekly_day).strip().lower()[:3]
+        if self.tester_weekly_day not in WEEKDAYS:
+            raise ConfigError(f"invalid tester_weekly_day (mon..sun): {self.tester_weekly_day!r}")
+        if not 5 <= int(self.tester_health_minutes) <= 1440:
+            raise ConfigError(f"invalid tester_health_minutes: {self.tester_health_minutes}")
+        if not 1 <= int(self.tester_website_hours) <= 168:
+            raise ConfigError(f"invalid tester_website_hours: {self.tester_website_hours}")
+        self.public_url = str(self.public_url).strip()
+        if self.public_url:
+            if not self.public_url.startswith("https://") or any(c in self.public_url for c in " ?#"):
+                raise ConfigError(f"invalid public_url (https://example.com/city/): {self.public_url!r}")
+            if not self.public_url.endswith("/"):
+                self.public_url += "/"
+        self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
 
     def secret(self, name: str) -> str:
         return read_secret(name, self.secrets_dir)

@@ -91,7 +91,9 @@ class Compose:
         return await run(self.base() + list(args), cwd=self.dir, timeout=timeout, log=log, env=env)
 
     async def config(self) -> dict:
-        code, out = await run(self.base() + ["--profile", "workers", "config", "--format", "json"],
+        from city.security.images import profile_args
+
+        code, out = await run(self.base() + profile_args() + ["config", "--format", "json"],
                               cwd=self.dir, timeout=60, keep=None)
         if code != 0:
             raise ComposeError("docker compose config failed: " + out[-500:])

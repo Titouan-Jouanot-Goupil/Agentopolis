@@ -98,13 +98,20 @@ def _never_the_live_city(tmp_path_factory, monkeypatch):
     """No test touches the live city's folders under /srv/city: the security
     service's paths are computed at import, so each test gets its own."""
     from city.security import backup, compose, patch, report, scan
+    from city.tester import attack, drills, health, review, run, service
 
     root = tmp_path_factory.mktemp("city")
     for module, name, path in ((compose, "WORKDIR", root / "security"), (patch, "WORKDIR", root / "security"),
                                (patch, "SELF_UPDATE_FILE", root / "security" / "self-update.json"),
                                (scan, "VM_DIR", root / "security" / "vm"), (backup, "BACKUPS", root / "backups"),
-                               (report, "REQUESTS", root / "status" / "requests")):
+                               (report, "REQUESTS", root / "status" / "requests"),
+                               (run, "WORKDIR", root / "tester"), (attack, "WORKDIR", root / "tester"),
+                               (review, "WORKDIR", root / "tester"), (health, "STATUS", root / "status"),
+                               (drills, "DRILL_VOLUME", root / "drill-volume"),
+                               (drills, "FILL", root / "drill-volume" / "fill"),
+                               (service, "STATUS_REPORTS", root / "status" / "reports")):
         monkeypatch.setattr(module, name, path)
+    monkeypatch.setattr(health, "DISK_PATHS", {"disk": str(root), "drill volume": str(root / "drill-volume")})
 
 
 @pytest.fixture

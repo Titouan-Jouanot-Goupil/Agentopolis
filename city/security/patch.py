@@ -39,6 +39,8 @@ CANARY_PROJECT = "city-canary"
 HEALTH_TIMEOUT = 240            # seconds for a replaced service to turn healthy
 BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds use --no-cache anyway)
 JOB_WAIT = 600                  # seconds for running jobs to hand off
+TEST_WAIT = 3600                # seconds to let a running drill or attack scan (claims held for "testing") end
+TEST_POLL = 10
 WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SELF_UPDATE_FILE = WORKDIR / "self-update.json"
 BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
@@ -230,7 +232,7 @@ class PatchRun:
         override = WORKDIR / "build" / f"candidate-{img.name}.json"
         override.write_text(json.dumps({"services": {img.build_service: {"image": candidate}}}))
         build = Compose(compose.dir, [*compose.files, override])
-        args = ["--profile", "workers", "build", "--pull", "--no-cache"]
+        args = [*cat.profile_args(), "build", "--pull", "--no-cache"]
         if item.get("critical"):
             args += ["--build-arg", "PIP_UPLOADED_PRIOR_TO="]
             self.log(f"{img.name}: a Critical fix: pip's 7-day cool-down is skipped for this build")
@@ -371,6 +373,15 @@ class PatchRun:
     # ---------- 5. claims ----------
 
     async def _pause_claims(self) -> None:
+        paused = await self.records.claims_paused()
+        if paused and paused.get("reason") == "testing":
+            self.log(f"the tester holds the job queue ({paused.get('by')}): waiting for it to end")
+            deadline = time.monotonic() + TEST_WAIT
+            while paused and paused.get("reason") == "testing" and time.monotonic() < deadline:
+                await asyncio.sleep(TEST_POLL)
+                paused = await self.records.claims_paused()
+            if paused and paused.get("reason") == "testing":
+                self.log(f"still testing after {TEST_WAIT} s: the patch run goes first")
         await self.records.claims_pause("patching", f"patch run #{self.run_id}")
         self.log("job claims paused; running jobs hand off at their next step")
         deadline = time.monotonic() + JOB_WAIT

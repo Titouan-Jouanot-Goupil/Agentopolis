@@ -23,6 +23,7 @@ log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
+KINDS = ("scan", "patch", "rollback", "backup")   # its share of security_tasks; the tester takes the rest
 
 
 def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
@@ -50,7 +51,7 @@ class SecurityService:
         # A self-update's helper writes its result once this container is healthy,
         # so after it started: look for it on every pass, not only at start.
         await patch.finish_self_update(self.records, log=log.info)
-        task = await self.records.stask_claim()
+        task = await self.records.stask_claim(KINDS)
         if task:
             await self.do(task)
             return True
@@ -67,7 +68,7 @@ class SecurityService:
 
     async def recover(self) -> None:
         """After a restart: close what was left running, resume claims a run paused."""
-        n = await self.records.stasks_interrupted() + await self.records.patch_interrupted()
+        n = await self.records.stasks_interrupted(KINDS) + await self.records.patch_interrupted()
         paused = await self.records.claims_paused()
         if paused and paused.get("reason") == "patching":
             await self.records.claims_resume()

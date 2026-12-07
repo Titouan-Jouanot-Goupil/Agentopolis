@@ -28,6 +28,8 @@ SOURCES = {
     "COMPOSE_VERSION": ("Docker Compose", "github", "docker/compose", "v"),
     "BUILDX_VERSION": ("Docker Buildx", "github", "docker/buildx", "v"),
     "DOCKER_VERSION": ("Docker CLI", "daemon", "", ""),
+    "ZAP_VERSION": ("ZAP", "github", "zaproxy/zaproxy", "v"),
+    "NUCLEI_VERSION": ("Nuclei", "github", "projectdiscovery/nuclei", "v"),
 }
 
 

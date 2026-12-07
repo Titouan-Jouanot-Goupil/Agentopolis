@@ -316,9 +316,27 @@ def queued() -> int:
     return int(out) if code == 0 and out.isdigit() else 0
 
 
+def github_blocked() -> float:
+    """Seconds left of the tester's "GitHub blocked" drill, or 0."""
+    try:
+        until = float(block_file().read_text().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
+    left = until - time.time()
+    if left <= 0:
+        block_file().unlink(missing_ok=True)
+        return 0.0
+    return left
+
+
 def push_once() -> tuple[bool, str]:
     if not has_remote():
         return False, "no remote configured"
+    if github_blocked():
+        # The drill: the push really goes out, to an address that refuses it, so
+        # the report queues as a local commit exactly as when GitHub is down.
+        code, out = git("-c", f"remote.origin.pushurl={BLOCKED_URL}", "push", "-q", "origin", f"HEAD:{BRANCH}")
+        return False, "GitHub blocked by a crash drill: " + (out.strip().splitlines() or ["push refused"])[-1]
     code, out = git("push", "-q", "origin", f"HEAD:{BRANCH}")
     if code == 0:
         return True, ""
@@ -350,7 +368,24 @@ def push(wait: int = 0) -> bool:
 # The security container never sees the deploy key: it drops a request file in
 # /srv/city/status/requests/, and a path unit of the city user runs `serve`.
 
-REQUEST_KINDS = ("patch-pre", "patch-post", "incident", "rollback", "vm-snapshot")
+REQUEST_KINDS = ("patch-pre", "patch-post", "incident", "rollback", "vm-snapshot", "finding", "drill",
+                 "drill-github")
+BLOCKED_URL = "ssh://git@127.0.0.1:9/github-blocked-by-a-drill.git"
+MAX_BLOCK_S = 1800
+
+
+def block_file() -> Path:
+    return STATUS / ".git" / "city-drill-block"        # inside .git: never committed
+
+
+def block_github(seconds: float) -> str:
+    """The tester's drill: pushes fail for `seconds` (0 lifts the block)."""
+    seconds = max(0.0, min(float(seconds), MAX_BLOCK_S))
+    if seconds == 0:
+        block_file().unlink(missing_ok=True)
+        return "GitHub unblocked"
+    block_file().write_text(f"{time.time() + seconds:.0f}\n")
+    return f"GitHub blocked for {seconds:.0f} s"
 
 
 def exclude_requests() -> None:
@@ -388,11 +423,15 @@ def cmd_serve() -> int:
                     raise StatusError(f"unknown request kind {kind!r}")
                 if kind == "vm-snapshot":
                     result = {"pushed": True, "report": vm_snapshot()}
+                elif kind == "drill-github":
+                    require_repo()
+                    result = {"pushed": True, "report": block_github(float(data.get("seconds") or 0))}
                 else:
                     message = redact(str(data.get("message") or ""))[:4000]
                     rollback = redact(str(data.get("rollback") or ""))[:1000] or None
                     rel, state = write_report(kind, message, rollback)
-                    result = {"report": str(rel), "state": state, "pushed": push(60)}
+                    pushed = push(0 if github_blocked() else 60)
+                    result = {"report": str(rel), "state": state, "pushed": pushed, "queued": queued()}
             except (StatusError, ValueError, OSError) as exc:
                 result["error"] = str(exc)[:500]
             out = req.with_suffix(".result")

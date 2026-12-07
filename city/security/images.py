@@ -14,7 +14,7 @@ from pathlib import Path
 
 # The order in which a patch run replaces services: the database first, the
 # security service itself last (a helper container replaces it).
-ROLLOUT_ORDER = ["db", "web", "dispatcher", "ollama", "planner", "security"]
+ROLLOUT_ORDER = ["db", "web", "dispatcher", "ollama", "planner", "tester", "security"]
 SELF = "security"
 
 # Commands that must succeed in a new image that no throwaway stack covers.
@@ -26,9 +26,19 @@ TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-worker-aider": [["/opt/aider/bin/aider", "--version"], ["python3", "-c", "import city.adapters.aider"]],
     "city-worker-codex": [["codex", "--version"], ["python3", "-c", "import city.adapters.codex"]],
     "city-security": [["trivy", "--version"], ["docker", "--version"], ["docker", "compose", "version"],
-                      ["docker", "buildx", "version"], ["city-security", "--help"]],
+                      ["docker", "buildx", "version"], ["city-security", "--help"], ["city-tester", "--help"]],
+    "city-scanner-testssl": [["testssl.sh", "--version"]],
+    "city-scanner-zap": [["java", "-version"], ["test", "-x", "/zap/zap-baseline.py"]],
+    "city-scanner-nuclei": [["nuclei", "-version"], ["test", "-d", "/opt/nuclei-templates/http"]],
 }
 CANARY_IMAGES = ("city-app", "city-db")
+# Compose profiles of images that are built but never run as services: the
+# dispatcher starts worker containers, the tester starts scanner containers.
+BUILD_PROFILES = ("workers", "scanners")
+
+
+def profile_args() -> list[str]:
+    return [arg for p in BUILD_PROFILES for arg in ("--profile", p)]
 
 PIN_RE = re.compile(r"^\s*ARG\s+([A-Z][A-Z0-9_]*_VERSION)=(\S+)\s*$", re.M)
 ARG_RE = re.compile(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(\S*))?\s*$")
@@ -121,6 +131,8 @@ def catalog(config: dict) -> list[CityImage]:
 
 
 def rollout_rank(img: CityImage) -> float:
+    if SELF in img.services:
+        return len(ROLLOUT_ORDER)          # the security service replaces itself last (the tester shares its image)
     ranks = [ROLLOUT_ORDER.index(s) for s in img.services if s in ROLLOUT_ORDER]
     return min(ranks) if ranks else ROLLOUT_ORDER.index(SELF) - 0.5     # worker images: before security
 

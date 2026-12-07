@@ -301,20 +301,21 @@ class Records:
         return row["status"] if row else None
 
     async def job_interrupted(self, job_id: int, requeue_error: str, fail_error: str, max_in_a_row: int,
-                              log_tail: str | None = None) -> str | None:
-        """A container killed from outside, with no report: back to ready (pause_reason
-        'killed'), unless that is the max_in_a_row-th time in a row, then failed.
-        Returns the job's new status, or None if it was no longer claimed."""
+                              log_tail: str | None = None, pause_reason: str = "killed") -> str | None:
+        """A container killed from outside (or by its memory cap: 'oom'), with no
+        report: back to ready, unless that is the max_in_a_row-th time in a row,
+        then failed. Returns the job's new status, or None if it was no longer claimed."""
         row = await self._one(
             "UPDATE jobs SET"
             " status = CASE WHEN interruptions + 1 >= %(max)s THEN 'failed' ELSE 'ready' END,"
-            " pause_reason = CASE WHEN interruptions + 1 >= %(max)s THEN NULL ELSE 'killed' END,"
+            " pause_reason = CASE WHEN interruptions + 1 >= %(max)s THEN NULL ELSE %(reason)s END,"
             " last_error = CASE WHEN interruptions + 1 >= %(max)s THEN %(fail)s ELSE %(requeue)s END,"
             " finished_at = CASE WHEN interruptions + 1 >= %(max)s THEN now() ELSE finished_at END,"
             " interruptions = CASE WHEN interruptions + 1 >= %(max)s THEN 0 ELSE interruptions + 1 END,"
             " log_tail = COALESCE(%(tail)s, log_tail), container_id = NULL, lease_expires_at = NULL, updated_at = now()"
             " WHERE id = %(id)s AND status = 'claimed' RETURNING status",
-            {"max": max_in_a_row, "fail": fail_error, "requeue": requeue_error, "tail": log_tail, "id": job_id},
+            {"max": max_in_a_row, "fail": fail_error, "requeue": requeue_error, "tail": log_tail, "id": job_id,
+             "reason": pause_reason},
         )
         if row:
             await self.notify("job")
@@ -791,11 +792,14 @@ class Records:
         )
         return row["id"] if row else None
 
-    async def stask_claim(self) -> dict | None:
+    async def stask_claim(self, kinds: tuple[str, ...] | list[str]) -> dict | None:
+        """The oldest pending task of these kinds (the security service and the
+        tester share the queue, each with its own kinds)."""
         return await self._one(
             "UPDATE security_tasks SET status = 'running', started_at = now() WHERE id = ("
-            " SELECT id FROM security_tasks WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-            " RETURNING *")
+            " SELECT id FROM security_tasks WHERE status = 'pending' AND kind = ANY(%s)"
+            " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            " RETURNING *", (list(kinds),))
 
     async def stask_finish(self, task_id: int, ok: bool, error: str | None = None) -> None:
         await self._exec(
@@ -810,11 +814,11 @@ class Records:
     async def stasks_recent(self, limit: int = 10) -> list[dict]:
         return await self._all("SELECT * FROM security_tasks ORDER BY id DESC LIMIT %s", (limit,))
 
-    async def stasks_interrupted(self) -> int:
+    async def stasks_interrupted(self, kinds: tuple[str, ...] | list[str], who: str = "the security service") -> int:
         return await self._exec(
             "UPDATE security_tasks SET status = 'failed', finished_at = now(),"
-            " error = COALESCE(error, 'interrupted by a restart of the security service')"
-            " WHERE status = 'running'")
+            " error = COALESCE(error, %s)"
+            " WHERE status = 'running' AND kind = ANY(%s)", (f"interrupted by a restart of {who}", list(kinds)))
 
     # ---------- security: backups and tool releases ----------
 
@@ -844,6 +848,122 @@ class Records:
 
     async def releases(self) -> list[dict]:
         return await self._all("SELECT * FROM tool_releases ORDER BY tool")
+
+    # ---------- tester: runs and findings ----------
+
+    async def table_counts(self) -> dict[str, int]:
+        """Every table of the public schema with its row count (the restore test compares them)."""
+        from city.tester.restore import COUNTS_SQL
+
+        return {r["table_name"]: int(r["n"]) for r in await self._all(COUNTS_SQL)}
+
+
+    async def test_start(self, kind: str, trigger: str) -> int:
+        row = await self._one("INSERT INTO test_runs (kind, trigger) VALUES (%s, %s) RETURNING id",
+                              (kind[:60], trigger[:200]))
+        return row["id"]
+
+    async def test_update(self, run_id: int, log: str, summary: dict | None = None) -> None:
+        if summary is None:
+            await self._exec("UPDATE test_runs SET log = %s WHERE id = %s", (log[-30000:], run_id))
+        else:
+            await self._exec("UPDATE test_runs SET log = %s, summary = %s WHERE id = %s",
+                             (log[-30000:], Jsonb(summary), run_id))
+
+    async def test_finish(self, run_id: int, result: str, summary: dict, log: str) -> None:
+        await self._exec(
+            "UPDATE test_runs SET finished_at = now(), result = %s, summary = %s, log = %s WHERE id = %s",
+            (result, Jsonb(summary), log[-30000:], run_id),
+        )
+
+    async def test_run(self, run_id: int) -> dict | None:
+        return await self._one("SELECT * FROM test_runs WHERE id = %s", (run_id,))
+
+    async def test_runs(self, limit: int = 30, kind: str | None = None) -> list[dict]:
+        if kind:
+            return await self._all(
+                "SELECT id, kind, trigger, started_at, finished_at, result, summary FROM test_runs"
+                " WHERE kind = %s ORDER BY id DESC LIMIT %s", (kind, limit))
+        return await self._all(
+            "SELECT id, kind, trigger, started_at, finished_at, result, summary FROM test_runs"
+            " ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def test_last(self) -> dict[str, dict]:
+        """The last finished run of each kind: {kind: {id, finished_at, result, summary}}."""
+        rows = await self._all(
+            "SELECT DISTINCT ON (kind) id, kind, started_at, finished_at, result, summary FROM test_runs"
+            " WHERE finished_at IS NOT NULL ORDER BY kind, id DESC")
+        return {r["kind"]: r for r in rows}
+
+    async def drill_history(self, per_drill: int = 2) -> dict[str, list[dict]]:
+        """The last results of each crash drill (kind drill:<name>), newest first."""
+        rows = await self._all(
+            "SELECT * FROM (SELECT id, kind, finished_at, result, summary,"
+            "  row_number() OVER (PARTITION BY kind ORDER BY id DESC) AS n"
+            "  FROM test_runs WHERE kind LIKE 'drill:%%' AND finished_at IS NOT NULL) t"
+            " WHERE n <= %s ORDER BY kind, id DESC", (per_drill,))
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            out.setdefault(r["kind"].split(":", 1)[1], []).append(r)
+        return out
+
+    async def tests_interrupted(self) -> int:
+        return await self._exec(
+            "UPDATE test_runs SET finished_at = now(), result = 'failed',"
+            " log = log || E'\\ninterrupted by a restart of the tester'"
+            " WHERE finished_at IS NULL")
+
+    async def findings_sync(self, source: str, items: list[dict], *, scope: list[str] | None = None) -> dict:
+        """Store what one run of a source found: {key, severity, title, detail}.
+        New keys are opened (or reopened), known ones refreshed; open findings of
+        this source that the run no longer reports are resolved. With scope (key
+        prefixes), only findings under those prefixes can be resolved: a run that
+        checked part of a source leaves the rest alone. Returns
+        {"new": [finding rows opened now], "resolved": n}."""
+        new: list[dict] = []
+        keys = [i["key"][:300] for i in items]
+        async with self.pool.connection() as conn, conn.transaction():
+            for i in items:
+                cur = await conn.execute(
+                    "INSERT INTO findings (source, key, severity, title, detail) VALUES (%s, %s, %s, %s, %s)"
+                    " ON CONFLICT (source, key) DO UPDATE SET severity = EXCLUDED.severity,"
+                    "  title = EXCLUDED.title, detail = EXCLUDED.detail, last_seen = now(),"
+                    "  first_seen = CASE WHEN findings.status = 'resolved' THEN now() ELSE findings.first_seen END,"
+                    "  reported_at = CASE WHEN findings.status = 'resolved' THEN NULL ELSE findings.reported_at END,"
+                    "  resolved_at = NULL, status = 'open'"
+                    " RETURNING *, (xmax = 0) AS inserted, (first_seen = last_seen) AS fresh",
+                    (source, i["key"][:300], i["severity"], i["title"][:300], (i.get("detail") or "")[:4000]))
+                row = await cur.fetchone()
+                if row["inserted"] or row["fresh"]:
+                    new.append(row)
+            where = "source = %s AND status = 'open' AND NOT (key = ANY(%s))"
+            args: list = [source, keys]
+            if scope is not None:
+                where += " AND key LIKE ANY(%s)"
+                args.append([p.replace("%", r"\%").replace("_", r"\_") + "%" for p in scope])
+            cur = await conn.execute(
+                f"UPDATE findings SET status = 'resolved', resolved_at = now() WHERE {where}", args)
+            resolved = cur.rowcount
+        return {"new": new, "resolved": resolved}
+
+    async def findings_list(self, status: str = "open", limit: int = 200) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM findings WHERE status = %s ORDER BY"
+            " array_position(ARRAY['critical','high','medium','low','info'], severity), last_seen DESC LIMIT %s",
+            (status, limit))
+
+    async def findings_counts(self) -> dict[str, int]:
+        rows = await self._all("SELECT severity, count(*) AS n FROM findings WHERE status = 'open' GROUP BY severity")
+        return {r["severity"]: r["n"] for r in rows}
+
+    async def findings_mark_reported(self, ids: list[int]) -> None:
+        if ids:
+            await self._exec("UPDATE findings SET reported_at = now() WHERE id = ANY(%s)", (ids,))
+
+    async def findings_unreported(self, severities: tuple[str, ...] = ("critical", "high", "medium")) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM findings WHERE status = 'open' AND reported_at IS NULL AND severity = ANY(%s)"
+            " ORDER BY id", (list(severities),))
 
     # ---------- events ----------
 

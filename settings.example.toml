@@ -25,7 +25,8 @@ memory_reserve_mb = 500
 # Hosts the city may clone from (HTTPS or SSH).
 git_hosts = ["github.com", "gitlab.com"]
 
-# Other public ports on this VM, so the tester's health check does not report them (phase 8).
+# Other public ports on this VM (besides 22, 80 and 443), so the tester's health
+# check does not report them.
 expected_ports = []
 
 # The security service's night, in UTC (HH:MM): scan, database backup, release
@@ -39,3 +40,22 @@ security_keep_backups = 14
 # Postpone a rollout whose pre-flight report could not be pushed to the status repo
 # (a run that carries a Critical fix goes on anyway).
 security_require_report = true
+
+# The tester. public_url is the city's address on the internet, checked from
+# outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.
+public_url = ""                  # for example "https://example.com/city/"
+# false: no scheduled test (the Security page's buttons still run one).
+tests_enabled = true
+tester_health_minutes = 15
+tester_website_hours = 6
+tester_passive_utc = "06:00"     # ZAP baseline of the live site, daily
+# Weekly, on this day (UTC): attack scan on a throwaway copy, crash drills
+# (with a pre-flight report), backup restore test, code review. The defaults
+# stay clear of the security night (01:30) and of the VM's automatic reboot
+# (04:30 local time, ops/install-host.sh).
+tester_weekly_day = "sun"
+tester_attack_utc = "04:00"
+tester_drills_utc = "05:00"
+tester_restore_utc = "06:30"
+tester_review_utc = "07:00"
+tester_drills = true

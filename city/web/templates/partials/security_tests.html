@@ -1,0 +1,64 @@
+{% set t = v.tests %}
+<section class="panel" id="tests"{% if t.running or t.open %} hx-get="{{ base_path }}/security/tests-live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+  <h2>Tests</h2>
+  <p class="muted small">The tester breaks and probes the city on a schedule, the way a failure or an intruder would: plain scripts, no model, the same answer every time. Attacks hit only a throwaway copy of the stack; the live site gets passive checks, marked by their user agent.</p>
+  {% if t.paused %}<p><span class="dot amber"></span> <strong>Tests are paused</strong> (by {{ t.paused.by }}, {{ t.paused.at | ago }}): none runs until you resume.</p>{% endif %}
+  {% if t.drills_off %}<p><span class="dot error"></span> <strong>Crash drills are off</strong>: {{ t.drills_off.why }} ({{ t.drills_off.at | ago }}).</p>{% endif %}
+  {% for r in t.running %}<p><span class="dot amber"></span> Running: <a href="{{ base_path }}/security/tests/{{ r.id }}">{{ r.kind }} #{{ r.id }}</a> since {{ r.started_at | ago }} ({{ r.trigger }}).</p>{% endfor %}
+  {% for x in t.open %}{% if x.status == "pending" %}<p class="muted">Waiting: {{ x.kind }}, asked {{ x.created_at | ago }} by {{ x.requested_by }}.</p>{% endif %}{% endfor %}
+  <table class="stack">
+    <thead><tr><th>Test</th><th>When</th><th>Last run</th><th>Result</th><th></th></tr></thead>
+    <tbody>{% for k in t.kinds %}
+      <tr><td class="lead">{{ k.title }}</td><td data-label="When" class="small">{{ k.schedule }}</td>
+        <td data-label="Last run">{% if k.last %}<a href="{{ base_path }}/security/tests/{{ k.last.id }}">{{ k.last.finished_at | ago }}</a>{% else %}<span class="muted">never</span>{% endif %}</td>
+        <td data-label="Result">{% if k.last %}<span class="badge {{ {'ok': 'accepted', 'findings': 'retry', 'failed': 'failed', 'skipped': 'cancelled'}.get(k.last.result, 'claimed') }}">{{ t.results.get(k.last.result, k.last.result) }}</span>{% if k.last.summary.findings %} <span class="muted small">{{ k.last.summary.findings }} finding(s)</span>{% endif %}{% endif %}</td>
+        <td><form method="post" action="{{ base_path }}/security/test" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ k.kind }}">
+          <button type="submit"{% if t.paused or (k.kind == "passive" and not t.public_url) %} disabled{% endif %}>Run now</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <div class="actions">
+    <form method="post" action="{{ base_path }}/security/test" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if t.paused %}<input type="hidden" name="action" value="resume"><button type="submit">Resume tests</button>
+      {% else %}<input type="hidden" name="action" value="pause"><button type="submit" class="dangerous">Pause tests</button>{% endif %}
+    </form>
+    {% if t.drills_off %}<form method="post" action="{{ base_path }}/security/test" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="drills-on">
+      <button type="submit">Turn the crash drills back on</button></form>{% endif %}
+  </div>
+
+  <h3>Crash drills</h3>
+  <p class="muted small">One fault at a time, on the city's own containers, each with its expected outcome. Job claims are held for anything but the drills meanwhile; a drill run starts with a pre-flight status report. If the city has not recovered 10 minutes after a fault, the drills stop and stay off.</p>
+  <table class="stack">
+    <thead><tr><th>Drill</th><th>Expected</th><th>Last two runs</th><th></th></tr></thead>
+    <tbody>{% for d in t.drills %}
+      <tr><td class="lead">{{ d.name }}{% if d.twice %} <span class="badge accepted" title="passed twice in a row">✓✓</span>{% endif %}</td>
+        <td data-label="Expected" class="small">{{ d.expected }}</td>
+        <td data-label="Last two runs">{% for r in d.runs %}<a href="{{ base_path }}/security/tests/{{ r.id }}" class="badge {{ 'accepted' if r.result == 'ok' else ('cancelled' if r.result == 'skipped' else 'failed') }}" title="{{ r.summary.error or '' }}">{{ t.results.get(r.result, r.result) }} {{ r.finished_at | ago }}</a> {% else %}<span class="muted">{% if d.name == "reboot" %}after the next reboot{% else %}never{% endif %}</span>{% endfor %}</td>
+        <td>{% if d.name != "reboot" %}<form method="post" action="{{ base_path }}/security/test" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="drills"><input type="hidden" name="only" value="{{ d.name }}">
+          <button type="submit" class="small"{% if t.paused or t.drills_off %} disabled{% endif %}>Run</button></form>{% else %}<span class="muted small">sudo reboot</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+
+  <h3 id="test-findings">Findings</h3>
+  <p>{% for s in ("critical", "high", "medium", "low", "info") %}<span class="badge sev-{{ 'unknown' if s == 'info' else s }}">{{ t.finding_counts.get(s, 0) }} {{ s }}</span> {% endfor %}
+    <span class="muted small">Critical, High and Medium ones go to the status repo in a report.</span></p>
+  {% if t.findings %}
+  <table class="stack">
+    <thead><tr><th>Severity</th><th>Finding</th><th>From</th><th>Since</th></tr></thead>
+    <tbody>{% for f in t.findings %}
+      <tr><td data-label="Severity"><span class="badge sev-{{ 'unknown' if f.severity == 'info' else f.severity }}">{{ f.severity }}</span></td>
+        <td class="lead">{% if f.detail %}<details><summary>{{ f.title }}</summary><p class="small">{{ f.detail }}</p></details>{% else %}{{ f.title }}{% endif %}</td>
+        <td data-label="From">{{ f.source }}</td>
+        <td data-label="Since">{{ f.first_seen | ago }}{% if f.reported_at %} <span class="muted small">· reported</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">None open.</p>{% endif %}
+  {% if t.resolved %}<details class="small"><summary>Resolved lately</summary><ul>{% for f in t.resolved %}<li>{{ f.title }} ({{ f.source }}), resolved {{ f.resolved_at | ago }}</li>{% endfor %}</ul></details>{% endif %}
+
+  {% if t.recent %}<details class="small"><summary>Recent test runs</summary>
+    <ul>{% for r in t.recent %}<li><a href="{{ base_path }}/security/tests/{{ r.id }}">#{{ r.id }} {{ r.kind }}</a> {{ r.started_at | ago }} ({{ r.trigger }}): {{ t.results.get(r.result, r.result) }}</li>{% endfor %}</ul>
+  </details>{% endif %}
+</section>

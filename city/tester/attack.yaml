@@ -1,0 +1,105 @@
+# The throwaway copy of the stack the tester's weekly attack scan hits, never
+# the live city. Started by the tester as project city-attack and removed
+# after: its own database on tmpfs, throwaway secrets, no published port, no
+# internet, no mount of any live data. ATTACK_APP, ATTACK_DB and ATTACK_SECRETS
+# are set by the tester.
+name: city-attack
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  networks: [attack]
+  labels: {city.managed: "true", city.role: attack}
+
+services:
+  db:
+    <<: *hardened
+    image: ${ATTACK_DB:-city-db:latest}
+    pull_policy: never
+    user: "999:0"
+    tmpfs: [/tmp, "/var/run/postgresql:mode=1777", "/var/lib/postgresql:uid=999,gid=0,mode=0700"]
+    environment:
+      POSTGRES_DB: city
+      POSTGRES_USER: city
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "city", "-d", "city"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    mem_limit: 384m
+    shm_size: 64m
+
+  web:
+    <<: *hardened
+    image: ${ATTACK_APP:-city-app:latest}
+    pull_policy: never
+    command: ["city", "web", "--port", "3032"]
+    depends_on: {db: {condition: service_healthy}}
+    secrets: [db_password, session_key]
+    healthcheck:
+      test: ["CMD", "city", "health"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+    mem_limit: 384m
+
+  # The tester's own tests: login lockout, CSRF, session, path traversal.
+  probe:
+    <<: *hardened
+    image: ${ATTACK_APP:-city-app:latest}
+    pull_policy: never
+    profiles: [attack]
+    command: ["city-tester", "probe", "http://web:3032/city"]
+    depends_on: {web: {condition: service_healthy}}
+    mem_limit: 128m
+
+  # ZAP's full scan: it crawls and attacks (SQL injection, XSS, ...). At most 30 minutes.
+  # It writes zap.out in its working directory (the image's /zap is read-only here);
+  # -silent: no add-on updates, the copy has no internet.
+  zap:
+    <<: *hardened
+    image: city-scanner-zap:latest
+    pull_policy: never
+    profiles: [attack]
+    tmpfs: ["/tmp:exec,mode=1777", "/zap/wrk:uid=1000,gid=1000", "/home/zap:uid=1000,gid=1000,exec"]
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        cd /zap/wrk && zap-full-scan.py -t http://web:3032/city/ -J report.json -I -m 5 -T 30
+        -z '-silent -config connection.defaultUserAgent=agentopolis-tester/zap-full' >/tmp/zap.log 2>&1;
+        echo "zap exit $$?"; tail -5 /tmp/zap.log; echo CITY-JSON; cat /zap/wrk/report.json
+    depends_on: {web: {condition: service_healthy}}
+    pids_limit: 1024
+    mem_limit: 2g
+
+  # Nuclei's templates (baked into its image at build), no internet: no interactsh.
+  # The web templates that fit a website (exposures, misconfigurations, known
+  # vulnerabilities and CVEs, admin panels, default logins), without the DoS,
+  # fuzzing and intrusive ones: about 6,600 templates, 4 minutes, 400 MB.
+  nuclei:
+    <<: *hardened
+    image: city-scanner-nuclei:latest
+    pull_policy: never
+    profiles: [attack]
+    command: ["-u", "http://web:3032/city/",
+              "-t", "/opt/nuclei-templates/http/exposures", "-t", "/opt/nuclei-templates/http/misconfiguration",
+              "-t", "/opt/nuclei-templates/http/vulnerabilities", "-t", "/opt/nuclei-templates/http/cves",
+              "-t", "/opt/nuclei-templates/http/exposed-panels", "-t", "/opt/nuclei-templates/http/default-logins",
+              "-etags", "dos,fuzz,intrusive,osint", "-severity", "low,medium,high,critical",
+              "-jsonl", "-silent", "-duc", "-ni", "-nc", "-rl", "50", "-c", "10", "-timeout", "5", "-retries", "1",
+              "-max-host-error", "1000"]
+    depends_on: {web: {condition: service_healthy}}
+    mem_limit: 1g
+
+networks:
+  attack: {internal: true}
+
+secrets:
+  db_password: {file: "${ATTACK_SECRETS:?}/db_password"}
+  session_key: {file: "${ATTACK_SECRETS:?}/session_key"}

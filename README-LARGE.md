@@ -15,7 +15,8 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 5 | Quotas (workers sleep until their reset, the job goes to another worker at once), killed containers and restarts that never lose a job, the planner reopening its last conversation, the city's version on the website | Built |
 | 6 | Handoffs: a progress log written as the job runs, the 85% reserve and `HANDOFF.md`, STOP files, the next worker (any model) picking the job up | Built |
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page | Built |
-| 8 to 10 | Tester, city map, first project | Not started |
+| 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
+| 9 to 10 | City map, first project | Not started |
 
 Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
@@ -38,15 +39,16 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
 | Security | Trivy 0.76.2, Docker CLI 29.10.1 with Compose v5.8.1 and Buildx v0.39.1 (all SHA-256 pinned, in `city-security`) | Scans, rebuilds and rollouts through the rootless socket |
+| Tester | testssl.sh 3.2, ZAP 2.17.1, Nuclei 3.11.1 with its templates baked in (images `city-scanner-testssl`, `city-scanner-zap`, `city-scanner-nuclei`, non-root) | TLS settings, a passive scan of the live site, attack scans of a throwaway copy |
 | Status reporter | Python standard library and git | Works even when Docker and the database are down |
 
 ## Repository layout
 
 ```
-pyproject.toml          package "city"; console scripts `city`, `city-security`
+pyproject.toml          package "city"; console scripts `city`, `city-security`, `city-tester`
 Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers;
                         a build stage reads the commit from .git into /app/build.json (only that file reaches the image)
-compose.yaml            db, web, dispatcher, ollama, planner, security (+ worker-aider, worker-codex: build only), all hardened
+compose.yaml            db, web, dispatcher, ollama, planner, security, tester (+ worker images and scanner images: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
   cli.py                city web | dispatcher | health [--dispatcher] | migrate | admin ... | project list|clone|new
@@ -60,11 +62,15 @@ city/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
-  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, handoff.py, aider.py, codex.py
+  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, handoff.py, aider.py, codex.py,
+                        drill.py (the tester's drill jobs: no model)
   planner/              runs in the planner container, standard library only: __main__.py (start | session | health), projects-notes.md
   mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
   security/             the security service: service.py (the loop, the nightly), scan.py, trivy.py, patch.py (patch runs), images.py (the image catalog),
                         compose.py, smoke.py, backup.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
+  tester/               the tester: service.py (the loop and the schedule), run.py (test runs, findings, reports), health.py, website.py,
+                        scanners.py (testssl.sh, ZAP, Nuclei in short-lived containers), attack.py and attack.yaml (the throwaway copy),
+                        probe.py (the attack scan's own tests), drills.py (the crash drills), restore.py, review.py, cli.py (`city-tester`)
 images/
   db/Dockerfile         postgres:18 with apt-get upgrade, so it can be rebuilt, tested and rolled back like the others
   security/             Dockerfile (Trivy, Docker CLI, Compose, Buildx: SHA-256 checked), canary.yaml (the throwaway stack)
@@ -72,6 +78,7 @@ images/
   worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
   worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256) + the adapter
   planner/                  Dockerfile, fetch.py (SHA-256 check), Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md, tmux.conf
+  scanners/                 testssl/, zap/, nuclei/: the tester's scanners, rebuilt and patched like every other image
 ops/
   install-host.sh       root, once: the host setup (see below)
   make-secrets.sh       as city: secrets, settings.toml, folders, example worker files, Docker socket group
@@ -101,6 +108,7 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/status/requests/` | Report requests from the security service, answered by the status reporter; never committed | 2775 |
 | `/srv/city/security/` | The security service's clean clone for builds (`build/`), the throwaway stack's secrets (`canary/`), the VM's package list (`vm/`) | 2770 |
 | `/srv/city/backups/` | Database dumps, the last 14 kept | 2770 |
+| `/srv/city/tester/` | The tester's work: the code review's export of `HEAD`, the attack scan's throwaway secrets (`attack/`) | 2770 |
 | `/srv/city/home/` | HOME of `city`, including rootless Docker's data and `~/.config/docker/daemon.json` | |
 
 Secret files are group-readable (640) inside a 700 folder because rootless Docker mounts them as owned by root inside the container; the city's container users are in group 0, so they can read them without running as root. No other user on the VM can enter the folder.
@@ -140,12 +148,13 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 ./ops/status.py test
 ./ops/status.py install-user-units     # answers the security service's report requests (a systemd user unit, no root)
 docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex)
+docker compose --profile scanners build   # the tester's scanners (testssl.sh, ZAP, Nuclei: about 6 GB)
 docker compose up -d --build
-docker compose ps                      # db, web, dispatcher, ollama, planner, security: running (healthy)
+docker compose ps                      # db, web, dispatcher, ollama, planner, security, tester: running (healthy)
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
 ```
 
-`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security` and `/srv/city/backups`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
+`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security`, `/srv/city/tester` and `/srv/city/backups`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
 
 To use another host port than 3032, put `CITY_PORT=<port>` in `/srv/city/app/.env` (git-ignored) and in your nginx `proxy_pass`.
 
@@ -186,7 +195,15 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
 | `security_keep_backups` | 14 | Dumps kept in `/srv/city/backups` |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
-| `expected_ports` | [] | Used by the tester (phase 8) |
+| `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
+| `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
+| `tests_enabled` | true | false: no scheduled test; Run now still works |
+| `tester_health_minutes` | 15 | Health checks, every N minutes (5 to 1440) |
+| `tester_website_hours` | 6 | Website checks, every N hours (1 to 168) |
+| `tester_passive_utc` | `"06:00"` | The daily ZAP baseline of the live site (UTC) |
+| `tester_weekly_day` | `"sun"` | The day of the weekly tests (`mon` to `sun`) |
+| `tester_attack_utc`, `tester_drills_utc`, `tester_restore_utc`, `tester_review_utc` | `"04:00"`, `"05:00"`, `"06:30"`, `"07:00"` | The weekly tests (UTC), after the security night and away from the VM's 04:30 local reboot. A test missed by more than 3 hours (VM off) waits for the next week |
+| `tester_drills` | true | false: no scheduled crash drills |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
 
@@ -219,10 +236,14 @@ The `dispatcher` service claims jobs and starts containers. It is the only servi
    - a report: `in_review`;
    - a report with outcome `quota`: the worker sleeps and the job goes back to `ready` for any worker (below);
    - **killed from outside** with no report (exit 137 or 143: `docker kill`, a removed container, the host's OOM killer, a Docker restart): back to `ready` with `pause_reason = killed`, same attempt, same workspace. The third kill in a row fails the job instead of looping; Retry starts the count again;
-   - a time limit, out of memory (the container's own cap) or any other exit without a report: `failed` with the reason.
+   - **out of memory** (the container hit its own cap, `OOMKilled`): only that container stopped, so the job goes back to `ready` with `pause_reason = oom`, like a kill, and counts toward the same three-in-a-row limit;
+   - a report with outcome `unreachable` (the model server or the provider stopped answering): the worker sleeps 5 minutes, then a wake-up check decides; the job, its work committed and a handoff written, goes back to `ready` (`pause_reason = unreachable`) for any worker. It never counts against the job's handoff cap;
+   - a time limit or any other exit without a report: `failed` with the reason.
 6. **After a restart** (or a reboot): leftover containers are removed, claimed jobs return to `ready` with `pause_reason = reboot`, interrupted git tasks fail and their project can be cloned again. Sleeping workers keep their wake-up time; those whose time has passed wake on the first round. With `restart: unless-stopped` and the rootless daemon started at boot, a reboot needs nobody.
 
-A job paused this way (`quota`, `killed`, `reboot`, `lease_expired`) keeps its attempt number, and its next run's `job.json` says `resumed_from`. The prompt then tells the worker that an earlier run stopped, to read `git log <base>..HEAD` and `git status` first, and to finish without redoing the done steps.
+While the tester holds the queue (claims paused with reason `testing`, during the crash drills or the attack scan), only `drill` jobs start; running jobs go on. A patch run that starts then waits up to an hour for the tester to let go.
+
+A job paused this way (`quota`, `killed`, `oom`, `unreachable`, `reboot`, `lease_expired`) keeps its attempt number, and its next run's `job.json` says `resumed_from`. The prompt then tells the worker that an earlier run stopped, to read `git log <base>..HEAD` and `git status` first, and to finish without redoing the done steps.
 
 **Quotas and sleeping workers.** The adapters read the CLI's own message: Codex's "You've hit your usage limit" (at any exit code), litellm's `RateLimitError` from Aider (which may still exit 0), or a generic rate-limit line when the CLI failed. They commit the work so far and write outcome `quota` with `resets_at` when the message gives a time ("Try again at 3:12 PM", "Try again at Dec 9th, 2026 3:12 PM", "try again in 4 days 2 hours", "retry in 37s", `Retry-After`, `retryDelay`; times without a zone are UTC, as in the containers). The dispatcher then:
 1. puts the worker to sleep (`sleeping`, `available_at = resets_at`) until, in this order: the time in the error (at least 1 minute, at most 8 days); the next daily reset when its file says `[limits] reset = "daily"` (at `reset_time`, UTC, 00:00 by default); otherwise a back-off of 15, 30, 60, then 120 minutes, counted by quota errors in a row (`quota_hits`);
@@ -298,6 +319,64 @@ docker compose exec security city-security releases      # checks now and prints
 **The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 04:30 local time when needed. The Security page shows a pending reboot.
 
 **Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/<file>`, then `docker compose up -d`.
+
+## The tester
+
+The `tester` service (`city-tester run`, from the `city-security` image) breaks and probes the city on a schedule, the way a failure or an intruder would. It runs plain scripts with no model, so it gives the same answer every time. Attacks hit only a throwaway copy of the stack. The live site gets passive checks only, marked by their user agent (`agentopolis-tester`). It drives the rootless Docker socket and mounts:
+- the repo, read-only;
+- `/srv/city/tester` and `/srv/city/workers` (its two drill workers);
+- the backups and the status clone, read-only;
+- `/srv/city/status/requests`;
+- a 16 MB tmpfs for the disk drill.
+
+Networks: `internal` (database, website) and `egress` (the public site, as a visitor).
+
+| Test | When (default) | What |
+|---|---|---|
+| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; disk and memory; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
+| Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
+| ZAP baseline | daily at 06:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
+| Attack scan | Sundays at 04:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
+| Crash drills | Sundays at 05:00 UTC | Below |
+| Backup restore | Sundays at 06:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
+| Code review | Sundays at 07:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
+
+**Crash drills.** One fault at a time, on the city's own containers, each with its expected outcome. They use a `drills` project and two drill workers (`drill-a`, `drill-b`, files the tester writes in `/srv/city/workers`). A drill worker uses the `drill` adapter: no model, free, and it takes `drill` jobs only. Each drill job commits a few files, one per step, and can fake a fault on request. While the drills run, job claims are held for anything but `drill` jobs. A drill run starts with a pre-flight status report and ends with a result report.
+
+| Drill | Fault | Expected |
+|---|---|---|
+| kill-job | `docker kill` on a running drill job | back to ready; the other worker finishes it from the commits |
+| kill-dispatcher | its main process killed from inside (a crash; `docker kill` would count as a manual stop, which `restart: unless-stopped` respects) | Docker restarts it within a minute; no job lost or run twice |
+| restart-db | `docker restart` of the database during a job | web and dispatcher reconnect; no job lost |
+| memory | a drill job allocates past its container's memory cap | only that container stops; the job returns to ready and finishes |
+| quota | a drill job reports a fake quota error | the worker sleeps until its reset; the job moves to the other worker |
+| offline | the running job's container is cut off the `models` network | the run stops cleanly; the job returns to ready; the other worker finishes it |
+| github | pushes to the status repo blocked for a while (`status.py` points them at a dead address) | reports queue locally and go out once GitHub is back |
+| disk | the 16 MB test volume filled to 95% | a disk finding on the Security page and in a status report |
+| reboot | `sudo reboot`, by you or by the VM's upgrades | everything returns by itself; shutdown and boot reports pushed (checked by the tester after every boot) |
+
+If the city has not recovered 10 minutes after a fault, the drills stop, an incident report is pushed, and the drills stay off until you turn them back on (Security page, or `city-tester drills-on`).
+
+**Findings.** Each test's problems become findings: one row per source and key, open until a later run of the same test no longer finds it (then resolved), and open again if it comes back. Open Critical, High and Medium findings that no report named yet go to the status repo in one `finding` report.
+
+**The Tests panel** on the Security page shows each test's schedule, last run and result, and a Run now button. It also shows each drill's last two runs (✓✓ when it passed twice in a row), the open findings by severity, and the recent runs, each with its own page and log. Pause tests stops the running test at once (it cleans up after itself) and holds every other one until you resume.
+
+**From the command line** (each one queues the same task and prints its progress):
+
+```bash
+docker compose exec tester city-tester health        # or website, passive, attack, restore, review
+docker compose exec tester city-tester drills [--only kill-job]...
+docker compose exec tester city-tester findings [--all]
+docker compose exec tester city-tester pause         # resume, drills-on
+```
+
+The scanner images are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
+
+**Where this differs from PLAN.md:**
+- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 01:30 UTC, and the VM's upgrades may reboot it at 04:30 local time.
+- **Findings and the weekly review.** Findings go to the Security page and the status repo, never into jobs of a `city` project, and the weekly review is a script, not a worker: the planner and the workers never change the city itself.
+- **The reboot drill.** The city never reboots the VM (that needs root). Instead, the tester checks the city after every boot, whoever rebooted.
+- **The kill and offline drills.** A killed job container is seen at once (exit 137), not when its lease expires. A worker cut off its network notices at its next step and hands off, rather than timing out.
 
 ## The planner
 
@@ -416,9 +495,11 @@ docker compose exec web city admin delete <name> [--yes]
 - Sessions end after 12 hours without activity.
 - 5 wrong passwords lock that account and that IP address for 15 minutes; a locked login is refused even with the right password. Every attempt is stored (`login_attempts`) and logged. The client IP comes from the `X-Real-IP` header set by nginx.
 - CSRF: the login form uses a signed double-submit token; signed-in forms use the per-session token.
-- Headers on every response: CSP (`default-src 'self'`, `frame-ancestors 'none'`), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`. The one exception is ttyd's page under `/city/planner/tty/` (inline script and style, framed by the Planner page only).
+- Headers on every response: CSP (`default-src 'self'`, `frame-ancestors 'none'`), HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` (`same-origin`). The one exception is ttyd's page under `/city/planner/tty/` (inline script and style, framed by the Planner page only).
 - The planner's API (`/city/api/planner/*`) takes only its bearer token, compared in constant time; an admin's cookie does not work there.
 - A missing account takes as long to refuse as a wrong password.
+- nginx does not compress the city's pages (`gzip off` in `ops/nginx/city.location.conf`): compressed pages that carry a CSRF token are open to BREACH.
+- The tester checks all of this every 6 hours on the public site, and attacks a throwaway copy every week (above).
 - `GET /city/health` returns `{"status": "ok", "db": "ok"}` or 503; Docker's health check runs `city health`.
 
 ## Status reporter
@@ -470,6 +551,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_phase6.py`, `test_phase6_pg.py`: the progress log, the 85% reserve, handoffs written by the model or by the city, STOP files, the pickup check, the short Aider prompt, and a job passing between two workers.
 - `test_phase7.py`: the image catalog (bases, pins, rollout order), Trivy's findings (what a rebuild fixes, pinned ones), release checks and cool-downs, the smoke tests, the nightly window, report requests, backup pruning. Patch runs with a fake Docker cover nothing to do, an outdated base rolled out, a broken web caught on the throwaway stack, a live failure rolled back, a refused or unchanged candidate, a Critical pip fix, a postponed pre-flight, and a smoke failure after the rollout. The tests that read the repo's Dockerfiles skip in the image: mount `images/`, `compose.yaml` and `Dockerfile` to run them.
 - `test_phase7_pg.py`: the security tables, claims paused during a patch run (a running job hands off), the Security page and its tasks.
+- `test_phase8.py`: drill jobs (steps, a fault fired once, a lost network), drill worker files, the schedule, the tester's settings, the reboot check, health findings (disk, memory, restarts, open ports), header and cookie findings, every route listed for the session check, scanner reports (ZAP alerts outside the city's path ignored), hardened scanner containers, the code review (open routes, shell calls), the restore comparison, the GitHub block, and a patch run waiting for the tester.
+- `test_phase8_pg.py`: test runs, findings (new, resolved, reported once, open again), the task queue shared by the security service and the tester, drill jobs while the tester holds the queue (a fake quota moves the job to the other drill worker, an OOM sends it back to ready), a worker that loses its network, the Tests panel and its buttons, and every route refusing a stranger.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
@@ -504,3 +587,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - A scan fails with `mkdir /cache/trivy/db: permission denied`: the `trivy-cache` volume was made by an older image. Run `docker compose rm -sf security && docker volume rm city_trivy-cache && docker compose up -d security`.
 - A service is back on its previous image after a patch run: the run's page (Security page, Patch runs) has the log and the check that failed, and the incident report is in the status repo. The candidate was deleted; the next night tries again.
 - `bind source path does not exist: /srv/city/security` (or `backups`, or `status/requests`): run `./ops/make-secrets.sh` and `./ops/status.py install-user-units` (phase 7 added those folders).
+- `bind source path does not exist: /srv/city/tester`: run `./ops/make-secrets.sh` (phase 8 added that folder).
+- A test says "image city-scanner-... not found": `docker compose --profile scanners build`.
+- The crash drills are off ("Crash drills are off" on the Security page): a drill's fault was not recovered from within 10 minutes. The drill's run page and the incident report say what stayed broken. Fix it, then press "Turn the crash drills back on" (or `city-tester drills-on`).
+- A finding `TLS: BREACH` stays open: add `gzip off;` to the city's `location` block in nginx (as in `ops/nginx/city.location.conf`), then `nginx -t && systemctl reload nginx` as root.
+- The drill workers (`drill-a`, `drill-b`) show on the Workers page: they belong to the tester and stay disabled between drill runs. They cost nothing and take `drill` jobs only.

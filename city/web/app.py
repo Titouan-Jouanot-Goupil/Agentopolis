@@ -41,6 +41,7 @@ SECURITY_HEADERS = [
     (b"strict-transport-security", b"max-age=31536000"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
     (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"same-origin"),
 ]
 
 

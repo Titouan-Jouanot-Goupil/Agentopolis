@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 API = "v1.44"   # oldest API version the city needs; newer daemons accept it
+SLOW = 120.0    # seconds for creating or starting a container
 USER = "10001:0"
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 
@@ -56,11 +57,13 @@ class Docker:
         return r.status_code == 200
 
     async def create(self, name: str, spec: dict) -> str:
-        r = await self._req("POST", "/containers/create", params={"name": name}, json=spec)
+        # a busy daemon (a large image being unpacked, a disk usage count) can take
+        # longer than the usual 30 s to create or start a container
+        r = await self._req("POST", "/containers/create", params={"name": name}, json=spec, timeout=SLOW)
         return r.json()["Id"]
 
     async def start(self, cid: str) -> None:
-        await self._req("POST", f"/containers/{cid}/start", ok=(204, 304))
+        await self._req("POST", f"/containers/{cid}/start", ok=(204, 304), timeout=SLOW)
 
     async def wait(self, cid: str, timeout: float | None = None) -> int:
         r = await self._req("POST", f"/containers/{cid}/wait", timeout=timeout)
@@ -72,6 +75,15 @@ class Docker:
 
     async def kill(self, cid: str) -> None:
         await self._req("POST", f"/containers/{cid}/kill", ok=(204, 404, 409))
+
+    async def restart(self, cid: str, stop_timeout: int = 10) -> None:
+        await self._req("POST", f"/containers/{cid}/restart", params={"t": str(stop_timeout)},
+                        timeout=stop_timeout + 90)
+
+    async def network_disconnect(self, network: str, cid: str) -> None:
+        """Cut a container off a network (the tester's drill: a worker loses its network)."""
+        await self._req("POST", f"/networks/{network}/disconnect", json={"Container": cid, "Force": True},
+                        ok=(200, 404))
 
     async def remove(self, cid: str) -> None:
         await self._req("DELETE", f"/containers/{cid}", params={"force": "true", "v": "true"}, ok=(204, 404, 409))

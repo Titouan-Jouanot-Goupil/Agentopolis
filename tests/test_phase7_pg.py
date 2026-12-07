@@ -10,6 +10,7 @@ import pytest
 
 from city.dispatcher import service
 from city.dispatcher.service import Dispatcher
+from city.security.service import KINDS
 
 from .conftest import needs_pg, open_records
 from .test_phase4_pg import admin_session, city  # noqa: F401 - the fixture
@@ -52,12 +53,12 @@ def test_security_records(pg_dsn):
             t1 = await records.stask_create("scan", "alice")
             assert t1 and await records.stask_create("scan", "bob") is None
             t2 = await records.stask_create("patch", "alice", {"force": True})
-            claimed = await records.stask_claim()
+            claimed = await records.stask_claim(KINDS)
             assert claimed["id"] == t1 and claimed["status"] == "running"
-            assert (await records.stask_claim())["options"] == {"force": True}
+            assert (await records.stask_claim(KINDS))["options"] == {"force": True}
             await records.stask_finish(t1, True)
             assert await records.stask_create("scan", "bob")                     # the old one is done
-            assert await records.stasks_interrupted() == 1                       # t2 was running
+            assert await records.stasks_interrupted(KINDS) == 1                # t2 was running
             assert {t["id"]: t["status"] for t in await records.stasks_recent()}[t2] == "failed"
 
             # claims

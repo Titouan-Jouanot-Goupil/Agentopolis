@@ -1,8 +1,11 @@
 """The Security page: open CVEs by severity, the last scans, patch runs and
-backups, new releases of the pinned tools, and the VM's pending reboot.
+backups, new releases of the pinned tools, the VM's pending reboot, and the
+tester's runs, crash drills and findings.
 
 The website has no Docker socket: Scan now, Patch now, Back up now and Roll
-back queue a task that the security container runs.
+back queue a task that the security container runs; the Run buttons of the
+tests queue one for the tester container. Pause tests stops the running test
+at once.
 """
 
 from __future__ import annotations
@@ -13,6 +16,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city.security.trivy import PIP_BUNDLED
+from city.tester import drills as tester_drills
+from city.tester import service as tester_service
+from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
 
 router = APIRouter()
@@ -20,6 +26,9 @@ router = APIRouter()
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 VULNS_LIMIT = 300               # rows in the findings table, most serious first
 TASKS = {"scan": "Scan now", "patch": "Patch now", "backup": "Back up now", "rollback": "Roll back the last patch run"}
+SECURITY_KINDS = tuple(TASKS)
+TEST_KINDS = tester_service.KINDS
+TEST_RESULTS = {"ok": "passed", "findings": "findings", "failed": "failed", "skipped": "skipped", None: "running"}
 RESULTS = {
     "ok": "rolled out", "nothing": "nothing to patch", "refused": "refused (more serious findings)",
     "rolled_back": "rolled back", "failed": "failed", None: "running",
@@ -60,6 +69,7 @@ async def _view(request: Request, component: str | None) -> dict:
                            "fixable": info.get("fixable"), "error": info.get("error")})
     severities = None if component else ["CRITICAL", "HIGH"]
     now = datetime.now(UTC)
+    tasks_open = await records.stasks_open()
     vm = await records.state_get("vm_host")
     releases = []
     for r in await records.releases():
@@ -80,13 +90,38 @@ async def _view(request: Request, component: str | None) -> dict:
         "patched": await records.vulns_patched_recent(7, 30),
         "scans": scans, "last_scan": last_scan,
         "runs": await records.patch_runs(10), "results": RESULTS,
-        "tasks_open": await records.stasks_open(), "tasks": await records.stasks_recent(8), "task_names": TASKS,
+        "tasks_open": [t for t in tasks_open if t["kind"] in SECURITY_KINDS],
+        "tasks": [t for t in await records.stasks_recent(20) if t["kind"] in SECURITY_KINDS][:8],
+        "task_names": TASKS,
         "backups": await records.backups_recent(14),
         "releases": releases,
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
         "paused": await records.claims_paused(),
         "nightly": next_nightly(settings.security_nightly_utc, now), "auto_patch": settings.security_auto_patch,
         "severities": SEVERITIES,
+        "tests": await tests_view(records, settings, tasks_open),
+    }
+
+
+async def tests_view(records, settings, tasks_open: list[dict]) -> dict:
+    last = await records.test_last()
+    recent = await records.test_runs(15)
+    history = await records.drill_history(2)
+    drills = []
+    for name in (*tester_drills.DRILLS, "reboot"):
+        runs = history.get(name, [])
+        drills.append({"name": name, "expected": tester_drills.EXPECTED[name], "runs": runs,
+                       "twice": len(runs) == 2 and all(r["result"] == "ok" for r in runs)})
+    return {
+        "kinds": [{"kind": k, "title": tester_service.TITLES[k], "schedule": tester_service.schedule_text(k, settings),
+                   "last": last.get(k)} for k in TEST_KINDS],
+        "running": [r for r in recent if r["finished_at"] is None],
+        "open": [t for t in tasks_open if t["kind"] in TEST_KINDS],
+        "recent": recent, "drills": drills, "results": TEST_RESULTS,
+        "findings": await records.findings_list("open", 200), "finding_counts": await records.findings_counts(),
+        "resolved": await records.findings_list("resolved", 10),
+        "paused": await records.state_get(PAUSED_KEY), "drills_off": await records.state_get(DRILLS_OFF_KEY),
+        "public_url": bool(settings.public_url),
     }
 
 
@@ -97,6 +132,9 @@ async def security_page(request: Request, component: str | None = None, note: st
         component = None
     return render(request, "security.html", session, v=await _view(request, component), pip_bundled=PIP_BUNDLED,
                   note={"queued": "Queued: the security service starts it within a few seconds.",
+                        "test-queued": "Queued: the tester starts it within a few seconds.",
+                        "paused": "Tests paused: the running one stops now, and none starts until you resume.",
+                        "resumed": "Tests resumed.", "drills-on": "Crash drills are on again.",
                         "busy": "One of those is already waiting or running."}.get(note or ""))
 
 
@@ -105,6 +143,15 @@ async def security_live(request: Request) -> Response:
     """What runs now, polled while a task is open."""
     session = await admin(request)
     return render(request, "partials/security_live.html", session, v=await _view(request, None))
+
+
+@router.get("/security/tests-live", response_class=HTMLResponse)
+async def security_tests_live(request: Request) -> Response:
+    """The Tests panel, polled while a test runs or waits."""
+    session = await admin(request)
+    records = request.app.state.records
+    tests = await tests_view(records, request.app.state.settings, await records.stasks_open())
+    return render(request, "partials/security_tests.html", session, v={"tests": tests})
 
 
 @router.post("/security/task")
@@ -119,6 +166,41 @@ async def security_task(request: Request) -> Response:
         raise HTTPException(400, "tick the box to confirm the rollback")
     tid = await request.app.state.records.stask_create(kind, session.admin_name, options)
     return go(request, "/security?note=" + ("queued" if tid else "busy"))
+
+
+@router.post("/security/test")
+async def security_test(request: Request) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    records = request.app.state.records
+    action = str(form.get("action", "run"))
+    if action == "pause":
+        await records.state_set(PAUSED_KEY, {"by": session.admin_name})
+        return go(request, "/security?note=paused#tests")
+    if action == "resume":
+        await records.state_delete(PAUSED_KEY)
+        return go(request, "/security?note=resumed#tests")
+    if action == "drills-on":
+        await records.state_delete(DRILLS_OFF_KEY)
+        return go(request, "/security?note=drills-on#tests")
+    kind = str(form.get("kind", ""))
+    if kind not in TEST_KINDS:
+        raise HTTPException(400, "unknown test")
+    options = {}
+    if kind == "drills" and str(form.get("only", "")) in tester_drills.DRILLS:
+        options = {"only": [str(form.get("only"))]}
+    tid = await records.stask_create(kind, session.admin_name, options)
+    return go(request, "/security?note=" + ("test-queued" if tid else "busy") + "#tests")
+
+
+@router.get("/security/tests/{run_id}", response_class=HTMLResponse)
+async def test_run_page(request: Request, run_id: int) -> Response:
+    session = await admin(request)
+    run = await request.app.state.records.test_run(run_id)
+    if not run:
+        raise HTTPException(404, "no such test run")
+    return render(request, "security_test.html", session, run=run, results=TEST_RESULTS,
+                  title=tester_service.TITLES.get(run["kind"], run["kind"]))
 
 
 @router.get("/security/runs/{run_id}", response_class=HTMLResponse)

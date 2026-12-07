@@ -1,5 +1,5 @@
-# Agentopolis. Phase 7: db, web, dispatcher, ollama, planner, security. Start with: docker compose up -d --build
-# Worker images are built apart: docker compose --profile workers build
+# Agentopolis. Phase 8: db, web, dispatcher, ollama, planner, security, tester. Start with: docker compose up -d --build
+# Worker and scanner images are built apart: docker compose --profile workers --profile scanners build
 # Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
 name: city
 
@@ -77,6 +77,9 @@ services:
     image: city-app:latest
     pull_policy: never             # built by the web service
     command: ["city", "dispatcher"]
+    # A small init as PID 1: a crash of the dispatcher's process is an exit
+    # Docker restarts (the tester's drill kills it from inside, as a crash would).
+    init: true
     environment:
       CITY_SETTINGS: /srv/city/settings.toml
     volumes:
@@ -180,6 +183,43 @@ services:
       start_period: 30s
     mem_limit: 1g
 
+  # Health checks (15 min), website checks (6 h), a ZAP baseline of the live
+  # site (daily), and weekly: an attack scan on a throwaway copy of the stack
+  # (city/tester/attack.yaml), crash drills, a backup restore test and a code
+  # review. It drives the rootless daemon (scanner containers, the throwaway
+  # copy, the drills' faults), writes the drill workers' files, and asks the
+  # host's reporter for status reports through /srv/city/status/requests.
+  tester:
+    <<: *hardened
+    image: city-security:latest
+    pull_policy: never             # built by the security service
+    command: ["city-tester", "run"]
+    # /drill-volume: the small volume the disk drill fills to 95%.
+    tmpfs: [/tmp, "/drill-volume:size=16m,mode=1777"]
+    environment:
+      CITY_SETTINGS: /srv/city/settings.toml
+      CITY_SECURITY_DIR: /srv/city/tester      # its clean clones and throwaway secrets
+    volumes:
+      - *settings-mount
+      - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
+      - {type: bind, source: /srv/city/app, target: /srv/city/app, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/tester, target: /srv/city/tester, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/backups, target: /srv/city/backups, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/status, target: /srv/city/status, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/status/requests, target: /srv/city/status/requests, bind: {create_host_path: false}}
+    depends_on:
+      db: {condition: service_healthy}
+    secrets: [db_password]
+    networks: [internal, egress]   # internal: db and web; egress: the public site, as a visitor
+    healthcheck:
+      test: ["CMD", "city-tester", "health-check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    mem_limit: 768m
+
   # Worker images: built, never started here. The dispatcher starts one
   # container per job from them.
   worker-aider:
@@ -191,6 +231,23 @@ services:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-codex/Dockerfile}
     image: city-worker-codex:latest
+
+  # Scanner images: built, never started here. The tester starts them for a
+  # scan and removes them after: docker compose --profile scanners build
+  scanner-testssl:
+    profiles: [scanners]
+    build: {context: images/scanners/testssl}
+    image: city-scanner-testssl:latest
+
+  scanner-zap:
+    profiles: [scanners]
+    build: {context: images/scanners/zap}
+    image: city-scanner-zap:latest
+
+  scanner-nuclei:
+    profiles: [scanners]
+    build: {context: images/scanners/nuclei}
+    image: city-scanner-nuclei:latest
 
 networks:
   internal: {internal: true}   # no internet: db lives only here

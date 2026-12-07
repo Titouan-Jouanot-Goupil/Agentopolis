@@ -22,6 +22,27 @@ class AdapterError(Exception):
     pass
 
 
+class Unreachable(AdapterError):
+    """The model server or the provider cannot be reached: the network is gone."""
+
+
+# A lost network, as Python, litellm, curl-like clients and Codex print it.
+UNREACHABLE_RE = re.compile(
+    r"connection refused|name or service not known|temporary failure in name resolution|network is unreachable"
+    r"|no route to host|cannot connect to host|connect ?timeout|connection timed out|failed to lookup address"
+    r"|dns error|error sending request for url", re.I)
+
+
+def unreachable_fields(lines: list[str], code: int, context: re.Pattern | None = None, window: int = 40) -> dict:
+    """The report fields of a lost network, or {} when the output shows none. A
+    line is trusted when the CLI failed, or when it is the CLI's own client error
+    (context): a job's own output may mention a refused connection."""
+    for line in reversed(lines[-window:]):
+        if UNREACHABLE_RE.search(line) and (code not in (0, 124) or (context and context.search(line))):
+            return {"unreachable": True, "unreachable_message": " ".join(line.split())[:300]}
+    return {}
+
+
 # Terminal escape sequences (colors, cursor moves, titles, links) and other
 # control characters. Some CLIs print colors even with NO_COLOR (Codex's sign-in
 # screen does), and the website would show them as junk like "[90m".
@@ -125,6 +146,10 @@ RESUME_REASONS = {
     "reboot": "the city restarted",
     "lease_expired": "its worker stopped answering",
     "handoff": "its worker stopped and handed it off",
+    "patching": "the city patched its images",
+    "oom": "its container hit its memory cap",
+    "unreachable": "its worker lost its network",
+    "docker": "the city could not reach Docker in time",
 }
 FINAL_REPORT = """Done: what you changed
   Not done: what is left, or nothing

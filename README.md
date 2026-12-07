@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 7 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a Workers page to add, test, log in and remove workers in seconds, cost badges and a three-lock Paid guard, a free local-model worker, a Codex worker on a free ChatGPT login, and the planner: Claude Code on your Pro login in a terminal on the website, writing, accepting and retrying jobs through the city's MCP tools; a Status page with the VM's CPU, memory and disk, and what the city uses; workers that hit a quota sleep until it resets while their job goes to another worker at once, and a killed container or a reboot never loses a job; handoffs: a run that uses 85% of its budget, or whose worker is disabled, commits its work and leaves a HANDOFF.md, and the next worker, on any model, picks the job up from it and the city's progress log; a security service that scans the VM and every image with Trivy, rebuilds outdated images at night, tests them on a throwaway stack, rolls them out one service at a time and puts the previous image back on any failure, backs up the database, and lists new releases of the pinned tools on a Security page).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo. **Status: phase 8 of 10** (projects cloned from a URL, jobs, a dispatcher that runs each job in its own container, a Workers page to add, test, log in and remove workers in seconds, cost badges and a three-lock Paid guard, a free local-model worker, a Codex worker on a free ChatGPT login, and the planner: Claude Code on your Pro login in a terminal on the website, writing, accepting and retrying jobs through the city's MCP tools; a Status page with the VM's CPU, memory and disk, and what the city uses; workers that hit a quota sleep until it resets while their job goes to another worker at once, and a killed container or a reboot never loses a job; handoffs: a run that uses 85% of its budget, or whose worker is disabled, commits its work and leaves a HANDOFF.md, and the next worker, on any model, picks the job up from it and the city's progress log; a security service that scans the VM and every image with Trivy, rebuilds outdated images at night, tests them on a throwaway stack, rolls them out one service at a time and puts the previous image back on any failure, backs up the database, and lists new releases of the pinned tools on a Security page; a tester that checks the city's health every 15 minutes and its website every 6 hours, scans the live site passively, attacks a throwaway copy every week, runs crash drills on the city's own containers, restores the latest backup and reviews the code, and reports what it finds).
 
 ## Technologies
 
@@ -12,6 +12,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Planner | Claude Code (Pro login only) in tmux, served by ttyd through the website; the city MCP server |
 | Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login |
 | Security | Trivy; nightly rebuilds, rollouts and rollbacks through Docker Compose |
+| Tester | testssl.sh, ZAP, Nuclei, crash drills on the city's own containers |
 | Runtime | Docker Engine with Compose, rootless |
 | Front door | nginx with SSL, the city on `127.0.0.1:3032` under `/city` |
 
@@ -34,6 +35,7 @@ systemctl --user restart docker                    # applies the socket group se
 ./ops/status.py test
 ./ops/status.py install-user-units                 # answers the security service's report requests
 docker compose --profile workers build             # worker images
+docker compose --profile scanners build            # the tester's scanners
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model, once
 docker compose exec web city admin create <your-name> --generate

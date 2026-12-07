@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Test run #{{ run.id }} · Agentopolis{% endblock %}
+{% block content %}
+<p><a href="{{ base_path }}/security#tests">← Security</a></p>
+<h1>{{ title }} #{{ run.id }}</h1>
+<dl class="facts">
+  <dt>Why</dt><dd>{{ run.trigger }}</dd>
+  <dt>Started</dt><dd>{{ run.started_at | dt }}</dd>
+  <dt>Ended</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}running{% endif %}</dd>
+  <dt>Result</dt><dd>{{ results.get(run.result, run.result) }}</dd>
+  {% if run.summary.expected %}<dt>Expected</dt><dd>{{ run.summary.expected }}</dd>{% endif %}
+  {% if run.summary.error %}<dt>Why it failed</dt><dd class="error">{{ run.summary.error }}</dd>{% endif %}
+</dl>
+<section class="panel">
+  <h2>Summary</h2>
+  <dl class="facts small">{% for k, val in run.summary | dictsort %}{% if k not in ("expected", "error") %}
+    <dt>{{ k | replace("_", " ") }}</dt><dd>{% if val is mapping %}{% for a, b in val | dictsort %}{{ a }}: {{ b }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif val is iterable and val is not string %}{{ val | join(", ") }}{% else %}{{ val }}{% endif %}</dd>
+  {% endif %}{% endfor %}</dl>
+</section>
+<section class="panel">
+  <h2>Log</h2>
+  <pre class="log"{% if not run.finished_at %} hx-get="{{ base_path }}/security/tests/{{ run.id }}" hx-select="pre.log" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>{{ run.log | plain }}</pre>
+</section>
+{% endblock %}

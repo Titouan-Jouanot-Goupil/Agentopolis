@@ -4,7 +4,9 @@ run (the default): reads $CITY_ADAPTER, runs that adapter on /work, and always
 tries to leave a report in /logs. Exit 0 when the report is written, 1 when
 even that failed. A quota stop is outcome "quota" with "resets_at" (UTC, or
 null when the CLI gave no time): the dispatcher puts the worker to sleep and
-gives the job, with its commits, to another worker. A run that reaches 85% of
+gives the job, with its commits, to another worker. A lost network (the
+model server or the provider unreachable) is outcome "unreachable": the worker
+sleeps a few minutes and the job goes back to ready. A run that reaches 85% of
 its budget, or that the dispatcher asks to stop (its worker was disabled), stops
 the CLI, commits, and has the model write HANDOFF.md: outcome "handoff", and the
 job goes back to ready for any worker. See city/adapters/handoff.py.
@@ -35,9 +37,9 @@ PAID_KEYS = {
 
 
 def adapters() -> dict:
-    from city.adapters import aider, codex
+    from city.adapters import aider, codex, drill
 
-    return {"aider": aider, "codex": codex}
+    return {"aider": aider, "codex": codex, "drill": drill}
 
 
 def paid_key_set(name: str) -> str | None:
@@ -117,6 +119,12 @@ def run_job(name: str, worker: str) -> int:
             text, by = handoff.finalize(job, None, "the worker ran out of quota", worker, model, last_words)
             report.update(outcome="quota", handoff=text[-20_000:], handoff_by=by)
             progress(f"quota reached; it resets at {report.get('resets_at') or 'an unknown time'}")
+        elif report.get("unreachable") and not stop:
+            # The worker lost its network: the job, its work committed, goes to a worker that has one.
+            common.commit_leftovers(job["id"], "work in progress, committed when the network was lost")
+            text, by = handoff.finalize(job, None, "the worker lost its network", worker, model, last_words)
+            report.update(outcome="unreachable", handoff=text[-20_000:], handoff_by=by)
+            progress(f"network unreachable ({report.get('unreachable_message') or 'no detail'}): handing off")
         elif stop:
             why = handoff.STOP_REASONS[stop]
             common.commit_leftovers(job["id"], f"work in progress, committed at a handoff ({why})")

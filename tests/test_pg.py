@@ -57,7 +57,7 @@ def test_migrations_and_store():
     async def body(store, first, second):
         assert first == ["001_admins_sessions.sql", "002_projects_jobs_workers.sql",
                          "003_worker_tasks_paid_lock.sql", "004_planner.sql", "005_quotas_interruptions.sql",
-                         "006_handoffs.sql", "007_security.sql"]
+                         "006_handoffs.sql", "007_security.sql", "008_tester.sql", "009_docker_pause.sql"]
         assert second == []
         now = datetime.now(UTC)
         await store.ping()

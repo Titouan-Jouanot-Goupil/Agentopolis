@@ -43,6 +43,13 @@ def compose_config(root: Path = ROOT) -> dict:
         "security": built("images/security/Dockerfile", "city-security:latest"),
         "worker-aider": built("images/worker-aider/Dockerfile", "city-worker-aider:latest", profiles=["workers"]),
         "worker-codex": built("images/worker-codex/Dockerfile", "city-worker-codex:latest", profiles=["workers"]),
+        "tester": {"image": "city-security:latest"},
+        "scanner-testssl": {"image": "city-scanner-testssl:latest", "profiles": ["scanners"],
+                            "build": {"context": str(root / "images" / "scanners" / "testssl"), "dockerfile": "Dockerfile"}},
+        "scanner-zap": {"image": "city-scanner-zap:latest", "profiles": ["scanners"],
+                        "build": {"context": str(root / "images" / "scanners" / "zap"), "dockerfile": "Dockerfile"}},
+        "scanner-nuclei": {"image": "city-scanner-nuclei:latest", "profiles": ["scanners"],
+                           "build": {"context": str(root / "images" / "scanners" / "nuclei"), "dockerfile": "Dockerfile"}},
     }}
 
 
@@ -50,7 +57,8 @@ def compose_config(root: Path = ROOT) -> dict:
 def test_the_catalog_of_city_images():
     cat = images.catalog(compose_config())
     assert [i.name for i in cat] == ["city-db", "city-app", "city-ollama", "city-planner", "city-worker-aider",
-                                     "city-worker-codex", "city-security"]
+                                     "city-worker-codex", "city-scanner-testssl", "city-scanner-zap",
+                                     "city-scanner-nuclei", "city-security"]
     by = {i.name: i for i in cat}
     assert by["city-app"].services == ["web", "dispatcher"] and by["city-app"].build_service == "web"
     assert by["city-app"].base == "python:3.13-slim"                 # FROM base -> the stage's own base
@@ -437,9 +445,9 @@ def test_an_outdated_base_is_rebuilt_tested_and_rolled_out(fake_run):
     assert names == ["city-app", "city-planner", "city-worker-codex", "city-security"]   # on python:3.13-slim
     app = run["images"][0]
     assert app["reasons"] == ["newer base image python:3.13-slim"] and app["result"] == "rolled_out"
-    assert ups(FakeCompose.calls) == ["web", "dispatcher", "planner"]          # the security service: by helper
+    assert ups(FakeCompose.calls) == ["web", "dispatcher", "planner", "tester"]   # the security service: by helper
     builds = [c for c in FakeCompose.calls if "build" in c]
-    assert builds[0] == ["--profile", "workers", "build", "--pull", "--no-cache", "web"]
+    assert builds[0] == ["--profile", "workers", "--profile", "scanners", "build", "--pull", "--no-cache", "web"]
     assert docker.images["city-app:previous"]["Id"] == old_app
     assert docker.images["city-app:latest"]["RootFS"]["Layers"] == ["new-base", "web-new"]
     assert "city-app:candidate" not in docker.images
@@ -603,7 +611,7 @@ def test_the_new_security_container_records_its_self_update_when_the_helper_is_d
         async def patch_update(self, rid, images, log, result=None):
             self.run.update(images=images, log=log, result=result or self.run["result"])
 
-        async def stask_claim(self):
+        async def stask_claim(self, kinds):
             return None
 
         async def state_get(self, key):

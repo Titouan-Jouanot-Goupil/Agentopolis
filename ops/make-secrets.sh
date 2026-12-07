@@ -51,6 +51,8 @@ find "$CITY/workers" -maxdepth 1 -name '*.toml' -user "$(id -u)" -exec chmod 660
 # in backups/. (Its report requests go to /srv/city/status/requests, made by
 # ops/status.py init.)
 mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/backups"
+# The tester (the same user): its clean clones and the throwaway copy's secrets.
+mkdir -p "$CITY/tester" && chmod 2770 "$CITY/tester"
 
 # The rootless Docker socket must belong to the city's own group, which is group 0
 # inside containers: the dispatcher (user 10001, group 0) can then use it. By

@@ -82,12 +82,15 @@ def test_cli_error_still_writes_a_report(job_dirs):
     assert report["outcome"] == "error" and report["exit_code"] == 2 and report["commits"] == 1
 
 
-def test_missing_model_server_is_a_clear_error(job_dirs):
+def test_missing_model_server_is_unreachable(job_dirs):
+    """A model server that does not answer is a lost network, not the job's fault:
+    outcome unreachable, with a handoff, and the dispatcher gives the job back."""
     work, logs, fake = job_dirs
     p = run_adapter(work, logs, fake, CITY_MODEL_ENDPOINT="http://127.0.0.1:9")
     assert p.returncode == 0
     report = json.loads((logs / "report.json").read_text())
-    assert report["outcome"] == "error" and "does not answer" in report["error"]
+    assert report["outcome"] == "unreachable" and "does not answer" in report["unreachable_message"]
+    assert report["handoff"]
 
 
 def test_claude_adapter_refuses_an_api_key(job_dirs):

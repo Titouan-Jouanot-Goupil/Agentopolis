@@ -18,8 +18,9 @@ import time
 import urllib.error
 import urllib.request
 
-from city.adapters.common import (AdapterError, LOGS, build_prompt, drop_empty_new_files, handoff_section,
-                                  mentioned_files, new_files_named, progress, quota_fields, run_streaming, summary_from)
+from city.adapters.common import (LOGS, AdapterError, Unreachable, build_prompt, drop_empty_new_files, handoff_section,
+                                  mentioned_files, new_files_named, progress, quota_fields, run_streaming, summary_from,
+                                  unreachable_fields)
 from city.adapters.handoff import TokenCount
 
 AIDER = shlex.split(os.environ.get("CITY_AIDER_BIN") or shutil.which("aider") or "/opt/aider/bin/aider")
@@ -29,8 +30,10 @@ def ollama_models(endpoint: str) -> list[str]:
     try:
         with urllib.request.urlopen(endpoint.rstrip("/") + "/api/tags", timeout=20) as resp:
             data = json.load(resp)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise AdapterError(f"the model server at {endpoint} does not answer: {exc}") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise Unreachable(f"the model server at {endpoint} does not answer: {exc}") from None
+    except ValueError as exc:
+        raise AdapterError(f"the model server at {endpoint} sent no model list: {exc}") from None
     return [m.get("name", "") for m in data.get("models", [])]
 
 
@@ -116,6 +119,8 @@ RATE_LIMITED_RE = re.compile(r"litellm\.RateLimitError|API provider has rate lim
                              r"|litellm\.\w+Error:.*\b(rate.?limit|quota|429|resource.?exhausted|too many requests)",
                              re.I)
 QUOTA_RE = re.compile(r"(rate.?limit|quota|429|resource.?exhausted|too many requests)", re.I)
+# Aider gives up on a lost network with exit 0 too: a litellm error line is trusted.
+LITELLM_ERROR_RE = re.compile(r"litellm\.\w*Error|APIConnectionError", re.I)
 
 
 def session_cost(lines: list[str]) -> float | None:
@@ -152,7 +157,10 @@ def cost_fields(lines: list[str]) -> dict:
 def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     model, endpoint, env = aider_env()
     if endpoint:
-        check_model(model, endpoint)
+        try:
+            check_model(model, endpoint)
+        except Unreachable as exc:
+            return 1, [str(exc)], {"model": model, "unreachable": True, "unreachable_message": str(exc)[:300]}
     prompt_file = "/tmp/prompt.md"
     with open(prompt_file, "w", encoding="utf-8") as f:
         f.write(build_prompt(job, commands=False))       # Aider runs no command
@@ -167,6 +175,8 @@ def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     quota = quota_fields(lines, RATE_LIMITED_RE, QUOTA_RE, code)
     if quota:
         extra.update(quota, error="the provider refused the request: quota or rate limit (see the log)")
+    elif lost := unreachable_fields(lines, code, LITELLM_ERROR_RE):
+        extra.update(lost)
     return code, lines, extra
 
 
