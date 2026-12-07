@@ -53,8 +53,12 @@ class Docker:
         return r.status_code == 200
 
     async def image_exists(self, image: str) -> bool:
+        return await self.image_id(image) is not None
+
+    async def image_id(self, image: str) -> str | None:
+        """The image's id (it changes with each build), or None when it is not there."""
         r = await self._req("GET", f"/images/{image}/json", ok=(200, 404))
-        return r.status_code == 200
+        return str(r.json().get("Id") or image) if r.status_code == 200 else None
 
     async def create(self, name: str, spec: dict) -> str:
         # a busy daemon (a large image being unpacked, a disk usage count) can take

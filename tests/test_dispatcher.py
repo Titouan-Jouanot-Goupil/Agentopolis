@@ -81,6 +81,9 @@ class FakeDocker:
     async def image_exists(self, image):
         return True
 
+    async def image_id(self, image):
+        return f"sha256:{image}"
+
     async def create(self, name, spec):
         self.created.append(spec)
         self.procs[name] = {"spec": spec, "out": "", "err": ""}
@@ -92,6 +95,9 @@ class FakeDocker:
         env.update(PATH=os.environ["PATH"], PYTHONPATH=str(REPO), GIT_CONFIG_GLOBAL="/dev/null")
         if spec["Labels"]["city.role"] == "git":
             cmd = [sys.executable, "-m", "city.projects.gittask"]
+        elif spec["Labels"]["city.role"] == "probe":           # the adapter code check: this repo's adapters
+            cmd = [sys.executable, "-m", "city.adapters", *spec["Cmd"]]
+            env["HOME"] = str(self.fake_aider.parent / "probe-home")
         else:
             binds = {b.split(":")[1]: b.split(":")[0] for b in spec["HostConfig"]["Binds"]}
             env.update(CITY_WORK=binds["/work"], CITY_LOGS=binds["/logs"], CITY_AIDER_BIN=f"{sys.executable} {self.fake_aider}",

@@ -262,6 +262,9 @@ class TaskDocker:
     async def image_exists(self, image):
         return True
 
+    async def image_id(self, image):
+        return f"sha256:{image}"
+
     async def volume_create(self, name, labels):
         self.volumes.setdefault(name, labels)
 

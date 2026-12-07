@@ -490,3 +490,71 @@ def test_the_incident_watch_on_the_database(city9, tmp_path, monkeypatch):
     assert len(files) == 1
     body = json.loads(files[0].read_text())
     assert body["kind"] == "incident" and body["from"] == "tester" and "service tester is stopped" in body["message"]
+
+
+def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, monkeypatch):
+    from city.dispatcher import service
+    monkeypatch.setattr(service, "IMAGE_CHECK_SECONDS", 0)
+    (tmp_path / "workers").mkdir()
+    (tmp_path / "workers" / "local.toml").write_text(LOCAL)
+    settings = Settings(projects_dir=str(tmp_path / "projects"), workers_dir=str(tmp_path / "workers"),
+                        job_memory_mb=1, memory_reserve_mb=0)
+
+    class ImageDocker:
+        def __init__(self):
+            self.image, self.code, self.probes = "sha256:old", "0123456789abcdef", 0
+
+        async def image_id(self, image):
+            return self.image
+
+        async def image_exists(self, image):
+            return True
+
+        async def create(self, name, spec):
+            assert spec["Cmd"] == ["version"]
+            self.probes += 1
+            return name
+
+        async def start(self, cid):
+            pass
+
+        async def wait(self, cid, timeout=None):
+            return 0
+
+        async def logs(self, cid, tail="all"):
+            return "CITY-RESULT " + json.dumps({"code": self.code}) + "\n", ""
+
+        async def remove(self, cid):
+            pass
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        docker = ImageDocker()
+        d = Dispatcher(settings, records, docker)
+        try:
+            await d.sync_workers(True)
+            pid = await records.project_create("demo", str(tmp_path / "projects" / "demo"), None)
+            await records.project_set_status(pid, "active")
+            await records._exec("UPDATE projects SET repo_state = 'ready' WHERE id = %s", (pid,))
+            job_id = await records.job_create(pid, "Change", "g")
+            await d.start_jobs()
+            w = await records.worker_by_slug("local")
+            assert w["status"] == "error" and "other adapter code than the city" in w["last_error"]
+            assert (await records.job_get(job_id))["status"] == "ready" and not d.jobs
+            await d.start_jobs()
+            assert docker.probes == 1                                       # one check per image build
+            # rebuilt from the city's tree: a new image id, the city's code
+            docker.image, docker.code = "sha256:new", service.ADAPTER_CODE
+            claimed = []
+
+            async def no_run(job, worker):
+                claimed.append(job["id"])
+            monkeypatch.setattr(d, "run_job", no_run)
+            await d.start_jobs()
+            await asyncio.gather(*d.jobs.values())
+            w = await records.worker_by_slug("local")
+            assert w["status"] in ("idle", "working") and docker.probes == 2 and claimed == [job_id]
+        finally:
+            await pool.close()
+
+    asyncio.run(body())

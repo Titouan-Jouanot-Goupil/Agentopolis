@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -156,6 +157,16 @@ FINAL_REPORT = """Done: what you changed
   Tests: the checks you ran and their results, or none
   Confidence: high, medium or low
   Questions: for the planner, or none"""
+
+
+def code_hash(root: Path | None = None) -> str:
+    """A hash of this package's code (every .py file). Worker images carry their own
+    copy of city/adapters: the dispatcher compares an image's hash with its own, so a
+    worker image built before a city update never runs old adapter code unnoticed."""
+    h = hashlib.sha256()
+    for f in sorted((root or Path(__file__).parent).glob("*.py")):
+        h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
 
 
 def answers_section(answers) -> list[str]:

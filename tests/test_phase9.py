@@ -508,3 +508,67 @@ def test_service_containers_skip_containers_from_the_service_image():
             await d.close()
 
     assert asyncio.run(body()) == ["web1"]
+
+
+# ---------- worker images carry the city's adapter code ----------
+
+def test_the_adapter_reports_the_hash_of_its_code(tmp_path):
+    import shutil
+    import sys
+
+    from city.adapters import common
+    out = subprocess.run([sys.executable, "-m", "city.adapters", "version"], capture_output=True, text=True,
+                         env={**os.environ, "HOME": str(tmp_path / "home")}, check=True).stdout
+    assert out.strip() == "CITY-RESULT " + json.dumps({"code": common.code_hash()})
+    copy = tmp_path / "adapters"
+    shutil.copytree(Path(common.__file__).parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    assert common.code_hash(copy) == common.code_hash()
+    (copy / "README.txt").write_text("not code")
+    assert common.code_hash(copy) == common.code_hash()                  # only .py files count
+    (copy / "common.py").write_text((copy / "common.py").read_text() + "\n# changed\n")
+    assert common.code_hash(copy) != common.code_hash()
+
+
+class ProbeDocker:
+    """Answers the adapter code check with canned output."""
+
+    def __init__(self, out="", err="", fail=False):
+        self.out, self.err, self.fail = out, err, fail
+        self.created, self.removed = [], []
+
+    async def create(self, name, spec):
+        if self.fail:
+            raise OSError("daemon gone")
+        self.created.append(spec)
+        return name
+
+    async def start(self, cid):
+        pass
+
+    async def wait(self, cid, timeout=None):
+        return 0
+
+    async def logs(self, cid, tail="all"):
+        return self.out, self.err
+
+    async def remove(self, cid):
+        self.removed.append(cid)
+
+
+def test_the_adapter_code_check_of_an_image():
+    from city.config import Settings
+    from city.dispatcher import service
+
+    def verdict(docker):
+        return asyncio.run(service.Dispatcher(Settings(), None, docker).adapter_code_ok("city-worker-x:latest"))
+
+    same = ProbeDocker(out="CITY-RESULT " + json.dumps({"code": service.ADAPTER_CODE}) + "\n")
+    assert verdict(same) is True
+    spec = same.created[0]
+    assert spec["Cmd"] == ["version"] and spec["Labels"]["city.role"] == "probe" and same.removed
+    assert spec["HostConfig"]["NetworkMode"] == "none" and spec["HostConfig"]["ReadonlyRootfs"] is True
+    assert verdict(ProbeDocker(out='CITY-RESULT {"code": "0123456789abcdef"}\n')) is False
+    # an image older than the check itself: its adapter knows no "version" mode
+    assert verdict(ProbeDocker(err="usage: python -m city.adapters [run|test|login] (got 'version')\n")) is False
+    assert verdict(ProbeDocker(out="something else\n")) is None          # cannot tell: jobs still run
+    assert verdict(ProbeDocker(fail=True)) is None

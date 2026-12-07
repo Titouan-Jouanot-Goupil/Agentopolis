@@ -1,4 +1,4 @@
-"""Entry point of every worker image: python -m city.adapters [run|test|login]
+"""Entry point of every worker image: python -m city.adapters [run|test|login|version]
 
 run (the default): reads $CITY_ADAPTER, runs that adapter on /work, and always
 tries to leave a report in /logs. Exit 0 when the report is written, 1 when
@@ -16,6 +16,9 @@ scratch folder: "what is 17 + 25?" for aider; for codex, reading a random code
 from a file with a shell command, so a broken command tool fails the test. login: the adapter's sign-in flow (a device
 code for Codex), saved in the worker's own volume. Both print one line
 "CITY-RESULT {json}" or "CITY-ERROR message" for the dispatcher.
+
+version: prints the hash of the image's adapter code; the dispatcher gives no job
+to a worker whose image has other code than the city (built before an update).
 """
 
 from __future__ import annotations
@@ -223,7 +226,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_job(name, os.environ.get("CITY_WORKER", ""))
     if mode in ("test", "login"):
         return run_task(mode, name)
-    print(f"usage: python -m city.adapters [run|test|login] (got {mode!r})", file=sys.stderr)
+    if mode == "version":
+        print("CITY-RESULT " + json.dumps({"code": common.code_hash()}))
+        return 0
+    print(f"usage: python -m city.adapters [run|test|login|version] (got {mode!r})", file=sys.stderr)
     return 2
 
 

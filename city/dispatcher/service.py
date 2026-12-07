@@ -61,7 +61,7 @@ from pathlib import Path
 
 import httpx
 
-from city.adapters.common import strip_ansi
+from city.adapters.common import code_hash, strip_ansi
 from city.config import Settings
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
@@ -81,6 +81,10 @@ MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600}
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
+ADAPTER_CODE = code_hash()          # the city's adapter code: a worker image must carry the same
+PROBE_SECONDS = 60                  # the adapter code check of an image (python -m city.adapters version)
+PROBE_RETRY_SECONDS = 600           # a check that could not tell is tried again after this long
+IMAGE_CHECK_SECONDS = 60
 WAKE_CHECK = "dispatcher: wake-up check"      # requested_by of the test sent after a quota back-off
 KILLED_CODES = (137, 143)                       # SIGKILL, SIGTERM: stopped from outside
 MAX_INTERRUPTIONS = 3                           # killed that many times in a row: failed
@@ -257,6 +261,8 @@ class Dispatcher:
         self._force_sync = False
         self._warned: set[str] = set()
         self._images_seen: dict[str, float] = {}         # image -> when it was last found
+        self._image_checked: dict[str, tuple[str | None, float]] = {}     # image -> (problem, when)
+        self._image_code: dict[str, tuple[bool | None, float]] = {}       # image id -> (same code?, when)
         self.stopping = False                            # shutting down: interrupted runs are not failures
         self.projects_root = Path(settings.projects_dir)
         self.previews: dict[int, asyncio.Task] = {}      # job id -> its preview build
@@ -507,6 +513,55 @@ class Dispatcher:
             return True
         return False
 
+    async def image_problem(self, image: str) -> str | None:
+        """Why a worker image may take no job now, or None. Starts with "image ": a worker
+        in error for it goes back to idle by itself once the image is right."""
+        cached = self._image_checked.get(image)
+        if cached and time.monotonic() - cached[1] < IMAGE_CHECK_SECONDS:
+            return cached[0]
+        image_id = await self.docker.image_id(image)
+        if not image_id:
+            problem = f"image {image} is not built: docker compose --profile workers build"
+        else:
+            verdict, at = self._image_code.get(image_id, (None, None))
+            if at is None or (verdict is None and time.monotonic() - at > PROBE_RETRY_SECONDS):
+                verdict = await self.adapter_code_ok(image)
+                self._image_code[image_id] = (verdict, time.monotonic())
+            problem = None if verdict is not False else (
+                f"image {image} has other adapter code than the city (built before the last update): "
+                "docker compose --profile workers build")
+        self._image_checked[image] = (problem, time.monotonic())
+        return problem
+
+    async def adapter_code_ok(self, image: str) -> bool | None:
+        """Does the image carry the city's adapter code? None when the check cannot tell:
+        the jobs then run, and the check is tried again later."""
+        rs = RunSpec(image=image, cmd=["version"], network="none", memory_mb=128, pids=64, tmpfs_mb=16,
+                     labels={"city.role": "probe"})
+        cid = None
+        try:
+            cid = await self.docker.create(f"city-probe-{secrets.token_hex(4)}", rs.to_api())
+            await self.docker.start(cid)
+            await asyncio.wait_for(self.docker.wait(cid), PROBE_SECONDS)
+            out, err = await self.docker.logs(cid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a check that fails never stops the city
+            log.warning("adapter code check of %s failed: %s: %s", image, type(exc).__name__, exc)
+            return None
+        finally:
+            if cid:
+                await self.remove_quietly(cid)
+        ok, result, _ = parse_task_output(out, "the adapter code check")
+        if ok and "code" in result:
+            if result["code"] != ADAPTER_CODE:
+                log.warning("image %s has adapter code %s, the city %s", image, result["code"], ADAPTER_CODE)
+            return result["code"] == ADAPTER_CODE
+        if "usage: python -m city.adapters" in out + err:      # an adapter older than this check
+            log.warning("image %s has adapter code older than the city's", image)
+            return False
+        return None
+
     async def start_jobs(self) -> None:
         city = await self.records.city_paused()
         if city:
@@ -529,9 +584,12 @@ class Dispatcher:
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
-                if not await self.image_ready(w["image"]):
+                problem = await self.image_problem(w["image"])
+                if problem:
+                    if problem != w["last_error"]:
+                        await self.records.worker_set_status(w["id"], "error", problem)
                     continue
-                await self.records.worker_set_status(w["id"], "idle")    # the image was built since
+                await self.records.worker_set_status(w["id"], "idle")    # the image was (re)built since
                 w["status"] = "idle"
             if w["status"] not in ("idle", "working") or w["available_at"] > now:
                 continue
@@ -539,9 +597,9 @@ class Dispatcher:
                 continue
             free = w["max_running"] - self.running_for(w["id"])
             while free > 0 and self.busy() < self.settings.max_running:
-                if not await self.image_ready(w["image"]):
-                    await self.records.worker_set_status(
-                        w["id"], "error", f"image {w['image']} is not built: docker compose --profile workers build")
+                problem = await self.image_problem(w["image"])
+                if problem:
+                    await self.records.worker_set_status(w["id"], "error", problem)
                     break
                 if not self.memory_ok():
                     return
