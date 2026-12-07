@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Patch run #{{ run.id }} · Agentopolis{% endblock %}
+{% block content %}
+<p><a href="{{ base_path }}/security">← Security</a></p>
+<h1>Patch run #{{ run.id }}</h1>
+<dl class="facts">
+  <dt>Why</dt><dd>{{ run.trigger }}</dd>
+  <dt>Started</dt><dd>{{ run.started_at | dt }}</dd>
+  <dt>Ended</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}running{% endif %}</dd>
+  <dt>Result</dt><dd>{{ results.get(run.result, run.result) }}</dd>
+</dl>
+{% if run.images %}
+<section class="panel">
+  <h2>Images</h2>
+  <table class="stack">
+    <thead><tr><th>Image</th><th>Services</th><th>Why</th><th>Findings (Critical, High)</th><th>Result</th></tr></thead>
+    <tbody>{% for i in run.images %}
+      <tr><td class="lead">{{ i.image }}</td><td data-label="Services">{{ (i.services or []) | join(", ") or "none (jobs use it)" }}</td>
+        <td data-label="Why">{{ (i.reasons or []) | join("; ") }}</td>
+        <td data-label="Findings">{% if i.findings %}{{ i.findings.before.CRITICAL }}, {{ i.findings.before.HIGH }} → {{ i.findings.after.CRITICAL }}, {{ i.findings.after.HIGH }}{% else %}·{% endif %}</td>
+        <td data-label="Result">{{ i.result | replace("_", " ") }}{% if i.why %} <span class="small">({{ i.why }})</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+<section class="panel">
+  <h2>Log</h2>
+  <pre class="log"{% if not run.finished_at %} hx-get="{{ base_path }}/security/runs/{{ run.id }}" hx-select="pre.log" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>{{ run.log | plain }}</pre>
+</section>
+{% endblock %}

@@ -27,3 +27,15 @@ git_hosts = ["github.com", "gitlab.com"]
 
 # Other public ports on this VM, so the tester's health check does not report them (phase 8).
 expected_ports = []
+
+# The security service's night, in UTC (HH:MM): scan, database backup, release
+# check of the pinned tools, then a patch run. The VM's own unattended upgrades
+# reboot it at 04:30 local time when a kernel update needs it.
+security_nightly_utc = "01:30"
+# Roll out rebuilt images at night (false: scan and back up only; patch from the Security page).
+security_auto_patch = true
+# Database dumps kept in /srv/city/backups.
+security_keep_backups = 14
+# Postpone a rollout whose pre-flight report could not be pushed to the status repo
+# (a run that carries a Critical fix goes on anyway).
+security_require_report = true

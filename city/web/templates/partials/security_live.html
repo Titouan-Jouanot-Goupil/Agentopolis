@@ -1,0 +1,36 @@
+<section class="panel">
+  <h2>Now</h2>
+  {% if v.paused %}<p><span class="dot amber"></span> <strong>Job claims are paused</strong> ({{ v.paused.reason }}, by {{ v.paused.by }}, {{ v.paused.at | ago }}): running jobs hand off at their next step and resume after.</p>{% endif %}
+  {% for t in v.tasks_open %}
+  <p><span class="dot amber"></span> {{ v.task_names.get(t.kind, t.kind) }}: <strong>{{ t.status }}</strong>{% if t.started_at %} since {{ t.started_at | ago }}{% else %}, asked {{ t.created_at | ago }}{% endif %} by {{ t.requested_by }}.
+    {% if t.kind in ("patch", "rollback") and v.runs and v.runs[0].result is none %}<a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">Follow patch run #{{ v.runs[0].id }}</a>{% endif %}</p>
+  {% else %}
+  <p class="muted">Nothing running. The next night starts at {{ v.nightly | dt }} ({{ v.nightly | ago }}): scan, backup, release check{% if v.auto_patch %}, then a patch run{% endif %}.</p>
+  {% endfor %}
+  <dl class="facts small">
+    <dt>The VM</dt><dd>{% if v.vm %}kernel {{ v.vm.kernel }} · unattended upgrades {{ v.vm.unattended_upgrades }} ·
+      {% if v.vm.reboot_required %}<strong>reboot pending</strong> (at {{ v.vm.reboot_time or "04:30" }} local time{% if v.vm.reboot_packages %}, for {{ v.vm.reboot_packages | join(", ") }}{% endif %}){% else %}no reboot pending{% endif %}
+      <span class="muted">· checked {{ v.vm_at | ago if v.vm_at else "?" }}</span>{% else %}<span class="muted">no snapshot from the host yet (ops/status.py vm-snapshot)</span>{% endif %}</dd>
+  </dl>
+  <div class="actions">
+    {% for kind in ("scan", "patch", "backup") %}
+    <form method="post" action="{{ base_path }}/security/task" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{{ v.task_names[kind] }}</button>
+    </form>
+    {% endfor %}
+  </div>
+  <details class="small"><summary>More</summary>
+    <form method="post" action="{{ base_path }}/security/task">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="patch"><input type="hidden" name="force" value="1">
+      <p>Rebuild and roll out every image, even those that look up to date (fresh bases, Debian and pip updates past their cool-down).</p>
+      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>Patch everything now</button>
+    </form>
+    <form method="post" action="{{ base_path }}/security/task">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="rollback">
+      <p><label><input type="checkbox" name="confirm" value="1" required> Put the services of the last successful patch run back on their previous images (each restarts once).</label></p>
+      <button type="submit" class="dangerous"{% if v.tasks_open %} disabled{% endif %}>Roll back the last patch run</button>
+    </form>
+  </details>
+  {% if v.tasks and not v.tasks_open %}<p class="muted small">Last: {% for t in v.tasks[:3] %}{{ v.task_names.get(t.kind, t.kind) | lower }} {{ t.status }} {{ (t.finished_at or t.created_at) | ago }}{% if t.error %} (<span title="{{ t.error }}">{{ t.error | truncate(140) }}</span>){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+</section>

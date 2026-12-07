@@ -1,0 +1,580 @@
+"""A patch run: rebuild the images that need it, test them, roll them out one
+service at a time, and go back to the previous image on any failure.
+
+1. Assess each image: a newer base image, fixable vulnerabilities, or forced.
+2. Build a candidate (`<image>:candidate`) from a clean clone of HEAD, with a
+   fresh base (--pull --no-cache) and `apt-get upgrade`; pip only takes
+   releases older than 7 days unless a Critical fix needs one now.
+3. Scan the candidate: refused if it has more Critical + High findings than
+   the running image; dropped if its packages are the same (nothing to patch).
+4. Test it: city-app and city-db on a throwaway stack (canary.yaml: smoke
+   tests and the test suite), the other images with their tool checks.
+5. Push the pre-flight report (wait up to 2 minutes, or postpone unless the run
+   carries a Critical fix), pause job claims, let running jobs hand off.
+6. Replace services one at a time (`docker compose up -d <service>`), each
+   waiting for its health check; the website also gets its smoke tests. On a
+   failure: back to `<image>:previous`, an incident report, and no further
+   rollouts in this run.
+7. Resume claims, push the result report. The security service replaces
+   itself last, through a helper container running its previous image.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import secrets
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+from city.security import images as cat
+from city.security import report, smoke, trivy
+from city.security.compose import PROJECT, WORKDIR, Compose, clean_clone, run
+
+CANARY_PROJECT = "city-canary"
+HEALTH_TIMEOUT = 240            # seconds for a replaced service to turn healthy
+BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds use --no-cache anyway)
+JOB_WAIT = 600                  # seconds for running jobs to hand off
+WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
+SELF_UPDATE_FILE = WORKDIR / "self-update.json"
+BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
+
+
+class PatchError(Exception):
+    pass
+
+
+def now() -> str:
+    return datetime.now(UTC).strftime("%H:%M:%S")
+
+
+class PatchRun:
+    def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
+                 drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False):
+        self.docker, self.records = docker, records
+        self.trigger, self.force, self.only = trigger, force, set(only or [])
+        self.drill_break = drill_break
+        self.require_report = require_report
+        self.keep_canary = keep_canary
+        self.lines: list[str] = []
+        self.items: list[dict] = []
+        self.run_id: int | None = None
+        self._flushed = 0.0
+        self.probe = WebProbe()
+        self._self_update: tuple | None = None
+        self.self_updating = False      # a helper replaces this container right after the run
+
+    # ---------- log ----------
+
+    def log(self, line: str) -> None:
+        for part in str(line).splitlines() or [""]:
+            self.lines.append(f"{now()} {part}")
+        del self.lines[:-3000]
+
+    async def flush(self, result: str | None = None, force: bool = False) -> None:
+        if self.run_id is None or (not force and result is None and time.monotonic() - self._flushed < 5):
+            return
+        self._flushed = time.monotonic()
+        await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
+
+    # ---------- the run ----------
+
+    async def run(self) -> str:
+        self.run_id = await self.records.patch_start(self.trigger)
+        result = "failed"
+        try:
+            result = await self._run()
+        except Exception as exc:  # noqa: BLE001 - recorded in the run
+            self.log(f"error: {type(exc).__name__}: {exc}")
+            await self._resume_claims()
+            done = [f"{i['image']} {i['result'].replace('_', ' ')}" for i in self.items
+                    if i.get("result") in ("rolled_out", "rolled_back", "ready_self")]
+            report.request("incident", f"Patch run #{self.run_id} failed: {exc}"
+                           + (f" (already done: {', '.join(done)})" if done else ""),
+                           "Nothing was replaced after the error; previous images are tagged <image>:previous.")
+        finally:
+            self.probe.stop()
+            if any(i.get("candidate") for i in self.items):
+                await self.cleanup()
+            if self.probe.total:
+                self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
+                         f" (longest outage {self.probe.longest:.0f} s)")
+            await self.flush(result)
+        if self._self_update and result == "ok":
+            # last of all: the helper stops this container a few seconds later
+            await self.self_update(*self._self_update, result)
+        return result
+
+    async def _run(self) -> str:
+        clone, sha = await clean_clone(log=self.log)
+        self.log(f"building from a clean clone of the repo at {sha[:10]}")
+        compose = Compose(clone)
+        catalog = cat.catalog(await compose.config())
+        self.probe.start()
+
+        plan = []
+        for img in catalog:
+            if self.only and img.name not in self.only and not (set(img.services) & self.only):
+                continue
+            reasons, critical = await self.assess(img)
+            item = {"image": img.name, "services": img.services, "reasons": reasons, "result": "pending"}
+            if self.drill_break and self.drill_break in (img.name, *img.services):
+                reasons.append("drill: the candidate is broken on purpose")
+                item["drill"] = True
+            if not reasons:
+                continue
+            item["critical"] = critical
+            self.items.append(item)
+            plan.append((img, item))
+        await self.flush(force=True)
+        if not plan:
+            self.log("nothing to patch: every image is on its current base with no fixable finding")
+            return "nothing"
+
+        ready = []
+        for img, item in plan:
+            ok = await self.prepare(compose, img, item)
+            await self.flush()
+            if ok:
+                ready.append((img, item))
+        if not ready:
+            failed = [i for _, i in plan if i["result"] in ("failed", "rolled_back")]
+            refused = [i for _, i in plan if i["result"] == "refused"]
+            if failed:
+                report.request("incident", f"Patch run #{self.run_id}: "
+                               + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
+                               "Nothing was replaced: the running images stay.")
+            return "rolled_back" if failed else ("refused" if refused else "nothing")
+
+        critical = any(i.get("critical") for _, i in ready)
+        message = (f"Patch run #{self.run_id} will replace: "
+                   + "; ".join(f"{i['image']} ({', '.join(i['reasons'])}) -> {', '.join(i['services']) or 'no service'}"
+                               for _, i in ready)
+                   + ". Expected downtime: a few seconds per service while it restarts"
+                   + (", about 30 s for the database" if any("db" in i["services"] for _, i in ready) else "")
+                   + "; job claims pause and running jobs hand off.")
+        rollback = "Each image's previous build stays tagged <image>:previous; a failed service returns to it" \
+                   " automatically, and the Security page can roll the whole run back."
+        pushed, why = await report.wait_pushed(report.request("patch-pre", message, rollback))
+        if pushed:
+            self.log("pre-flight report pushed")
+        elif "no status reporter" in why or not self.require_report:
+            self.log(f"pre-flight report not pushed ({why}): going on")
+        elif critical:
+            self.log(f"pre-flight report not pushed ({why}): going on anyway, the run carries a Critical fix")
+        else:
+            self.log(f"postponed: the pre-flight report was not pushed ({why})")
+            for _, item in ready:
+                item["result"] = "postponed"
+            return "failed"
+
+        await self._pause_claims()
+        result = "ok"
+        try:
+            for img, item in ready:
+                ok = await self.promote(compose, img, item)
+                await self.flush(force=True)
+                if not ok:
+                    result = "rolled_back"
+                    break
+        finally:
+            await self._resume_claims()
+        skipped = [i for _, i in ready if i["result"] == "pending"]
+        for item in skipped:
+            item["result"] = "skipped"
+        done = ", ".join(f"{i['image']}: {i['result']}" for _, i in ready)
+        # The result report: a failed service already sent its incident report.
+        report.request("patch-post", f"Patch run #{self.run_id} ended {result}: {done}.", rollback)
+        self_item = next((i for img, i in ready if img.name == "city-security" and i["result"] == "ready_self"), None)
+        if self_item and result == "ok":
+            self._self_update = (compose, self_item)      # started by run(), after the cleanup and the last flush
+        return result
+
+    # ---------- 1. assess ----------
+
+    async def assess(self, img: cat.CityImage) -> tuple[list[str], bool]:
+        """(reasons to rebuild, carries a Critical fix that skips the pip cool-down)."""
+        current = await self.docker.image_inspect(img.tag)
+        if current is None:
+            self.log(f"{img.name}: not built here yet, skipped")
+            return [], False
+        reasons: list[str] = []
+        if self.force:
+            reasons.append("forced")
+        if img.base:
+            try:
+                await self.docker.pull(img.base)
+                base = await self.docker.image_inspect(img.base)
+                if base and cat.outdated_base(current["RootFS"]["Layers"], base["RootFS"]["Layers"]):
+                    reasons.append(f"newer base image {img.base}")
+            except Exception as exc:  # noqa: BLE001 - offline registry: assess the rest
+                self.log(f"{img.name}: could not check the base {img.base}: {exc}")
+        open_rows = await self.records.vulns_open(img.component)
+        fixable = trivy.fixable(open_rows)
+        if fixable:
+            reasons.append(f"{len(fixable)} fixable finding{'s' if len(fixable) != 1 else ''}")
+        critical = any(r["severity"] == "CRITICAL" and r["kind"] == "python-pkg" for r in fixable)
+        if reasons:
+            self.log(f"{img.name}: rebuild ({', '.join(reasons)})")
+        return reasons, critical
+
+    # ---------- 2-4. build, scan and test a candidate ----------
+
+    async def prepare(self, compose: Compose, img: cat.CityImage, item: dict) -> bool:
+        candidate = img.tagged("candidate")
+        item["candidate"] = candidate
+        override = WORKDIR / "build" / f"candidate-{img.name}.json"
+        override.write_text(json.dumps({"services": {img.build_service: {"image": candidate}}}))
+        build = Compose(compose.dir, [*compose.files, override])
+        args = ["--profile", "workers", "build", "--pull", "--no-cache"]
+        if item.get("critical"):
+            args += ["--build-arg", "PIP_UPLOADED_PRIOR_TO="]
+            self.log(f"{img.name}: a Critical fix: pip's 7-day cool-down is skipped for this build")
+        self.log(f"{img.name}: building {candidate}")
+        code, out = await build(*args, img.build_service, timeout=3600)
+        if code != 0:
+            return self.fail(item, "the build failed", out[-1500:], result="failed")
+        if item.get("drill"):
+            ok = await self.break_image(candidate)
+            if not ok:
+                return self.fail(item, "could not build the broken drill image", result="failed")
+
+        try:
+            new = await trivy.scan_image(candidate)
+            old = await trivy.scan_image(img.tag)
+        except trivy.TrivyError as exc:
+            return self.fail(item, f"scan failed: {exc}", result="failed")
+        new_rows, old_rows = trivy.findings(new), trivy.findings(old)
+        item["findings"] = {"before": trivy.counts(old_rows), "after": trivy.counts(new_rows)}
+        self.log(f"{img.name}: Critical+High {trivy.serious(old_rows)} -> {trivy.serious(new_rows)},"
+                 f" all {len(old_rows)} -> {len(new_rows)}")
+        # Only what a rebuild controls counts: a newer base may bring a newer pip whose
+        # bundled libraries Trivy flags, while its own fixes (the interpreter) never show.
+        before, after = trivy.serious(old_rows, rebuildable=True), trivy.serious(new_rows, rebuildable=True)
+        pinned = (trivy.serious(new_rows) - after) - (trivy.serious(old_rows) - before)
+        if pinned:
+            self.log(f"{img.name}: {pinned:+d} of them in pinned tools or libraries bundled in pip, which no rebuild"
+                     f" changes: not counted ({before} -> {after} in the packages a rebuild controls)")
+        if after > before:
+            return self.fail(item, f"refused: the new build has more Critical or High findings ({before} -> {after})",
+                             result="refused")
+        base_reason = any(r.startswith("newer base") for r in item["reasons"])
+        if not base_reason and not item.get("drill") and "forced" not in item["reasons"] \
+                and trivy.packages(new) == trivy.packages(old):
+            item["result"] = "unchanged"
+            item["why"] = "the new build has the same packages: the fixes are not released yet (or in cool-down)"
+            self.log(f"{img.name}: unchanged packages, nothing to roll out")
+            await self.docker.image_remove(candidate)
+            return False
+
+        if img.name in cat.CANARY_IMAGES:
+            ok, why = await self.canary(compose, img, candidate)
+        else:
+            ok, why = await self.tool_checks(img, candidate)
+        if not ok:
+            await self.docker.image_remove(candidate)
+            return self.fail(item, why + "; the running image stays", result="rolled_back")
+        item["result"] = "tested"
+        return True
+
+    def fail(self, item: dict, why: str, detail: str = "", *, result: str) -> bool:
+        item["result"], item["why"] = result, why
+        self.log(f"{item['image']}: {why}")
+        if detail:
+            self.log(detail)
+        return False
+
+    async def break_image(self, candidate: str) -> bool:
+        """The drill: the candidate's main process fails at start; its tool checks
+        (run with their own entrypoint) still pass, so only a real start shows it."""
+        info = await self.docker.image_inspect(candidate) or {}
+        user = (info.get("Config") or {}).get("User") or ""
+        dockerfile = (f"FROM {candidate}\nENTRYPOINT {json.dumps(BREAK_ENTRYPOINT)}\nCMD []\n"
+                      + (f"USER {user}\n" if user else ""))
+        code, out = await run(["docker", "build", "-q", "-t", candidate, "-"], stdin=dockerfile.encode(),
+                              timeout=300)
+        self.log(f"drill: {candidate} now fails at start ({'ok' if code == 0 else out[-300:]})")
+        return code == 0
+
+    async def canary(self, compose: Compose, img: cat.CityImage, candidate: str) -> tuple[bool, str]:
+        """The candidate on a throwaway stack: its own database, no port, no
+        internet, no mount of live data. Smoke tests, then the test suite."""
+        sdir = WORKDIR / "canary"
+        sdir.mkdir(parents=True, exist_ok=True)
+        for name in ("db_password", "session_key"):
+            path = sdir / name
+            path.write_text(secrets.token_urlsafe(32) + "\n")
+            os.chmod(path, 0o640)
+        env = {"CANARY_APP": candidate if img.name == "city-app" else "city-app:latest",
+               "CANARY_DB": candidate if img.name == "city-db" else "city-db:latest",
+               "CANARY_SECRETS": str(sdir)}
+        canary = Compose(compose.dir, [compose.dir / "images" / "security" / "canary.yaml"], project=CANARY_PROJECT)
+        self.log(f"{img.name}: throwaway stack with {env['CANARY_APP']} and {env['CANARY_DB']}")
+        try:
+            await canary("down", "-v", "--remove-orphans", timeout=120, env=env)
+            code, out = await canary("up", "-d", "--wait", "--wait-timeout", "180", "--pull", "never",
+                                     "db", "web", timeout=300, env=env)
+            if code != 0:
+                await self._canary_logs(canary, env)
+                return False, "the throwaway stack did not start healthy"
+            code, out = await canary("run", "--rm", "--pull", "never", "smoke", timeout=180, env=env,
+                                     log=lambda line: self.log("  " + line))
+            if code != 0:
+                return False, "smoke tests failed on the throwaway stack"
+            if img.name == "city-app":
+                code, out = await canary("run", "--rm", "--pull", "never", "tests", timeout=1800, env=env)
+                self.log("  " + (out.strip().splitlines() or ["(no output)"])[-1])
+                if code != 0:
+                    self.log(out[-3000:])
+                    return False, "the test suite failed on the throwaway stack"
+            return True, "ok"
+        finally:
+            if not self.keep_canary:
+                await canary("down", "-v", "--remove-orphans", timeout=180, env=env)
+
+    async def _canary_logs(self, canary: Compose, env: dict) -> None:
+        _, out = await canary("logs", "--tail", "40", "--no-color", timeout=60, env=env)
+        self.log(out[-3000:])
+
+    async def tool_checks(self, img: cat.CityImage, candidate: str) -> tuple[bool, str]:
+        for cmd in cat.TOOL_CHECKS.get(img.name, []):
+            code, out = await self.run_check(candidate, cmd)
+            self.log(f"{img.name}: {' '.join(cmd)} -> exit {code}: {out.strip().splitlines()[-1] if out.strip() else ''}")
+            if code != 0:
+                return False, f"check failed: {' '.join(cmd)}"
+        return True, "ok"
+
+    async def run_check(self, image: str, cmd: list[str], timeout: float = 120) -> tuple[int, str]:
+        name = f"city-check-{secrets.token_hex(4)}"
+        spec = {
+            "Image": image, "Entrypoint": [cmd[0]], "Cmd": cmd[1:], "Env": ["HOME=/tmp"],
+            "Labels": {"city.managed": "true", "city.role": "check"},
+            "HostConfig": {"ReadonlyRootfs": True, "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges:true"],
+                           "Memory": 768 * 2**20, "PidsLimit": 256, "NetworkMode": "none",
+                           "Tmpfs": {"/tmp": "exec,mode=1777"}},
+        }
+        cid = await self.docker.create(name, spec)
+        try:
+            await self.docker.start(cid)
+            code = await self.docker.wait(cid, timeout=timeout)
+            out, err = await self.docker.logs(cid)
+            return code, out + err
+        except Exception as exc:  # noqa: BLE001
+            return 1, f"{type(exc).__name__}: {exc}"
+        finally:
+            await self.docker.remove(cid)
+
+    # ---------- 5. claims ----------
+
+    async def _pause_claims(self) -> None:
+        await self.records.claims_pause("patching", f"patch run #{self.run_id}")
+        self.log("job claims paused; running jobs hand off at their next step")
+        deadline = time.monotonic() + JOB_WAIT
+        while time.monotonic() < deadline:
+            running = await self.records.jobs_claimed()
+            if not running:
+                return
+            await asyncio.sleep(5)
+        self.log(f"{len(running)} job(s) still running after {JOB_WAIT} s: going on (they come back by themselves)")
+
+    async def _resume_claims(self) -> None:
+        paused = await self.records.claims_paused()
+        if paused and paused.get("reason") == "patching":
+            await self.records.claims_resume()
+            self.log("job claims resumed")
+
+    # ---------- 6. roll out ----------
+
+    async def promote(self, compose: Compose, img: cat.CityImage, item: dict) -> bool:
+        current = await self.docker.image_inspect(img.tag)
+        previous = img.tagged("previous")
+        if current:
+            await self.docker.image_tag(current["Id"], previous)
+        await self.docker.image_tag(item["candidate"], img.tag)
+        await self.docker.image_remove(item["candidate"])
+        item["previous"] = current["Id"][:19] if current else None
+        services = [s for s in img.services if s != cat.SELF]
+        if cat.SELF in img.services:
+            item["result"] = "ready_self"
+        replaced = []
+        for svc in services:
+            self.log(f"{svc}: replacing")
+            code, out = await compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", svc, timeout=300)
+            replaced.append(svc)
+            ok, why = (code == 0, out[-800:]) if code != 0 else await self.healthy(svc)
+            if ok and svc == "web":
+                ok, why = await self.web_smoke()
+            if not ok:
+                self.log(f"{svc}: {why}")
+                await self.rollback_image(compose, img, replaced)
+                item["result"], item["why"] = "rolled_back", f"{svc} failed after the rollout: {why}"
+                report.request("incident", f"Patch run #{self.run_id}: {svc} failed with the new {img.name}"
+                               f" ({why}); it is back on the previous image.",
+                               "Done automatically: the previous image is running again.")
+                return False
+            self.log(f"{svc}: healthy on the new image")
+        if not services and cat.SELF not in img.services:
+            self.log(f"{img.name}: no running service; the next jobs use the new image")
+        if item["result"] != "ready_self":
+            item["result"] = "rolled_out"
+        return True
+
+    async def healthy(self, service: str, timeout: float = HEALTH_TIMEOUT) -> tuple[bool, str]:
+        deadline = time.monotonic() + timeout
+        state = "no container"
+        while time.monotonic() < deadline:
+            containers = await self.docker.service_containers(PROJECT, service, all_=True)
+            info = await self.docker.inspect(containers[0]["Id"]) if containers else None
+            if info:
+                st = info["State"]
+                health = (st.get("Health") or {}).get("Status")
+                state = f"{st.get('Status')}" + (f", {health}" if health else "") + \
+                        (f", restarts {info.get('RestartCount')}" if info.get("RestartCount") else "")
+                if st.get("Status") == "running" and health in ("healthy", None):
+                    if health is None:
+                        await asyncio.sleep(10)
+                    return True, state
+                if st.get("Status") in ("exited", "dead") or (info.get("RestartCount") or 0) >= 2 \
+                        or health == "unhealthy":
+                    return False, f"not healthy ({state})"
+            await asyncio.sleep(3)
+        return False, f"not healthy after {timeout:.0f} s ({state})"
+
+    async def web_smoke(self) -> tuple[bool, str]:
+        results = await asyncio.to_thread(smoke.checks, WEB)
+        failed = [f"{n}: {d}" for n, ok, d in results if not ok]
+        return (not failed), ("smoke tests: " + "; ".join(failed)) if failed else "smoke tests passed"
+
+    async def rollback_image(self, compose: Compose, img: cat.CityImage, services: list[str]) -> None:
+        previous = img.tagged("previous")
+        if not await self.docker.image_inspect(previous):
+            self.log(f"{img.name}: no previous image to go back to")
+            return
+        await self.docker.image_tag(previous, img.tag)
+        for svc in services:
+            code, out = await compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", svc, timeout=300)
+            ok, why = await self.healthy(svc)
+            self.log(f"{svc}: back on the previous image ({'healthy' if ok else why})")
+
+    async def cleanup(self) -> None:
+        """Every build leaves old layers and build cache behind. Drop the untagged
+        images (latest, previous and the images of containers stay) and keep the
+        build cache under BUILD_CACHE_MAX."""
+        for cmd in (["docker", "image", "prune", "-f"],
+                    ["docker", "builder", "prune", "-f", "--max-used-space", BUILD_CACHE_MAX]):
+            try:
+                code, out = await run(cmd, timeout=900)
+            except Exception as exc:  # noqa: BLE001 - a cleanup never fails the run
+                code, out = 1, f"{type(exc).__name__}: {exc}"
+            last = (out.strip().splitlines() or ["done"])[-1]
+            self.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
+
+    # ---------- 7. the security service replaces itself ----------
+
+    async def self_update(self, compose: Compose, item: dict, result: str) -> None:
+        """A helper container from the previous (running, known-good) image runs the
+        rollout of the security service, so the run survives its own container."""
+        previous = "city-security:previous"
+        SELF_UPDATE_FILE.unlink(missing_ok=True)
+        spec = {
+            "Image": previous, "Entrypoint": ["city-security"],
+            "Cmd": ["self-update", "--project-dir", str(compose.dir), "--run", str(self.run_id)],
+            "Env": [f"XDG_RUNTIME_DIR={os.environ.get('XDG_RUNTIME_DIR', '')}",
+                    "DOCKER_HOST=unix:///var/run/docker.sock", "HOME=/tmp"],
+            "Labels": {"city.managed": "true", "city.role": "self-update"},
+            "HostConfig": {
+                "AutoRemove": True, "ReadonlyRootfs": True, "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges:true"], "Memory": 256 * 2**20, "NetworkMode": "none",
+                "Tmpfs": {"/tmp": "mode=1777"},
+                "Binds": [f"{os.environ.get('XDG_RUNTIME_DIR', '')}/docker.sock:/var/run/docker.sock",
+                          f"{WORKDIR}:{WORKDIR}"],
+            },
+        }
+        item["result"] = "self_update_started"
+        self.log("security: a helper container replaces this service now (result in the next log lines)")
+        await self.flush(result, force=True)
+        cid = await self.docker.create(f"city-security-update-{self.run_id}", spec)
+        await self.docker.start(cid)
+        self.self_updating = True
+
+
+class WebProbe:
+    """Asks the website's health every second during a run: the record of downtime."""
+
+    def __init__(self, url: str | None = None):
+        self.url = (url or WEB).rstrip("/") + "/health"
+        self.total = self.failed = 0
+        self.longest = 0.0
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop())
+
+    def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            self._task = None
+
+    async def _loop(self) -> None:
+        down_since = None
+        async with httpx.AsyncClient(timeout=3) as client:
+            while True:
+                ok = False
+                try:
+                    ok = (await client.get(self.url)).status_code == 200
+                except httpx.HTTPError:
+                    pass
+                self.total += 1
+                t = time.monotonic()
+                if ok:
+                    down_since = None
+                else:
+                    self.failed += 1
+                    down_since = down_since or t
+                    self.longest = max(self.longest, t - down_since + 1)
+                await asyncio.sleep(1)
+
+
+async def finish_self_update(records, log=print) -> None:
+    """Run by the new security container at start: record the helper's result."""
+    try:
+        data = json.loads(SELF_UPDATE_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    SELF_UPDATE_FILE.unlink(missing_ok=True)
+    run_id = data.get("run")
+    run_row = await records.patch_run(int(run_id)) if str(run_id).isdigit() else None
+    if run_row:
+        items = run_row["images"]
+        for item in items:
+            if item.get("image") == "city-security":
+                item["result"] = "rolled_out" if data.get("ok") else "rolled_back"
+        text = run_row["log"] + "\n" + "\n".join(f"{now()} security: {line}" for line in data.get("log", []))
+        await records.patch_update(int(run_id), items, text,
+                                   run_row["result"] if data.get("ok") else "rolled_back")
+    log(f"self-update of run {run_id}: {'ok' if data.get('ok') else 'rolled back'}")
+
+
+async def self_update_helper(docker, project_dir: str, run_id: str) -> int:
+    """In the helper container: replace the security service, roll it back if it
+    does not turn healthy, and leave the result for the new container."""
+    lines: list[str] = []
+    compose = Compose(Path(project_dir))
+    await asyncio.sleep(5)          # the old container records its task and its night first
+    code, out = await compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", cat.SELF, timeout=300)
+    lines.append(f"compose up: exit {code}")
+    probe = PatchRun(docker, None, trigger="self-update")
+    ok, why = (False, out[-300:]) if code != 0 else await probe.healthy(cat.SELF)
+    lines.append(f"new security container: {why}")
+    if not ok:
+        await docker.image_tag("city-security:previous", "city-security:latest")
+        code, out = await compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", cat.SELF, timeout=300)
+        ok2, why2 = await probe.healthy(cat.SELF)
+        lines.append(f"back on the previous image: {why2}")
+    SELF_UPDATE_FILE.write_text(json.dumps({"run": run_id, "ok": ok, "log": lines}))
+    return 0 if ok else 1

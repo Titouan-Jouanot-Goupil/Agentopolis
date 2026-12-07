@@ -54,6 +54,11 @@ class Settings:
     memory_reserve_mb: int = 500            # a job starts only if this much is left after its cap
     # Phase 4: the planner's ttyd socket, in the volume shared by planner and web.
     planner_socket: str = "/run/planner/ttyd.sock"
+    # Phase 7: the security service's night (UTC), and what it may do alone.
+    security_nightly_utc: str = "01:30"     # scan, backup, release check, then a patch run
+    security_auto_patch: bool = True         # roll out rebuilt images at night
+    security_keep_backups: int = 14
+    security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -62,6 +67,11 @@ class Settings:
         if not 0 <= int(self.max_running) <= 32:
             raise ConfigError(f"invalid max_running: {self.max_running}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        hh, _, mm = str(self.security_nightly_utc).partition(":")
+        if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
+            raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")
+        if not 1 <= int(self.security_keep_backups) <= 365:
+            raise ConfigError(f"invalid security_keep_backups: {self.security_keep_backups}")
 
     def secret(self, name: str) -> str:
         return read_secret(name, self.secrets_dir)

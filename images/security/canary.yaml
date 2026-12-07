@@ -1,0 +1,78 @@
+# The throwaway stack a patch run tests a new city-app or city-db image on.
+# Started by the security service as project city-canary and removed after:
+# its own database on tmpfs, throwaway secrets, no published port, no internet,
+# no mount of any live data. CANARY_APP, CANARY_DB and CANARY_SECRETS are set
+# by the security service.
+name: city-canary
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  networks: [canary]
+  labels: {city.managed: "true", city.role: canary}
+
+services:
+  db:
+    <<: *hardened
+    image: ${CANARY_DB:-city-db:latest}
+    pull_policy: never
+    user: "999:0"
+    tmpfs: [/tmp, "/var/run/postgresql:mode=1777", "/var/lib/postgresql:uid=999,gid=0,mode=0700"]
+    environment:
+      POSTGRES_DB: city
+      POSTGRES_USER: city
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "city", "-d", "city"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    mem_limit: 384m
+    shm_size: 64m
+
+  web:
+    <<: *hardened
+    image: ${CANARY_APP:-city-app:latest}
+    pull_policy: never
+    command: ["city", "web", "--port", "3032"]
+    depends_on: {db: {condition: service_healthy}}
+    secrets: [db_password, session_key]
+    healthcheck:
+      test: ["CMD", "city", "health"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+    mem_limit: 384m
+
+  # The new image tests the website it runs: smoke tests over HTTP.
+  smoke:
+    <<: *hardened
+    image: ${CANARY_APP:-city-app:latest}
+    pull_policy: never
+    profiles: [check]
+    command: ["city-security", "smoke", "http://web:3032/city"]
+    depends_on: {web: {condition: service_healthy}}
+    mem_limit: 128m
+
+  # The test suite of the new image, against the throwaway database.
+  tests:
+    <<: *hardened
+    image: ${CANARY_APP:-city-app:latest}
+    pull_policy: never
+    profiles: [check]
+    command: ["pytest", "-x"]           # -q and no cache come from pyproject.toml
+    depends_on: {db: {condition: service_healthy}}
+    secrets: [db_password]
+    mem_limit: 768m
+
+networks:
+  canary: {internal: true}
+
+secrets:
+  db_password: {file: "${CANARY_SECRETS:?}/db_password"}
+  session_key: {file: "${CANARY_SECRETS:?}/session_key"}

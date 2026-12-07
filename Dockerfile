@@ -24,10 +24,13 @@ RUN cd /src && if git rev-parse --verify -q HEAD >/dev/null 2>&1; then \
     else echo '{}' > /build.json; fi
 
 FROM base
+# pip takes only releases at least 7 days old; a patch run for a Critical fix sets it empty.
+ARG PIP_UPLOADED_PRIOR_TO=P7D
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY city ./city
-RUN pip install ".[test]"
+RUN if [ -n "$PIP_UPLOADED_PRIOR_TO" ]; then export PIP_UPLOADED_PRIOR_TO; else unset PIP_UPLOADED_PRIOR_TO; fi \
+ && pip install ".[test]"
 COPY tests ./tests
 COPY --from=version /build.json /app/build.json
 ENV CITY_BUILD_INFO=/app/build.json

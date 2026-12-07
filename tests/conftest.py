@@ -93,6 +93,20 @@ class Clock:
         self.now += timedelta(**kw)
 
 
+@pytest.fixture(autouse=True)
+def _never_the_live_city(tmp_path_factory, monkeypatch):
+    """No test touches the live city's folders under /srv/city: the security
+    service's paths are computed at import, so each test gets its own."""
+    from city.security import backup, compose, patch, report, scan
+
+    root = tmp_path_factory.mktemp("city")
+    for module, name, path in ((compose, "WORKDIR", root / "security"), (patch, "WORKDIR", root / "security"),
+                               (patch, "SELF_UPDATE_FILE", root / "security" / "self-update.json"),
+                               (scan, "VM_DIR", root / "security" / "vm"), (backup, "BACKUPS", root / "backups"),
+                               (report, "REQUESTS", root / "status" / "requests")):
+        monkeypatch.setattr(module, name, path)
+
+
 @pytest.fixture
 def store():
     return MemoryStore()

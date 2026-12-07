@@ -74,6 +74,7 @@ HANDOFF_WHY = {
     "time": "85% of its time budget used",
     "tokens": "85% of the job's token budget used",
     "stop": "its worker was stopped (disabled, removed or locked)",
+    "patching": "the city is patching its images",
 }
 SHUTDOWN_SECONDS = 6                            # how long a stop waits for the runs' cleanup
 LOGIN_DIR = "/login"
@@ -225,6 +226,7 @@ class Dispatcher:
         self.wake = asyncio.Event()
         self.jobs: dict[int, asyncio.Task] = {}          # job id -> its run
         self.job_worker: dict[int, int] = {}             # job id -> worker id
+        self.stopped_for: dict[int, str] = {}            # job id -> why its STOP file was written
         self.git_tasks: dict[int, asyncio.Task] = {}
         self.worker_tasks: dict[int, asyncio.Task] = {}
         self._fingerprint: tuple | None = None
@@ -409,6 +411,13 @@ class Dispatcher:
         return False
 
     async def start_jobs(self) -> None:
+        paused = await self.records.claims_paused()
+        if paused:
+            if "claims" not in self._warned:
+                log.info("job claims paused (%s, by %s)", paused.get("reason"), paused.get("by"))
+                self._warned.add("claims")
+            return
+        self._warned.discard("claims")
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
@@ -507,6 +516,7 @@ class Dispatcher:
         finally:
             self.jobs.pop(job_id, None)
             self.job_worker.pop(job_id, None)
+            self.stopped_for.pop(job_id, None)
             # During a stop the database may be closed already: a reboot stops Docker
             # too, and removing the container can outlast SHUTDOWN_SECONDS. The next
             # start's recover() sets the worker's state right.
@@ -669,10 +679,13 @@ class Dispatcher:
         Handed off more than MAX_HANDOFFS times, it waits in review for the planner."""
         await self.records.worker_quota_ok(worker["id"])
         report.update({"exit_code": code, "verified": verified})
-        why = HANDOFF_WHY.get(report.get("handoff_reason") or "", "it stopped early")
+        patching = self.stopped_for.pop(job_id, None) == "patching" and report.get("handoff_reason") == "stop"
+        why = HANDOFF_WHY["patching" if patching else report.get("handoff_reason") or ""] \
+            if (patching or report.get("handoff_reason") in HANDOFF_WHY) else "it stopped early"
+        # A handoff for a patch run is the city's doing: it never counts against the job's cap.
         status = await self.records.job_handoff(
-            job_id, "handoff", f"{worker['slug']} handed it off: {why}", log_tail,
-            report=report, max_handoffs=MAX_HANDOFFS)
+            job_id, "patching" if patching else "handoff", f"{worker['slug']} handed it off: {why}", log_tail,
+            report=report, max_handoffs=None if patching else MAX_HANDOFFS)
         await self.records.event(job_id, worker["id"], "handoff", {
             "reason": report.get("handoff_reason"), "by": report.get("handoff_by"),
             "commits": (verified or {}).get("commits"), "status": status,
@@ -776,7 +789,14 @@ class Dispatcher:
                     await self.docker.kill(cid)
                 elif not stop_sent and worker_id is not None and logs_dir is not None:
                     w = await self.records.worker_get(worker_id)
-                    if w and w["status"] in STOP_WHEN:
+                    paused = await self.records.claims_paused()
+                    if paused and paused.get("reason") == "patching" and not (w and w["status"] in STOP_WHEN):
+                        stop_sent = True
+                        self.stopped_for[job_id] = "patching"
+                        write_file_safely(logs_dir, "STOP", b"the city is patching its images\n")
+                        await self.records.event(job_id, worker_id, "stop_requested", {"city": "patching"})
+                        log.info("job %s: the city is patching: asking it to finish its step and hand off", job_id)
+                    elif w and w["status"] in STOP_WHEN:
                         stop_sent = True
                         # A locked worker (the paid lock closed, the monthly cap reached) makes no
                         # more model calls: it stops at once, and the city writes the handoff.

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Security · Agentopolis{% endblock %}
+{% block content %}
+<h1>Security</h1>
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+
+<div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+{% include "partials/security_live.html" %}
+</div>
+
+<section class="panel">
+  <h2>Open findings</h2>
+  <p>
+    {% for s in v.severities[:4] %}<span class="badge sev-{{ s | lower }}">{{ v.totals[s] }} {{ s | lower }}</span> {% endfor %}
+    {% if v.last_scan %}<span class="muted">· last scan {{ v.last_scan.started_at | ago }} ({{ v.last_scan.result or "running" }})</span>{% else %}<span class="muted">· no scan yet</span>{% endif %}
+  </p>
+  <table class="stack">
+    <thead><tr><th>Component</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>A rebuild fixes</th></tr></thead>
+    <tbody>{% for c in v.components %}
+      <tr><td class="lead"><a href="{{ base_path }}/security?component={{ c.id | urlencode }}#findings">{{ c.label }}</a>{% if c.error %} <span class="error small">{{ c.error }}</span>{% endif %}</td>
+        <td data-label="Critical">{{ c.counts.CRITICAL or 0 }}</td><td data-label="High">{{ c.counts.HIGH or 0 }}</td>
+        <td data-label="Medium">{{ c.counts.MEDIUM or 0 }}</td><td data-label="Low">{{ c.counts.LOW or 0 }}</td>
+        <td data-label="A rebuild fixes">{% if c.fixable is not none %}{{ c.fixable }}{% else %}·{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">Nothing scanned yet: Scan now, or wait for the night.</td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="muted small">The VM patches its own Debian packages with unattended upgrades; the city's images are rebuilt on fresh bases at night. Findings in a pinned tool (Codex, Claude Code, Ollama, Trivy, Aider and the libraries it pins...) need a pin bump: see the releases below. Libraries bundled in pip wait for a pip release.</p>
+</section>
+
+<section class="panel" id="findings">
+  <h2>{% if v.component %}Findings in {{ v.component_label }}{% else %}Critical and High findings{% endif %}</h2>
+  {% if v.component %}<p><a href="{{ base_path }}/security#findings">Back to Critical and High everywhere</a></p>{% endif %}
+  {% if v.vulns %}
+  <table class="stack">
+    <thead><tr><th>Severity</th><th>Package</th><th>Installed</th><th>Fixed in</th><th>CVE</th>{% if not v.component %}<th>Where</th>{% endif %}<th>Status</th></tr></thead>
+    <tbody>{% for x in v.vulns %}
+      <tr><td data-label="Severity"><span class="badge sev-{{ x.severity | lower }}">{{ x.severity | lower }}</span></td>
+        <td class="lead" title="{{ x.title }}">{{ x.package }} <span class="muted small">{{ x.kind }}</span></td>
+        <td data-label="Installed"><code>{{ x.installed }}</code></td>
+        <td data-label="Fixed in">{% if x.fixed_in %}<code>{{ x.fixed_in }}</code>{% else %}<span class="muted">no fix yet</span>{% endif %}</td>
+        <td data-label="CVE"><code>{{ x.cve }}</code></td>
+        {% if not v.component %}<td data-label="Where">{{ x.component | replace("image:", "") }}</td>{% endif %}
+        <td data-label="Status">{% if x.status == "needs_approval" and x.kind == pip_bundled %}waits for pip{% else %}{{ {"open": "open", "needs_approval": "pin bump", "waiting_cooldown": "cool-down"}.get(x.status, x.status) }}{% endif %}<span class="muted small"> · since {{ x.first_seen | ago }}</span></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% if v.vulns | length >= v.vulns_limit %}<p class="muted small">The {{ v.vulns_limit }} most serious are listed{% if v.component %}, of {{ v.component_total }}{% endif %}.</p>{% endif %}
+  {% else %}<p class="muted">None open.</p>{% endif %}
+  {% if v.patched %}
+  <details><summary>Fixed in the last 7 days ({{ v.patched | length }})</summary>
+    <ul class="small">{% for x in v.patched %}<li><code>{{ x.cve }}</code> {{ x.package }} in {{ x.component | replace("image:", "") }}, {{ x.patched_at | ago }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Patch runs</h2>
+  <p class="muted small">Each night after the scan{% if not v.auto_patch %} (rollouts are off: <code>security_auto_patch = false</code>; patch from here){% endif %}: images with a newer base or a fixable finding are rebuilt from the repo's committed HEAD, scanned, tested on a throwaway stack and rolled out one service at a time; a service that fails goes back to its previous image. Pip takes only releases at least 7 days old.</p>
+  <table class="stack">
+    <thead><tr><th>Run</th><th>Started</th><th>Why</th><th>Images</th><th>Result</th></tr></thead>
+    <tbody>{% for r in v.runs %}
+      <tr><td class="lead"><a href="{{ base_path }}/security/runs/{{ r.id }}">#{{ r.id }}</a></td>
+        <td data-label="Started">{{ r.started_at | dt }}</td><td data-label="Why">{{ r.trigger }}</td>
+        <td data-label="Images">{% for i in r.images %}{{ i.image }}: {{ i.result | replace("_", " ") }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none</span>{% endfor %}</td>
+        <td data-label="Result"><span class="badge {{ 'accepted' if r.result in ('ok', 'nothing') else ('failed' if r.result in ('failed', 'rolled_back', 'refused') else 'claimed') }}">{{ v.results.get(r.result, r.result) }}</span></td></tr>
+    {% else %}<tr><td colspan="5" class="muted">No patch run yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <h2>New releases of the pinned tools</h2>
+  <p class="muted small">Notify only: the city never edits its own repo. A release can be adopted 7 days after it came out (a poisoned release is usually found and pulled by then); bump its version and SHA-256 in the Dockerfile from a Claude Code session on the VM. A Critical finding in an installed version is worth bumping at once.</p>
+  <table class="stack">
+    <thead><tr><th>Tool</th><th>Installed</th><th>Newest</th><th>State</th><th>In</th></tr></thead>
+    <tbody>{% for r in v.releases %}
+      <tr><td class="lead">{{ r.tool }}</td><td data-label="Installed"><code>{{ r.installed }}</code></td>
+        <td data-label="Newest">{% if r.latest %}<code>{{ r.latest }}</code>{% if r.latest_at %} <span class="muted small">{{ r.latest_at | ago }}</span>{% endif %}{% else %}·{% endif %}</td>
+        <td data-label="State">{{ r.state }}{% if r.error %} <span class="muted small" title="{{ r.error }}">(last check failed)</span>{% endif %}</td>
+        <td data-label="In" class="small">{{ r.images }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">Not checked yet: the check runs each night.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <h2>Database backups</h2>
+  <p class="muted small"><code>pg_dump</code> each night into <code>/srv/city/backups</code> (custom format, for <code>pg_restore</code>); the newest {{ request.app.state.settings.security_keep_backups }} are kept.</p>
+  {% if v.backups %}
+  <table class="stack">
+    <thead><tr><th>When</th><th>File</th><th>Size</th><th>Result</th></tr></thead>
+    <tbody>{% for b in v.backups %}
+      <tr><td class="lead">{{ b.at | dt }}</td><td data-label="File"><code>{{ b.file or "·" }}</code></td>
+        <td data-label="Size">{{ b.bytes | size }}</td>
+        <td data-label="Result">{% if b.result == "ok" %}ok{% else %}<span class="error">failed</span> <span class="small">{{ b.error }}</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">No backup yet.</p>{% endif %}
+</section>
+{% endblock %}

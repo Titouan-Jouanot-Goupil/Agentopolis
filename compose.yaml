@@ -1,4 +1,4 @@
-# Agentopolis. Phase 4: db, web, dispatcher, ollama, planner. Start with: docker compose up -d --build
+# Agentopolis. Phase 7: db, web, dispatcher, ollama, planner, security. Start with: docker compose up -d --build
 # Worker images are built apart: docker compose --profile workers build
 # Run with the city user's rootless Docker (DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock).
 name: city
@@ -24,7 +24,8 @@ x-settings: &settings-mount
 services:
   db:
     <<: *hardened
-    image: postgres:18
+    build: {context: images/db}    # FROM postgres:18: the security service rebuilds and rolls it back like the rest
+    image: city-db:latest
     user: "999:0"                  # the image's postgres user; group 0 reads the secret file
     tmpfs: [/tmp, "/var/run/postgresql:mode=1777"]
     environment:
@@ -145,6 +146,40 @@ services:
       start_period: 15s
     mem_limit: 1g
 
+  # Nightly Trivy scans, rebuilds on fresh bases, tests on a throwaway stack
+  # (images/security/canary.yaml), rollouts one service at a time with rollback,
+  # and database backups. It drives the rootless daemon with the docker CLI on a
+  # clean clone of the repo's HEAD (/srv/city/app is read-only here), and asks
+  # the host's reporter for status reports through /srv/city/status/requests.
+  security:
+    <<: *hardened
+    build: {context: ., dockerfile: images/security/Dockerfile}
+    image: city-security:latest
+    command: ["city-security", "run"]
+    environment:
+      CITY_SETTINGS: /srv/city/settings.toml
+      # compose.yaml is read again in here: the dispatcher's socket path is the host's.
+      XDG_RUNTIME_DIR: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}"
+    volumes:
+      - *settings-mount
+      - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
+      - {type: bind, source: /srv/city/app, target: /srv/city/app, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/security, target: /srv/city/security, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/backups, target: /srv/city/backups, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/status/requests, target: /srv/city/status/requests, bind: {create_host_path: false}}
+      - trivy-cache:/cache/trivy
+    depends_on:
+      db: {condition: service_healthy}
+    secrets: [db_password]
+    networks: [internal, egress]   # internal: db and web; egress: Trivy's database, release checks
+    healthcheck:
+      test: ["CMD", "city-security", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    mem_limit: 1g
+
   # Worker images: built, never started here. The dispatcher starts one
   # container per job from them.
   worker-aider:
@@ -169,6 +204,7 @@ volumes:
   ollama: {}
   planner-home: {}
   planner-run: {}
+  trivy-cache: {}
 
 secrets:
   db_password: {file: /srv/city/secrets/db_password}

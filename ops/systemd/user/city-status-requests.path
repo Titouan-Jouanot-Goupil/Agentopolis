@@ -1,0 +1,12 @@
+# A systemd user unit of the city user (no root): installed by
+#   ops/status.py install-user-units
+# Runs ops/status.py serve whenever the security service drops a request.
+[Unit]
+Description=Agentopolis: status report requests from the security service
+
+[Path]
+PathExistsGlob=/srv/city/status/requests/*.json
+Unit=city-status-requests.service
+
+[Install]
+WantedBy=default.target

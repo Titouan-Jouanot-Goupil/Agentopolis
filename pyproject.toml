@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "city"
-version = "0.6.0"
+version = "0.7.0"
 description = "Agentopolis: splits large projects into small jobs and runs them on many AI workers"
 readme = "README.md"
 license = "MIT"
@@ -25,6 +25,7 @@ test = ["pytest>=8", "httpx2"]
 
 [project.scripts]
 city = "city.cli:main"
+city-security = "city.security.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["city*"]

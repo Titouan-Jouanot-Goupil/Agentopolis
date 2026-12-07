@@ -1,0 +1,186 @@
+"""The security service's loop (`city-security run`).
+
+Every night, at security_nightly_utc: scan, back up the database, check the
+pinned tools for new releases, then a patch run (unless security_auto_patch is
+off). In between, it runs what the website or the CLI asks for: a scan, a
+patch run, a rollback of the last patch run, a backup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from city.security import backup as backups
+from city.security import images as cat
+from city.security import patch, releases, scan
+from city.security.compose import Compose, clean_clone
+
+log = logging.getLogger("city.security")
+HEARTBEAT = Path("/tmp/security-heartbeat")
+NIGHTLY_KEY = "security_nightly"
+NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
+
+
+def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
+    hh, mm = (int(x) for x in at.split(":"))
+    start = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    return start <= now < start + NIGHTLY_WINDOW and last_date != start.date().isoformat()
+
+
+class SecurityService:
+    def __init__(self, settings, records, docker):
+        self.settings, self.records, self.docker = settings, records, docker
+
+    async def run_forever(self) -> None:
+        await self.recover()
+        beat = asyncio.create_task(self.heartbeat())
+        try:
+            while True:
+                if not await self.step():
+                    await asyncio.sleep(10)
+        finally:
+            beat.cancel()
+
+    async def step(self) -> bool:
+        """One pass of the loop: True if it ran something (look again at once)."""
+        # A self-update's helper writes its result once this container is healthy,
+        # so after it started: look for it on every pass, not only at start.
+        await patch.finish_self_update(self.records, log=log.info)
+        task = await self.records.stask_claim()
+        if task:
+            await self.do(task)
+            return True
+        last = await self.records.state_get(NIGHTLY_KEY)
+        if nightly_due(datetime.now(UTC), self.settings.security_nightly_utc, (last or {}).get("date")):
+            await self.nightly()
+            return True
+        return False
+
+    async def heartbeat(self) -> None:
+        while True:
+            HEARTBEAT.touch()
+            await asyncio.sleep(15)
+
+    async def recover(self) -> None:
+        """After a restart: close what was left running, resume claims a run paused."""
+        n = await self.records.stasks_interrupted() + await self.records.patch_interrupted()
+        paused = await self.records.claims_paused()
+        if paused and paused.get("reason") == "patching":
+            await self.records.claims_resume()
+            log.warning("job claims were paused by an interrupted patch run: resumed")
+        if n:
+            log.warning("closed %d task(s) or run(s) interrupted by a restart", n)
+        await patch.finish_self_update(self.records, log=log.info)
+
+    async def nightly(self) -> None:
+        today = datetime.now(UTC).date().isoformat()
+        await self.records.state_set(NIGHTLY_KEY, {"date": today, "started": datetime.now(UTC).isoformat()})
+        log.info("nightly run")
+        steps = [("scan", lambda: scan.scan(self.docker, self.records, "nightly", log=log.info)),
+                 ("backup", self.backup),
+                 ("releases", self.check_releases)]
+        if self.settings.security_auto_patch:
+            steps.append(("patch", lambda: self.patch({}, "nightly")))
+        for name, step in steps:
+            try:
+                await step()
+            except Exception:  # noqa: BLE001 - one step failing must not stop the others
+                log.exception("nightly %s failed", name)
+        await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})
+
+    async def do(self, task: dict) -> None:
+        kind, options = task["kind"], task.get("options") or {}
+        who = task.get("requested_by") or "admin"
+        log.info("task %s: %s (%s)", task["id"], kind, who)
+        try:
+            if kind == "scan":
+                summary = await scan.scan(self.docker, self.records, f"asked by {who}", log=log.info)
+                ok, err = "error" not in summary, summary.get("error")
+            elif kind == "patch":
+                result = await self.patch(options, f"asked by {who}")
+                ok, err = result in ("ok", "nothing", "refused", "rolled_back"), None if result != "failed" else "failed"
+            elif kind == "rollback":
+                result = await self.rollback_last(who)
+                ok, err = result == "ok", None if result == "ok" else result
+            elif kind == "backup":
+                ok = await self.backup() is not None
+                err = None if ok else "the backup failed (see the Security page)"
+            else:
+                ok, err = False, f"unknown task {kind}"
+        except Exception as exc:  # noqa: BLE001
+            log.exception("task %s failed", task["id"])
+            ok, err = False, f"{type(exc).__name__}: {exc}"
+        await self.records.stask_finish(task["id"], ok, err)
+
+    async def patch(self, options: dict, trigger: str) -> str:
+        run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
+                             only=options.get("only") or None, drill_break=options.get("drill_break") or None,
+                             require_report=self.settings.security_require_report,
+                             keep_canary=bool(options.get("keep_canary")))
+        result = await run.run()
+        log.info("patch run %s: %s", run.run_id, result)
+        if run.self_updating:
+            log.info("a helper replaces this container now: the next scan is the next night's")
+        elif result in ("ok", "rolled_back"):
+            try:
+                await scan.scan(self.docker, self.records, f"after patch run #{run.run_id}", log=log.info)
+            except Exception:  # noqa: BLE001
+                log.exception("scan after the patch run failed")
+        return result
+
+    async def backup(self):
+        return await backups.backup(self.docker, self.records, keep=self.settings.security_keep_backups,
+                                    log=log.info)
+
+    async def check_releases(self) -> list[dict]:
+        images = await scan.city_images()
+        version = ""
+        try:
+            r = await self.docker._req("GET", "/version")
+            version = r.json().get("Version", "")
+        except Exception:  # noqa: BLE001
+            pass
+        return await releases.check(images, self.records, version, log=log.info)
+
+    async def rollback_last(self, who: str) -> str:
+        """Put every service of the last successful patch run back on <image>:previous."""
+        last = next((r for r in await self.records.patch_runs(20) if r["result"] == "ok"), None)
+        if not last:
+            return "no successful patch run to roll back"
+        run = patch.PatchRun(self.docker, self.records, trigger=f"rollback of #{last['id']} asked by {who}")
+        run.run_id = await self.records.patch_start(run.trigger)
+        clone, _ = await clean_clone(log=run.log)
+        compose = Compose(clone)
+        by_name = {img.name: img for img in cat.catalog(await compose.config())}
+        result = "ok"
+        await run._pause_claims()
+        try:
+            for item in last["images"]:
+                img = by_name.get(item.get("image"))
+                if not img or item.get("result") != "rolled_out":
+                    continue
+                services = [s for s in img.services if s != cat.SELF]
+                run.items.append({"image": img.name, "services": services, "reasons": [f"rollback of #{last['id']}"],
+                                  "result": "pending"})
+                await run.rollback_image(compose, img, services)
+                states = [await run.healthy(s, timeout=120) for s in services]
+                ok = all(s[0] for s in states)
+                run.items[-1]["result"] = "rolled_back" if ok else "failed"
+                result = result if ok else "failed"
+        finally:
+            await run._resume_claims()
+            await run.flush("rolled_back" if result == "ok" else "failed", force=True)
+        from city.security import report
+        report.request("rollback", f"Patch run #{last['id']} rolled back by {who}: {result}.")
+        return result
+
+
+def heartbeat_age() -> float | None:
+    try:
+        return time.time() - HEARTBEAT.stat().st_mtime
+    except OSError:
+        return None

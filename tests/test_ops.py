@@ -173,3 +173,48 @@ def test_uninitialized_never_fails_systemd(tmp_path, capsys):
     for cmd in (["heartbeat"], ["shutdown"], ["boot", "--wait", "0"]):
         assert st.main(cmd) == 0
     assert st.main(["test"]) == 1
+
+
+# ---- requests from the security service (phase 7) ----
+
+@needs_git
+def test_serve_answers_the_security_services_requests(tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    st = load_status(tmp_path)
+    assert st.cmd_init(str(remote)) == 0
+    monkeypatch.setattr(st, "collect", lambda: _fake_info("all quiet"))
+    monkeypatch.setattr(st, "vm_snapshot", lambda: "VM snapshot taken")
+    req = st.STATUS / "requests"
+    assert req.stat().st_mode & 0o7777 == 0o2775             # init made it, writable by the city group
+    (req / "20261207-013000-patch-pre-abc123.json").write_text(json.dumps(
+        {"kind": "patch-pre", "message": f"Replacing web, token={FAKE_GH}", "rollback": "previous images"}))
+    (req / "20261207-013001-vm-snapshot-def456.json").write_text(json.dumps({"kind": "vm-snapshot"}))
+    (req / "20261207-013002-evil-aaaaaa.json").write_text(json.dumps({"kind": "../../etc"}))
+    (req / "20261207-013003-bad-bbbbbb.json").write_text("not json")
+    assert st.main(["serve"]) == 0
+    assert not list(req.glob("*.json"))
+    pre = json.loads((req / "20261207-013000-patch-pre-abc123.result").read_text())
+    assert pre["pushed"] is True and pre["report"].endswith("-patch-pre.md") and pre["state"] == "updating"
+    assert json.loads((req / "20261207-013001-vm-snapshot-def456.result").read_text()) == \
+        {"pushed": True, "report": "VM snapshot taken"}
+    assert "unknown request kind" in json.loads((req / "20261207-013002-evil-aaaaaa.result").read_text())["error"]
+    assert "error" in json.loads((req / "20261207-013003-bad-bbbbbb.result").read_text())
+    files = _git(remote, "ls-tree", "-r", "--name-only", "main").splitlines()
+    assert not any(f.startswith("requests/") for f in files)             # never committed
+    report = _git(remote, "show", f"main:{pre['report']}")
+    assert "Replacing web" in report and FAKE_GH not in report and "previous images" in report
+
+
+def test_vm_snapshot_copies_what_trivy_needs(tmp_path):
+    st = load_status(tmp_path)
+    assert "skipped" in st.vm_snapshot()                     # no /srv/city/security folder
+    if not Path("/var/lib/dpkg/status").is_file():
+        pytest.skip("not a Debian host")
+    (tmp_path / "security").mkdir()
+    assert st.vm_snapshot().startswith("VM snapshot taken")
+    root = tmp_path / "security" / "vm" / "root"
+    assert (root / "var/lib/dpkg/status").read_bytes() == Path("/var/lib/dpkg/status").read_bytes()
+    assert "ID=" in (root / "etc/os-release").read_text()
+    info = json.loads((tmp_path / "security" / "vm" / "info.json").read_text())
+    assert set(info) >= {"at", "kernel", "reboot_required", "reboot_packages", "unattended_upgrades", "uptime_h"}

@@ -120,6 +120,86 @@ class Docker:
         r = await self._req("DELETE", f"/volumes/{name}", ok=(204, 404))
         return r.status_code == 204
 
+    # ---------- images (the security service) ----------
+
+    async def image_inspect(self, ref: str) -> dict | None:
+        r = await self._req("GET", f"/images/{ref}/json", ok=(200, 404))
+        return r.json() if r.status_code == 200 else None
+
+    async def image_tag(self, source: str, target: str) -> None:
+        """Point target ("repo:tag") at the image source (a name or an id)."""
+        repo, _, tag = target.rpartition(":")
+        if not repo or "/" in tag:
+            raise DockerError(400, f"invalid target {target!r}")
+        await self._req("POST", f"/images/{source}/tag", params={"repo": repo, "tag": tag}, ok=(200, 201))
+
+    async def image_remove(self, ref: str) -> bool:
+        """Untag (or delete) an image; an image a container uses is only untagged."""
+        r = await self._req("DELETE", f"/images/{ref}", params={"noprune": "false"}, ok=(200, 404, 409))
+        return r.status_code == 200
+
+    async def registry_digest(self, ref: str) -> str:
+        """The digest the registry serves for ref now, without pulling it."""
+        r = await self._req("GET", f"/distribution/{ref}/json", timeout=60)
+        return r.json()["Descriptor"]["digest"]
+
+    async def pull(self, ref: str, timeout: float = 1800) -> None:
+        name, _, tag = ref.rpartition(":") if ":" in ref.rsplit("/", 1)[-1] else (ref, "", "latest")
+        async with self._client.stream("POST", "/images/create", params={"fromImage": name, "tag": tag},
+                                       timeout=timeout) as r:
+            if r.status_code != 200:
+                raise DockerError(r.status_code, (await r.aread()).decode("utf-8", "replace")[:500])
+            async for line in r.aiter_lines():
+                if '"error"' in line:
+                    try:
+                        msg = json.loads(line).get("error")
+                    except ValueError:
+                        msg = line
+                    if msg:
+                        raise DockerError(500, f"pull {ref}: {msg}"[:500])
+
+    # ---------- exec (the security service's database backups) ----------
+
+    async def exec_run(self, cid: str, cmd: list[str], *, user: str = "", sink=None,
+                       timeout: float = 3600) -> tuple[int, str, str]:
+        """Run cmd in a running container. stdout goes to sink(bytes) when given (a
+        large pg_dump), else it is returned; stderr is always returned (last 20 kB)."""
+        r = await self._req("POST", f"/containers/{cid}/exec",
+                            json={"Cmd": cmd, "AttachStdout": True, "AttachStderr": True, "User": user})
+        eid = r.json()["Id"]
+        out, err = bytearray(), bytearray()
+        buf = bytearray()
+        async with self._client.stream("POST", f"/exec/{eid}/start", json={"Detach": False, "Tty": False},
+                                       timeout=timeout) as resp:
+            if resp.status_code != 200:
+                raise DockerError(resp.status_code, (await resp.aread()).decode("utf-8", "replace")[:500])
+            async for chunk in resp.aiter_bytes():
+                buf.extend(chunk)
+                while len(buf) >= 8:
+                    size = struct.unpack(">I", buf[4:8])[0]
+                    if len(buf) < 8 + size:
+                        break
+                    stream, data = buf[0], bytes(buf[8:8 + size])
+                    del buf[:8 + size]
+                    if stream == 2:
+                        err.extend(data)
+                        del err[:-20000]
+                    elif sink is not None:
+                        sink(data)
+                    else:
+                        out.extend(data)
+        info = (await self._req("GET", f"/exec/{eid}/json")).json()
+        return int(info.get("ExitCode") if info.get("ExitCode") is not None else -1), \
+            out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+    async def service_containers(self, project: str, service: str, all_: bool = False) -> list[dict]:
+        """The containers of one compose service."""
+        r = await self._req("GET", "/containers/json", params={
+            "all": "true" if all_ else "false",
+            "filters": json.dumps({"label": [f"com.docker.compose.project={project}",
+                                             f"com.docker.compose.service={service}"]})})
+        return r.json()
+
 
 def demux(raw: bytes) -> tuple[str, str]:
     """Split Docker's multiplexed log stream: 8-byte headers (stream, 0, 0, 0, size)."""

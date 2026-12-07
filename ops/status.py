@@ -12,6 +12,9 @@ Docker, so it still reports when Docker or the database is broken.
   ops/status.py report <kind> [-m MESSAGE] [--rollback PLAN] [--wait-push SECONDS]
   ops/status.py push                send queued reports
   ops/status.py show                local state and queue
+  ops/status.py serve               answer the security service's requests (a user path unit runs it)
+  ops/status.py vm-snapshot         copy the VM's package list for the security service's scan
+  ops/status.py install-user-units  install and start that path unit (as the city user, no root)
 
 Reports queue as local commits when GitHub cannot be reached, and go out with
 the next push. --wait-push makes the command exit 3 if the report could not be
@@ -292,7 +295,7 @@ def write_report(kind: str, message: str | None, rollback: str | None) -> tuple[
     (STATUS / rel).parent.mkdir(parents=True, exist_ok=True)
     (STATUS / rel).write_text(render_report(kind, state, message, rollback, info))
     (STATUS / "STATUS.md").write_text(render_status(kind, state, message, rollback, info, recent_reports()))
-    git("add", "-A")
+    git("add", "-A", "--", "STATUS.md", "reports")
     code, out = git("commit", "-q", "-m", f"{kind}: {state}")
     if code != 0 and "nothing to commit" not in out:
         raise StatusError(f"git commit failed: {out}")
@@ -343,6 +346,138 @@ def push(wait: int = 0) -> bool:
         delay = min(delay * 2, 30)
 
 
+# ---------- requests from the security service ----------
+# The security container never sees the deploy key: it drops a request file in
+# /srv/city/status/requests/, and a path unit of the city user runs `serve`.
+
+REQUEST_KINDS = ("patch-pre", "patch-post", "incident", "rollback", "vm-snapshot")
+
+
+def exclude_requests() -> None:
+    """The requests folder lives in the status clone but is never committed."""
+    exclude = STATUS / ".git" / "info" / "exclude"
+    try:
+        text = exclude.read_text() if exclude.exists() else ""
+        if "/requests/" not in text.split():
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(text + ("" if text.endswith("\n") or not text else "\n") + "/requests/\n")
+    except OSError:
+        pass
+
+
+def cmd_serve() -> int:
+    """Answer every waiting request: write the report and push it (or take the VM
+    snapshot), then leave <name>.result for the security service."""
+    import fcntl
+
+    requests = STATUS / "requests"
+    if not requests.is_dir():
+        return 0
+    with open(requests / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if (STATUS / ".git").is_dir():
+            exclude_requests()
+        for req in sorted(requests.glob("*.json")):
+            result: dict = {"pushed": False}
+            try:
+                if req.is_symlink() or not req.is_file() or req.stat().st_size > 64_000:
+                    raise StatusError("not a regular request file")
+                data = json.loads(req.read_text())
+                kind = str(data.get("kind") or "")
+                if kind not in REQUEST_KINDS:
+                    raise StatusError(f"unknown request kind {kind!r}")
+                if kind == "vm-snapshot":
+                    result = {"pushed": True, "report": vm_snapshot()}
+                else:
+                    message = redact(str(data.get("message") or ""))[:4000]
+                    rollback = redact(str(data.get("rollback") or ""))[:1000] or None
+                    rel, state = write_report(kind, message, rollback)
+                    result = {"report": str(rel), "state": state, "pushed": push(60)}
+            except (StatusError, ValueError, OSError) as exc:
+                result["error"] = str(exc)[:500]
+            out = req.with_suffix(".result")
+            out.write_text(json.dumps(result))
+            out.chmod(0o664)
+            req.unlink(missing_ok=True)
+        # results nobody read (the security service gave up waiting) go after a day
+        for old in requests.glob("*.result"):
+            if time.time() - old.stat().st_mtime > 86400:
+                old.unlink(missing_ok=True)
+    return 0
+
+
+def vm_snapshot() -> str:
+    """Copy what Trivy needs to scan the VM's Debian packages into
+    /srv/city/security/vm/root (os-release, dpkg status), with a few facts the
+    Security page shows (pending reboot, unattended upgrades)."""
+    security = ROOT / "security"
+    if not security.is_dir():
+        return f"no {security} folder: skipped"
+    root = security / "vm" / "root"
+    for rel in ("etc/os-release", "etc/debian_version", "var/lib/dpkg/status"):   # Trivy's Debian analyzers
+        src = Path("/") / rel
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + ".tmp")
+        tmp.write_bytes(src.read_bytes())          # os-release is a symlink: copy its content
+        tmp.chmod(0o664)
+        tmp.replace(dst)
+    reboot = Path("/run/reboot-required")
+    reboot_time = ""
+    try:
+        for line in Path("/etc/apt/apt.conf.d/52agentopolis-unattended").read_text().splitlines():
+            if "Automatic-Reboot-Time" in line:
+                reboot_time = line.split('"')[1]
+    except (OSError, IndexError):
+        pass
+    code, active = run(["systemctl", "is-active", "unattended-upgrades"])
+    code2, kernel = run(["uname", "-r"])
+    info = {
+        "at": now_utc().isoformat(timespec="seconds"),
+        "kernel": kernel if code2 == 0 else "",
+        "reboot_required": reboot.exists(),
+        "reboot_packages": (Path("/run/reboot-required.pkgs").read_text().split()
+                            if Path("/run/reboot-required.pkgs").exists() else []),
+        "reboot_time": reboot_time,
+        "unattended_upgrades": active.strip() or "unknown",
+        "uptime_h": round(float(Path("/proc/uptime").read_text().split()[0]) / 3600, 1),
+    }
+    out = security / "vm" / "info.json"
+    tmp = out.with_name("info.json.tmp")
+    tmp.write_text(json.dumps(info))
+    tmp.chmod(0o664)
+    tmp.replace(out)
+    return f"VM snapshot taken ({info['kernel']}, reboot required: {info['reboot_required']})"
+
+
+USER_UNITS = ("city-status-requests.path", "city-status-requests.service")
+
+
+def requests_dir() -> Path:
+    """The folder the security service (user 10001, group 0 inside = the city
+    group) writes its report requests to: group-writable whatever the umask."""
+    path = STATUS / "requests"
+    path.mkdir(parents=True, exist_ok=True)
+    path.chmod(0o2775)
+    return path
+
+
+def cmd_install_user_units() -> int:
+    """Install the path unit that runs `serve` (systemd user units of the city user:
+    no root needed; lingering keeps them running without a login)."""
+    target = Path(os.environ.get("HOME", str(ROOT / "home"))) / ".config" / "systemd" / "user"
+    target.mkdir(parents=True, exist_ok=True)
+    for unit in USER_UNITS:
+        (target / unit).write_text((APP / "ops" / "systemd" / "user" / unit).read_text())
+    for cmd in (["daemon-reload"], ["enable", "--now", USER_UNITS[0]]):
+        code, out = run(["systemctl", "--user", *cmd])
+        if code != 0:
+            raise StatusError(f"systemctl --user {' '.join(cmd)} failed: {out}")
+    requests_dir()
+    print(f"installed {', '.join(USER_UNITS)} in {target} and started {USER_UNITS[0]}")
+    return 0
+
+
 # ---------- commands ----------
 
 def cmd_init(url: str) -> int:
@@ -363,6 +498,8 @@ def cmd_init(url: str) -> int:
     git("config", "user.name", "City status reporter")
     git("config", "user.email", "status@localhost")
     git("config", "core.hooksPath", "/dev/null")
+    exclude_requests()
+    requests_dir()
     print("Deploy key (add it to the private status repo: Settings, Deploy keys, Allow write access):\n")
     print(Path(str(KEY) + ".pub").read_text().strip())
     print("\nThen run: ops/status.py test")
@@ -404,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--wait-push", type=int, default=0)
     sub.add_parser("push")
     sub.add_parser("show")
+    sub.add_parser("serve")
+    sub.add_parser("vm-snapshot")
+    sub.add_parser("install-user-units")
     a = p.parse_args(argv)
 
     try:
@@ -415,6 +555,18 @@ def main(argv: list[str] | None = None) -> int:
             # Not set up yet: say so, but never fail a systemd unit for it.
             print(f"status repo not initialized ({STATUS}); skipping {a.cmd} report", file=sys.stderr)
             return 0
+        if a.cmd == "serve":
+            return cmd_serve()
+        if a.cmd == "vm-snapshot":
+            print(vm_snapshot())
+            return 0
+        if a.cmd == "install-user-units":
+            return cmd_install_user_units()
+        if a.cmd in ("heartbeat", "boot"):
+            try:
+                vm_snapshot()        # the security service's scan reads it; never fail the report for it
+            except OSError as exc:
+                print(f"vm snapshot failed: {exc}", file=sys.stderr)
         if a.cmd == "heartbeat":
             return cmd_report("heartbeat", None, None, wait_push=0)
         if a.cmd == "boot":

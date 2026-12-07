@@ -46,6 +46,11 @@ else
 fi
 # Files the city user owns become group-writable too, so the website can edit them.
 find "$CITY/workers" -maxdepth 1 -name '*.toml' -user "$(id -u)" -exec chmod 660 {} +
+# The security service (user 10001, group 0 inside): its clean clone for builds,
+# the throwaway stack's secrets and the VM snapshot in security/, database dumps
+# in backups/. (Its report requests go to /srv/city/status/requests, made by
+# ops/status.py init.)
+mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/backups"
 
 # The rootless Docker socket must belong to the city's own group, which is group 0
 # inside containers: the dispatcher (user 10001, group 0) can then use it. By

@@ -644,6 +644,207 @@ class Records:
         )
         return {r["slug"]: float(r["eur"]) for r in rows}
 
+    # ---------- small pieces of state ----------
+
+    async def state_get(self, key: str) -> dict | None:
+        row = await self._one("SELECT value, updated_at FROM city_state WHERE key = %s", (key,))
+        return {**row["value"], "at": row["updated_at"]} if row else None
+
+    async def state_set(self, key: str, value: dict) -> None:
+        await self._exec(
+            "INSERT INTO city_state (key, value) VALUES (%s, %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, Jsonb(value)),
+        )
+
+    async def state_delete(self, key: str) -> bool:
+        return await self._exec("DELETE FROM city_state WHERE key = %s", (key,)) == 1
+
+    # ---------- security: claims paused while patching ----------
+
+    async def claims_pause(self, reason: str, by: str) -> None:
+        """No job starts while this row exists; running jobs hand off (pause_reason patching)."""
+        await self.state_set("claims_paused", {"reason": reason[:200], "by": by[:100]})
+        await self.notify("claims")
+
+    async def claims_resume(self) -> bool:
+        done = await self.state_delete("claims_paused")
+        if done:
+            await self.notify("claims")
+        return done
+
+    async def claims_paused(self) -> dict | None:
+        return await self.state_get("claims_paused")
+
+    # ---------- security: scans and vulnerabilities ----------
+
+    async def scan_start(self, trigger: str) -> int:
+        row = await self._one("INSERT INTO scans (trigger) VALUES (%s) RETURNING id", (trigger,))
+        return row["id"]
+
+    async def scan_finish(self, scan_id: int, result: str, summary: dict, log: str) -> None:
+        await self._exec(
+            "UPDATE scans SET finished_at = now(), result = %s, summary = %s, log = %s WHERE id = %s",
+            (result, Jsonb(summary), log[-20000:], scan_id),
+        )
+
+    async def scans_recent(self, limit: int = 10) -> list[dict]:
+        return await self._all("SELECT * FROM scans ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def vulns_record(self, component: str, items: list[dict]) -> dict:
+        """Replace one component's findings: new ones open, seen ones stay, the ones
+        no longer found are patched. Returns {"new": n, "patched": n}."""
+        async with self.pool.connection() as conn, conn.transaction():
+            keys = []
+            new = 0
+            for v in items:
+                key = (component, v["package"][:200], (v.get("installed") or "")[:100], v["cve"][:100])
+                keys.append(key)
+                cur = await conn.execute(
+                    "INSERT INTO vulns (component, package, installed, cve, fixed_in, severity, kind, title, status)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                    " ON CONFLICT (component, package, installed, cve) DO UPDATE SET"
+                    "  fixed_in = EXCLUDED.fixed_in, severity = EXCLUDED.severity, kind = EXCLUDED.kind,"
+                    "  title = EXCLUDED.title, status = EXCLUDED.status, last_seen = now(),"
+                    "  patched_at = NULL"
+                    " RETURNING (xmax = 0) AS inserted",
+                    (*key, (v.get("fixed_in") or "")[:200], v["severity"], (v.get("kind") or "")[:50],
+                     (v.get("title") or "")[:300], v.get("status") or "open"),
+                )
+                row = await cur.fetchone()
+                new += bool(row and row["inserted"])
+            cur = await conn.execute(
+                "UPDATE vulns SET status = 'patched', patched_at = now()"
+                " WHERE component = %s AND status <> 'patched'"
+                " AND (package, installed, cve) NOT IN (SELECT * FROM unnest(%s::text[], %s::text[], %s::text[]))",
+                (component, [k[1] for k in keys], [k[2] for k in keys], [k[3] for k in keys]),
+            )
+            return {"new": new, "patched": cur.rowcount}
+
+    async def vulns_forget(self, keep_components: list[str]) -> int:
+        """A component the city no longer has (a removed image): its findings are closed."""
+        return await self._exec(
+            "UPDATE vulns SET status = 'patched', patched_at = now()"
+            " WHERE status <> 'patched' AND NOT (component = ANY(%s))", (keep_components,))
+
+    async def vulns_open(self, component: str | None = None, severities: list[str] | None = None,
+                         limit: int = 500) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM vulns WHERE status <> 'patched'"
+            " AND (%(c)s::text IS NULL OR component = %(c)s)"
+            " AND (%(s)s::text[] IS NULL OR severity = ANY(%(s)s))"
+            " ORDER BY array_position(ARRAY['CRITICAL','HIGH','MEDIUM','LOW','UNKNOWN'], severity),"
+            "  component, package, cve LIMIT %(n)s",
+            {"c": component, "s": severities, "n": limit},
+        )
+
+    async def vulns_counts(self) -> dict[str, dict[str, int]]:
+        """{component: {severity: open count}}."""
+        rows = await self._all(
+            "SELECT component, severity, count(*) AS n FROM vulns WHERE status <> 'patched'"
+            " GROUP BY component, severity")
+        out: dict[str, dict[str, int]] = {}
+        for r in rows:
+            out.setdefault(r["component"], {})[r["severity"]] = r["n"]
+        return out
+
+    async def vulns_patched_recent(self, days: int = 7, limit: int = 50) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM vulns WHERE status = 'patched' AND patched_at > now() - make_interval(days => %s)"
+            " ORDER BY patched_at DESC LIMIT %s", (days, limit))
+
+    # ---------- security: patch runs ----------
+
+    async def patch_start(self, trigger: str) -> int:
+        row = await self._one("INSERT INTO patch_runs (trigger) VALUES (%s) RETURNING id", (trigger,))
+        return row["id"]
+
+    async def patch_update(self, run_id: int, images: list[dict], log: str,
+                           result: str | None = None) -> None:
+        await self._exec(
+            "UPDATE patch_runs SET images = %s, log = %s,"
+            " result = COALESCE(%s, result), finished_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END"
+            " WHERE id = %s",
+            (Jsonb(images), log[-50000:], result, result, run_id),
+        )
+
+    async def patch_runs(self, limit: int = 10) -> list[dict]:
+        return await self._all("SELECT * FROM patch_runs ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def patch_run(self, run_id: int) -> dict | None:
+        return await self._one("SELECT * FROM patch_runs WHERE id = %s", (run_id,))
+
+    async def patch_interrupted(self) -> int:
+        """Runs left without an end by a restart of the security container."""
+        return await self._exec(
+            "UPDATE patch_runs SET result = 'failed', finished_at = now(),"
+            " log = log || E'\\ninterrupted: the security service restarted' WHERE result IS NULL")
+
+    # ---------- security: tasks asked for on the website ----------
+
+    async def stask_create(self, kind: str, requested_by: str, options: dict | None = None) -> int | None:
+        """None when a task of this kind is already waiting or running."""
+        row = await self._one(
+            "INSERT INTO security_tasks (kind, options, requested_by) VALUES (%s, %s, %s)"
+            " ON CONFLICT DO NOTHING RETURNING id",
+            (kind, Jsonb(options or {}), requested_by[:100]),
+        )
+        return row["id"] if row else None
+
+    async def stask_claim(self) -> dict | None:
+        return await self._one(
+            "UPDATE security_tasks SET status = 'running', started_at = now() WHERE id = ("
+            " SELECT id FROM security_tasks WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            " RETURNING *")
+
+    async def stask_finish(self, task_id: int, ok: bool, error: str | None = None) -> None:
+        await self._exec(
+            "UPDATE security_tasks SET status = %s, error = %s, finished_at = now() WHERE id = %s",
+            ("done" if ok else "failed", (error or None) and error[:2000], task_id),
+        )
+
+    async def stasks_open(self) -> list[dict]:
+        return await self._all(
+            "SELECT * FROM security_tasks WHERE status IN ('pending', 'running') ORDER BY id")
+
+    async def stasks_recent(self, limit: int = 10) -> list[dict]:
+        return await self._all("SELECT * FROM security_tasks ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def stasks_interrupted(self) -> int:
+        return await self._exec(
+            "UPDATE security_tasks SET status = 'failed', finished_at = now(),"
+            " error = COALESCE(error, 'interrupted by a restart of the security service')"
+            " WHERE status = 'running'")
+
+    # ---------- security: backups and tool releases ----------
+
+    async def backup_record(self, file: str, size: int, ok: bool, error: str | None = None) -> None:
+        await self._exec(
+            "INSERT INTO backups (file, bytes, result, error) VALUES (%s, %s, %s, %s)",
+            (file, size, "ok" if ok else "failed", (error or None) and error[:2000]),
+        )
+
+    async def backups_recent(self, limit: int = 14) -> list[dict]:
+        return await self._all("SELECT * FROM backups ORDER BY id DESC LIMIT %s", (limit,))
+
+    async def release_save(self, tool: str, images: str, installed: str, latest: str,
+                           latest_at: datetime | None, cooldown_ends: datetime | None,
+                           error: str | None = None) -> None:
+        await self._exec(
+            "INSERT INTO tool_releases (tool, images, installed, latest, latest_at, cooldown_ends, error)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (tool) DO UPDATE SET images = EXCLUDED.images, installed = EXCLUDED.installed,"
+            "  latest = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.latest ELSE tool_releases.latest END,"
+            "  latest_at = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.latest_at ELSE tool_releases.latest_at END,"
+            "  cooldown_ends = CASE WHEN EXCLUDED.error IS NULL THEN EXCLUDED.cooldown_ends"
+            "   ELSE tool_releases.cooldown_ends END,"
+            "  checked_at = now(), error = EXCLUDED.error",
+            (tool, images, installed, latest, latest_at, cooldown_ends, (error or None) and error[:500]),
+        )
+
+    async def releases(self) -> list[dict]:
+        return await self._all("SELECT * FROM tool_releases ORDER BY tool")
+
     # ---------- events ----------
 
     async def event(self, job_id: int | None, worker_id: int | None, kind: str, payload: dict) -> None:

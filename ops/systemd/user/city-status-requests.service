@@ -1,0 +1,10 @@
+# Started by city-status-requests.path (a systemd user unit of the city user).
+[Unit]
+Description=Agentopolis: write and push the security service's status reports
+
+[Service]
+Type=oneshot
+Environment=HOME=/srv/city/home
+WorkingDirectory=/srv/city/app
+ExecStart=/usr/bin/python3 /srv/city/app/ops/status.py serve
+TimeoutStartSec=600

@@ -13,9 +13,11 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 3 | Workers page (cards, Add worker form with a live preview, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
 | 4 | The planner container (Claude Code in tmux, ttyd on a unix socket), the website terminal, the city MCP server and the planner's API, `CLAUDE.md`, clone approval, Accept | Built |
 | 5 | Quotas (workers sleep until their reset, the job goes to another worker at once), killed containers and restarts that never lose a job, the planner reopening its last conversation, the city's version on the website | Built |
-| 6 to 10 | Handoffs, security service, tester, city map, first project | Not started |
+| 6 | Handoffs: a progress log written as the job runs, the 85% reserve and `HANDOFF.md`, STOP files, the next worker (any model) picking the job up | Built |
+| 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page | Built |
+| 8 to 10 | Tester, city map, first project | Not started |
 
-Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), written handoffs between workers (phase 6: today the next worker gets the committed work and a note to check it; Disable lets a running job finish), building images from the website (`docker compose --profile workers build` on the VM), the Claude worker and the `command` adapter.
+Not built yet: saved git credentials and API keys (only public repositories can be cloned; Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
 
@@ -25,7 +27,7 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 |---|---|---|
 | Language | Python 3.13 | One language for the whole city |
 | Web | FastAPI, Uvicorn, Jinja templates, htmx (vendored, 2.0.4) | Server-rendered pages, no build step |
-| Database | PostgreSQL 18 (official image), psycopg 3 async pool | The only channel between the website, the dispatcher and (through the website's API) the planner; `LISTEN/NOTIFY` wakes the dispatcher |
+| Database | PostgreSQL 18 (the official image, rebuilt here as `city-db` with Debian's latest fixes), psycopg 3 async pool | The only channel between the website, the dispatcher and (through the website's API) the planner; `LISTEN/NOTIFY` wakes the dispatcher |
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
@@ -35,15 +37,16 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
+| Security | Trivy 0.76.2, Docker CLI 29.10.1 with Compose v5.8.1 and Buildx v0.39.1 (all SHA-256 pinned, in `city-security`) | Scans, rebuilds and rollouts through the rootless socket |
 | Status reporter | Python standard library and git | Works even when Docker and the database are down |
 
 ## Repository layout
 
 ```
-pyproject.toml          package "city"; console script `city`
+pyproject.toml          package "city"; console scripts `city`, `city-security`
 Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers;
                         a build stage reads the commit from .git into /app/build.json (only that file reaches the image)
-compose.yaml            db, web, dispatcher, ollama, planner (+ worker-aider, worker-codex: build only), all hardened
+compose.yaml            db, web, dispatcher, ollama, planner, security (+ worker-aider, worker-codex: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
   cli.py                city web | dispatcher | health [--dispatcher] | migrate | admin ... | project list|clone|new
@@ -53,14 +56,18 @@ city/
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,status,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, routes/{login,health,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers)
-  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, aider.py, codex.py
+  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login), common.py, handoff.py, aider.py, codex.py
   planner/              runs in the planner container, standard library only: __main__.py (start | session | health), projects-notes.md
   mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
+  security/             the security service: service.py (the loop, the nightly), scan.py, trivy.py, patch.py (patch runs), images.py (the image catalog),
+                        compose.py, smoke.py, backup.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
 images/
+  db/Dockerfile         postgres:18 with apt-get upgrade, so it can be rebuilt, tested and rolled back like the others
+  security/             Dockerfile (Trivy, Docker CLI, Compose, Buildx: SHA-256 checked), canary.yaml (the throwaway stack)
   ollama/Dockerfile     CPU-only Ollama, non-root
   worker-aider/Dockerfile   Aider + the adapter (build context: the repo root)
   worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256) + the adapter
@@ -72,7 +79,7 @@ ops/
   status.py             the status reporter
   secretscan.py         secret patterns shared by status.py and pre-push
   pre-push              git hook that refuses secrets and instance files
-  systemd/              boot/shutdown report unit, heartbeat service and timer
+  systemd/              boot/shutdown report unit, heartbeat service and timer; user/: the path unit that answers the security service
   nginx/city.location.conf
 tests/                  pytest
 ```
@@ -91,6 +98,9 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/projects/<name>/work/<job>` | The job's workspace: a full copy of `repo` on branch `job/<id>-<slug>` | |
 | `/srv/city/projects/<name>/logs/<job>` | `job.json`, `progress.log`, `report.json`, `REPORT.md`, Aider's chat log | |
 | `/srv/city/status/` | Local clone of the private status repo; reports queue here | |
+| `/srv/city/status/requests/` | Report requests from the security service, answered by the status reporter; never committed | 2775 |
+| `/srv/city/security/` | The security service's clean clone for builds (`build/`), the throwaway stack's secrets (`canary/`), the VM's package list (`vm/`) | 2770 |
+| `/srv/city/backups/` | Database dumps, the last 14 kept | 2770 |
 | `/srv/city/home/` | HOME of `city`, including rootless Docker's data and `~/.config/docker/daemon.json` | |
 
 Secret files are group-readable (640) inside a 700 folder because rootless Docker mounts them as owned by root inside the container; the city's container users are in group 0, so they can read them without running as root. No other user on the VM can enter the folder.
@@ -128,13 +138,14 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 ./ops/status.py init git@github.com:<you>/<city-name>-status.git
 #   add the printed public key to the private repo: Settings, Deploy keys, Allow write access
 ./ops/status.py test
+./ops/status.py install-user-units     # answers the security service's report requests (a systemd user unit, no root)
 docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex)
 docker compose up -d --build
-docker compose ps                      # db, web, dispatcher, ollama, planner: running (healthy)
+docker compose ps                      # db, web, dispatcher, ollama, planner, security: running (healthy)
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
 ```
 
-`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects` and `/srv/city/workers`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
+`make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`). Besides the secrets and `settings.toml`, it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security` and `/srv/city/backups`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
 
 To use another host port than 3032, put `CITY_PORT=<port>` in `/srv/city/app/.env` (git-ignored) and in your nginx `proxy_pass`.
 
@@ -171,6 +182,10 @@ Open `https://example.com/city/` (with your domain) and sign in.
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
+| `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
+| `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
+| `security_keep_backups` | 14 | Dumps kept in `/srv/city/backups` |
+| `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `expected_ports` | [] | Used by the tester (phase 8) |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
@@ -221,6 +236,68 @@ A passing Test from the Workers page wakes a sleeping worker early. A quota neve
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher.
 
 Git work (check, clone, init, prepare, collect) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone and fetch get network access.
+
+## Handoffs
+
+A job can pass from one worker to another, across providers, and still meet its done criteria.
+
+- **Progress log:** the adapter writes `PROGRESS.md` in the job's logs as it runs: each run, step, command, commit and token count, without asking a model.
+- **The 85% reserve:** a run stops at 85% of its time budget (or of the job's `token_budget`, for Aider), commits what is left, and asks its model for `HANDOFF.md`: what is done, what is left, the next steps. With too little time left, or no model to ask, the city writes the handoff itself from git and the progress log.
+- **STOP:** a disabled, removed or locked worker gets a `STOP` file in its logs: it finishes its current step (a locked worker stops at once) and hands off. A patch run does the same to every running job (below).
+- `HANDOFF.md` lives in the job's logs, never on the branch. It ends with the city's facts and the head commit; the next run's pickup check compares that commit with the branch.
+- Outcome `handoff` sends the job back to `ready` (`pause_reason = handoff`, the same attempt) for any worker. After more than 5 handoffs it waits in review for the planner; a handoff caused by a patch run never sends it there.
+- Prompts ask the worker to commit after each step and to write the remaining work at the end. Aider gets a short form (what is done, the next steps, the new files it must create), so small models act instead of only reporting.
+- The planner reads a handoff with its `get_handoff` tool.
+
+## The security service
+
+The `security` service (`city-security run`, image `city-security`) keeps the VM and the city's images patched. It drives the rootless Docker socket with the Docker CLI and Compose, and mounts this repo read-only, `/srv/city/security`, `/srv/city/backups`, `/srv/city/status/requests` and Trivy's cache volume. Networks: `internal` (database, website) and `egress` (Trivy's database, release checks).
+
+**Every night** at `security_nightly_utc` (01:30 UTC):
+
+1. **Scan.** Trivy updates its database, then scans the VM and each city image (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-security`). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
+   - **open**: a rebuild can fix it;
+   - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
+   - **waits for pip**: a library bundled in pip;
+   - **patched**: gone since the last scan.
+2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`, the last `security_keep_backups` kept.
+3. **Release check.** The newest release of each pinned tool (Claude Code, Codex CLI, Aider, ttyd, Ollama, Trivy, Compose, Buildx) and of the Docker daemon, and when its 7-day cool-down ends. This only notifies: the city never edits its own repo. Bump the pin in a Claude Code session, then build.
+4. **Patch run** (unless `security_auto_patch = false`):
+   1. An image is rebuilt when its base image has a newer build (its layers no longer start with the base's), when it has an open finding with a fixed version, or when forced.
+   2. The candidate (`<image>:candidate`) is built from a clean clone of the committed `HEAD`, never from the working tree, with `--pull --no-cache`. Every Dockerfile runs `apt-get upgrade`. pip only installs releases older than 7 days (`--uploaded-prior-to P7D`), unless a Critical Python fix needs a newer one now.
+   3. Trivy scans the candidate. It is **refused** if it has more Critical and High findings than the running image, and dropped if its packages are the same.
+   4. **Tests.** `city-app` and `city-db` start on a throwaway stack (`images/security/canary.yaml`, project `city-canary`: its own database on tmpfs, new secrets, no port, no internet, no live data). There they get the smoke tests (health with the database, the `/city` redirect, the login page and its security headers, htmx), and `city-app` also runs the whole test suite. The other images run their tools (`claude --version`, `ollama --version`, `aider --version`...).
+   5. A **pre-flight report** goes to the status repo: what will be replaced, the expected downtime, the rollback. If it cannot be pushed within 2 minutes, the run is postponed, unless it carries a Critical fix.
+   6. **Job claims pause.** Running jobs get a STOP file and hand off (the run waits up to 10 minutes for them).
+   7. **Rollout,** one service at a time, in this order: db, web, dispatcher, ollama, planner, the worker images, security. For each service, the running image is tagged `<image>:previous` and the candidate becomes `latest`. Then `docker compose up -d --no-deps <service>` restarts it and the run waits for its health check; the website also gets the smoke tests. On a failure, that service goes back to `:previous`, an incident report is pushed, and the run stops there. The planner is replaced even with a terminal open; its session reopens the last conversation.
+   8. Claims resume and the result report is pushed (a failed service has already sent its incident report). Untagged images are deleted and the build cache is cut to 5 GB; `latest` and `previous` of each image stay. The security service replaces itself last, through a helper container running its previous image.
+
+During a run the service probes the website every second and writes any outage in the run's log. Replacing `web` costs about 10 seconds (12 s on the first real run). Replacing `db` costs about half a minute while PostgreSQL stops, starts and passes its health check (28 s). A candidate that fails its tests never touches the live service, and a service that fails after its rollout goes back to `:previous` within a minute; neither costs the website anything unless the service is `web` or `db`.
+
+**The Security page** (`/city/security`):
+- open findings by severity for the VM and each image, with the Critical and High ones listed (a component's name lists all of its findings), and those patched in the last 7 days;
+- the VM's kernel, unattended upgrades and pending reboot;
+- patch runs, each with its own page and log;
+- backups;
+- the releases of the pinned tools and their cool-down.
+
+Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
+
+**From the command line** (each one queues the same task and prints its progress):
+
+```bash
+docker compose exec security city-security scan
+docker compose exec security city-security backup
+docker compose exec security city-security patch [--force] [--image web] [--drill-break web]
+docker compose exec security city-security rollback
+docker compose exec security city-security releases      # checks now and prints the results
+```
+
+`--drill-break IMAGE` is a drill: that image's candidate gets a start command that fails. The throwaway stack or the health check catches it, and the running service stays as it was.
+
+**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 04:30 local time when needed. The Security page shows a pending reboot.
+
+**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/<file>`, then `docker compose up -d`.
 
 ## The planner
 
@@ -282,7 +359,7 @@ The time in a quota error always wins; `daily` suits providers with a daily quot
 - **Add a worker:** pick Aider or Codex, fill the form. Before you save, a preview shows the exact file, its badge and the state it will get (for example "Locked" for a Paid worker). The file is written atomically, mode 660; an existing file is never replaced.
 - **Test:** the dispatcher starts the worker's image once, with no project folder. It checks the CLI starts, the login, the model and the quota. Aider workers are asked "What is 17 + 25?". Codex workers must read a random code from a file with a shell command, with the worker's own sandbox setting, as a job would: a plain question passed even when every command failed (for example without `codex-code-mode-host` in the image). The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
 - **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
-- **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running finishes first (handoffs come in phase 6).
+- **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running gets a STOP file, finishes its current step and hands off (see Handoffs).
 - **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it.
 - **Remove:** deletes the file (and, if ticked, the saved login). The history stays.
 
@@ -360,6 +437,8 @@ docker compose exec web city admin delete <name> [--yes]
 - A redaction filter removes tokens, keys, passwords, cookies and email addresses.
 - When GitHub is unreachable, reports stay as local commits and go out with the next push. With `--wait-push N` the command exits 3 if the report could not be pushed in N seconds, so a risky action can be postponed.
 - systemd (as root, from `install-host.sh`): `city-status.service` reports at boot and before shutdown; `city-status-heartbeat.timer` every 6 hours.
+- `./ops/status.py install-user-units` (as `city`, no root): the user unit `city-status-requests.path` runs `status.py serve` whenever the security service drops a request in `/srv/city/status/requests/` (pre-flight, result, incident, rollback, VM snapshot). It writes the report, pushes it, and leaves a `.result` file that the service reads. Requests are never committed.
+- `./ops/status.py vm-snapshot`: the VM's package list for the security scan. The boot report and the heartbeat also take one.
 
 ## Testing
 
@@ -388,12 +467,15 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_phase5.py`: reading reset times from quota messages (Codex's clock times and dates, durations such as "7m12.5s", `Retry-After`, ISO times; none from "Try again later" or Aider's own short retries), which lines count as a quota stop, wake time (error, daily, back-off steps, bounds), quota fields in reports, the pickup note in the prompt, worker file `reset` and `reset_time`, the planner's `--continue`, and the version.
 - `test_phase5_pg.py`: the Done-when drills against PostgreSQL with a fake Docker running the real adapter: a quota stop hands the job and its commit to the other worker, which finishes it, while the first sleeps until the reset in the message; a quota with no time backs off, then wake-up checks decide (no job spent); a killed container goes back to ready, an old report does not count, the third kill fails the job; a sleeping worker stays asleep across file reloads and restarts.
 - `test_status_pg.py` also checks the version (signed-in pages and the Status page only, a dispatcher on another version flagged) and the favicon files.
-- `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable. The web image does not include `ops/`, so these run in the venv.
+- `test_phase6.py`, `test_phase6_pg.py`: the progress log, the 85% reserve, handoffs written by the model or by the city, STOP files, the pickup check, the short Aider prompt, and a job passing between two workers.
+- `test_phase7.py`: the image catalog (bases, pins, rollout order), Trivy's findings (what a rebuild fixes, pinned ones), release checks and cool-downs, the smoke tests, the nightly window, report requests, backup pruning. Patch runs with a fake Docker cover nothing to do, an outdated base rolled out, a broken web caught on the throwaway stack, a live failure rolled back, a refused or unchanged candidate, a Critical pip fix, a postponed pre-flight, and a smoke failure after the rollout. The tests that read the repo's Dockerfiles skip in the image: mount `images/`, `compose.yaml` and `Dockerfile` to run them.
+- `test_phase7_pg.py`: the security tables, claims paused during a patch run (a running job hands off), the Security page and its tasks.
+- `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 
 ## Keeping the public repo clean
 
 - Instance files (`settings.toml`, `.env`, `secrets/`) live outside the repo or are git-ignored.
-- `ops/pre-push` refuses a push that adds a token, a private key or an instance file. `ops/make-secrets.sh` installs it; by hand: `ln -sf ../../ops/pre-push .git/hooks/pre-push`. Phase 7 adds `trivy fs --scanners secret`.
+- `ops/pre-push` refuses a push that adds a token, a private key or an instance file. `ops/make-secrets.sh` installs it; by hand: `ln -sf ../../ops/pre-push .git/hooks/pre-push`. It also runs `trivy fs --scanners secret` on the changed files, in the `city-security` image with no network (skipped, with a note, until that image is built).
 - Docs use `example.com`, never a real domain.
 
 ## Troubleshooting
@@ -417,3 +499,8 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - A job is back in Ready with "killed" after a container was stopped by hand or by the host: it runs again by itself. A job that keeps getting killed (3 times in a row) fails: check `docker compose logs dispatcher` and the VM's memory (Status page).
 - The Status page says the dispatcher's version differs from the website's: `docker compose up -d dispatcher` (it runs the same `city-app` image).
 - The terminal shows "Press ⏎ to Reconnect": `docker compose logs web | grep "planner terminal"` says whether the website refused it, and why. If nothing is logged at that moment, the browser's connection never reached the city: try a private window, or another browser or network (an extension, a proxy or a VPN can block WebSockets).
+- The Security page says "no snapshot from the host yet": `./ops/status.py vm-snapshot`, and `./ops/status.py install-user-units` so the security service's requests get answered.
+- A patch run was "postponed: the pre-flight report was not pushed": the status repo is unreachable, or the user unit is not running (`systemctl --user status city-status-requests.path`). `security_require_report = false` rolls out anyway.
+- A scan fails with `mkdir /cache/trivy/db: permission denied`: the `trivy-cache` volume was made by an older image. Run `docker compose rm -sf security && docker volume rm city_trivy-cache && docker compose up -d security`.
+- A service is back on its previous image after a patch run: the run's page (Security page, Patch runs) has the log and the check that failed, and the incident report is in the status repo. The candidate was deleted; the next night tries again.
+- `bind source path does not exist: /srv/city/security` (or `backups`, or `status/requests`): run `./ops/make-secrets.sh` and `./ops/status.py install-user-units` (phase 7 added those folders).

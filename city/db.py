@@ -62,6 +62,9 @@ async def migrate(conn: AsyncConnection) -> list[str]:
 
 
 def make_pool(dsn: str, *, min_size: int = 1, max_size: int = 5, **kwargs) -> AsyncConnectionPool:
+    # Each connection is checked before use: after the database restarts (a patch
+    # run replacing db), the pool drops the dead ones instead of handing them out.
+    kwargs.setdefault("check", AsyncConnectionPool.check_connection)
     return AsyncConnectionPool(
         dsn, min_size=min_size, max_size=max_size, open=False, kwargs={"row_factory": dict_row}, **kwargs
     )

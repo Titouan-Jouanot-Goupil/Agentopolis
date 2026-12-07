@@ -2,11 +2,17 @@
 """Git pre-push hook: refuses a push that adds a secret or an instance file.
 
 Install once per clone:  ln -sf ../../ops/pre-push .git/hooks/pre-push
-Phase 7 adds `trivy fs --scanners secret` on top of these checks.
+On top of these checks, Trivy's secret scanner (`trivy fs --scanners secret`,
+pinned in the city-security image) reads every file the pushed commits add or
+change, in a container with no network. Without that image the regex checks
+still run, and the hook says Trivy was skipped.
 """
 
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,14 +48,73 @@ def check_commit(sha: str) -> list[str]:
     return problems
 
 
+TRIVY_IMAGE = "city-security:latest"
+
+
+def docker_env() -> dict:
+    env = dict(os.environ)
+    if not env.get("DOCKER_HOST"):
+        env["DOCKER_HOST"] = f"unix://{env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'}/docker.sock"
+    return env
+
+
+def trivy_secrets(shas: list[str]) -> tuple[list[str], str]:
+    """(problems, note): Trivy's secret scan of the files the commits add or change."""
+    if not shas:
+        return [], ""
+    env = docker_env()
+    try:
+        if subprocess.run(["docker", "image", "inspect", TRIVY_IMAGE], capture_output=True, env=env,
+                          timeout=20).returncode != 0:
+            return [], f"Trivy's secret scan skipped: {TRIVY_IMAGE} is not built"
+    except (OSError, subprocess.TimeoutExpired):
+        return [], "Trivy's secret scan skipped: no docker"
+    cache = Path(os.environ.get("HOME", "/srv/city/home")) / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="pre-push-", dir=cache))
+    try:
+        for sha in shas:
+            paths = git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "--diff-filter=AM", sha)
+            for path in paths.splitlines():
+                data = subprocess.run(["git", "show", f"{sha}:{path}"], capture_output=True).stdout
+                dest = tmp / sha[:8] / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+        tmp.chmod(0o755)
+        for d in tmp.rglob("*"):
+            d.chmod(0o755 if d.is_dir() else 0o644)
+        p = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+             "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp", "--memory", "512m",
+             "-v", f"{tmp}:/scan:ro", "--entrypoint", "trivy", TRIVY_IMAGE,
+             "fs", "--scanners", "secret", "--cache-dir", "/tmp/trivy", "--quiet", "--exit-code", "1",
+             "--format", "table", "/scan"],
+            capture_output=True, text=True, env=env, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [], f"Trivy's secret scan skipped: {exc}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if p.returncode == 0:
+        return [], "Trivy's secret scan: clean"
+    if p.returncode == 1:
+        return ["Trivy's secret scanner found:\n" + (p.stdout + p.stderr).strip()[-3000:]], ""
+    return [], f"Trivy's secret scan skipped: exit {p.returncode}: {(p.stderr or p.stdout).strip()[-300:]}"
+
+
 def main() -> int:
     problems = []
+    shas: list[str] = []
     for line in sys.stdin:
         parts = line.split()
         if len(parts) != 4 or parts[1] == ZERO:  # deleting a branch
             continue
         for sha in commits_to_check(parts[1], parts[3]):
             problems += check_commit(sha)
+            shas.append(sha)
+    found, note = trivy_secrets(shas)
+    problems += found
+    if note:
+        print("pre-push: " + note, file=sys.stderr)
     if problems:
         print("pre-push: push refused, possible secrets or instance files:", file=sys.stderr)
         for p in sorted(set(problems)):
