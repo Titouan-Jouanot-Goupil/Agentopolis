@@ -257,5 +257,7 @@ def test_image_files_are_consistent():
     assert mcp["mcpServers"]["city"]["args"] == ["-m", "city.mcp"]
     rules = (images / "CLAUDE.md").read_text()
     assert all(t["name"] in rules for t in server.TOOLS)
+    # facts about the admin come only from the admin: questions jobs, sources, no scraping
+    assert "`questions`" in rules and "must never invent" in rules and "Never scrape" in rules
     dockerfile = (images / "Dockerfile").read_text()
     assert "ANTHROPIC_API_KEY" not in dockerfile and "| bash" not in dockerfile.replace("`curl | bash`", "")
