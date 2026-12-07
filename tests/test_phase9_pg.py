@@ -452,6 +452,23 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     assert anon.get(url + "..%2Fsecret.txt").status_code == 404
     assert anon.get(url.replace(f"/{job_id}/", f"/{job_id + 1}/")).status_code == 403   # another job
     assert anon.get(f"/city/preview/{job_id}/123-abc/").status_code == 403
+    # a framework built with $CITY_PREVIEW_BASE: its links get the signed part, binary files stay as they are
+    base = f"/city/preview/{job_id}/"
+    (site / "index.html").write_text(f'<link href="{base}assets/a.css"><a href="{base}about/">about</a>')
+    (site / "app.js").write_text(f'const data = {{"base": "{base}"}}; const esc = "{base.replace("/", chr(92) + "/")}";')
+    (site / "logo.png").write_bytes(b"\x89PNG" + base.encode())
+    (site / "404.html").write_text(f'<a href="{base}">home</a>')
+    signed = url
+    page = anon.get(url).text
+    assert page == f'<link href="{signed}assets/a.css"><a href="{signed}about/">about</a>'
+    js = anon.get(url + "app.js")
+    assert f'"base": "{signed}"' in js.text and signed.replace("/", "\\/") in js.text
+    assert js.headers["content-type"].startswith("text/javascript")
+    assert js.headers["content-length"] == str(len(js.content))
+    assert anon.get(url + "logo.png").content == b"\x89PNG" + base.encode()
+    missing = anon.get(url + "nope/")
+    assert missing.status_code == 404 and missing.text == f'<a href="{signed}">home</a>'
+    assert missing.headers["content-security-policy"].startswith("sandbox ")
     assert anon.get(f"/city/preview/{job_id}/").status_code == 303            # the start needs the login
     assert anon.get(f"/city/preview/{job_id}/").headers["location"] == "/city/"
 

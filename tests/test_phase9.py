@@ -348,7 +348,12 @@ def test_the_framework_guess(tmp_path):
                                                    "dependencies": {"astro": "^5", "vite": "^6"}}))
     (repo / "package-lock.json").write_text("{}")
     assert gittask.suggest_preview(repo) == {"framework": "Astro", "install_cmd": "npm ci",
-                                             "build_cmd": "npm run build", "output_dir": "dist"}
+                                             "build_cmd": 'npm run build -- --base "$CITY_PREVIEW_BASE"',
+                                             "output_dir": "dist"}
+    # the base goes to the last command of the script only: here it would reach the wrong one
+    (repo / "package.json").write_text(json.dumps({"scripts": {"build": "vite build && node sitemap.js"},
+                                                   "devDependencies": {"vite": "^7"}}))
+    assert gittask.suggest_preview(repo)["build_cmd"] == "npm run build"
     (repo / "package-lock.json").unlink()
     (repo / "pnpm-lock.yaml").write_text("")
     (repo / "package.json").write_text("not json")

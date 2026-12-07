@@ -159,6 +159,36 @@ async def preview_start(request: Request, job_id: int) -> Response:
     return RedirectResponse(preview_url(request, job_id), status_code=303)
 
 
+# A framework built with $CITY_PREVIEW_BASE (/city/preview/<job>/) links its files there,
+# without the signed part a sandboxed page needs (it sends no cookie). Text files get the
+# signed base instead, as if the site had been built with it: links, assets and a router's
+# base all agree.
+SIGNED_TYPES = {"text/html", "text/css", "text/javascript", "application/javascript", "application/json",
+                "application/manifest+json", "image/svg+xml", "application/xml", "text/xml", "text/plain"}
+SIGNED_MAX = 20 * 1024 * 1024
+
+
+def signed_body(target: Path, media: str, plain_base: str, signed_base: str) -> bytes | None:
+    """The file with its preview base signed, or None to send it as it is."""
+    if media not in SIGNED_TYPES or target.stat().st_size > SIGNED_MAX:
+        return None
+    data = target.read_bytes()
+    out = data
+    for plain, signed in ((plain_base, signed_base),
+                          (plain_base.replace("/", "\\/"), signed_base.replace("/", "\\/"))):   # JSON's \/
+        out = out.replace(plain.encode(), signed.encode())
+    return out if out != data else None
+
+
+def preview_file_response(target: Path, status: int, plain_base: str, signed_base: str,
+                          media: str | None = None) -> Response:
+    media = media or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    body = signed_body(target, media, plain_base, signed_base)
+    if body is None:
+        return FileResponse(target, status_code=status, headers=preview_headers(), media_type=media)
+    return Response(body, status_code=status, headers=preview_headers(), media_type=media)
+
+
 def preview_headers() -> dict:
     return {"content-security-policy": PREVIEW_CSP, "referrer-policy": "no-referrer",
             "x-content-type-options": "nosniff", "cache-control": "private, no-store",
@@ -178,12 +208,13 @@ async def preview_file(request: Request, job_id: int, token: str, path: str) -> 
         if path and not path.endswith("/"):
             return RedirectResponse(f"{request.url.path}/", status_code=301)
         target = target / "index.html"
+    base = request.app.state.settings.base_path
+    plain, signed = f"{base}/preview/{job_id}/", f"{base}/preview/{job_id}/{token}/"
     if not target.is_file() and (root / "404.html").is_file():
-        return FileResponse(root / "404.html", status_code=404, headers=preview_headers(), media_type="text/html")
+        return preview_file_response(root / "404.html", 404, plain, signed, "text/html")
     if not target.is_file():
         return Response("Not found", status_code=404, headers=preview_headers())
-    media = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    return FileResponse(target, headers=preview_headers(), media_type=media)
+    return preview_file_response(target, 200, plain, signed)
 
 
 def preview_age(p: dict | None) -> str:

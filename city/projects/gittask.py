@@ -118,6 +118,8 @@ def suggest_preview(repo: Path) -> dict:
                 name, output = label, out
                 break
         build = "npm run build" if "build" in scripts else ""
+        if build and re.search(r"\b(astro|vite) build\s*$", str(scripts.get("build") or "")):
+            build += ' -- --base "$CITY_PREVIEW_BASE"'        # served under /city/preview/<job>/, no config change
         return {"framework": name, "install_cmd": install, "build_cmd": build, "output_dir": output}
     if any((repo / f).is_file() for f in ("hugo.toml", "hugo.yaml")):
         return {"framework": "Hugo (needs a preview image with hugo)", "install_cmd": "", "build_cmd": "hugo",
