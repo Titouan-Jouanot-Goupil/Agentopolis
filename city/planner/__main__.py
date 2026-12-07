@@ -17,6 +17,13 @@ conversation with `claude --continue`, so nothing needs /resume.
 Never an API key: the container refuses to start, and the session refuses to
 run Claude Code, while a variable or setting that would bill an API is present.
 Claude Code's managed settings (/etc/claude-code) force the claude.ai login.
+
+Full access to the city (0.9.7): the container mounts /srv/city/app, the
+settings and worker files, and the city user's rootless Docker socket. At start,
+git trusts /srv/city/app (it belongs to the city user on the VM) and the city's
+push key (the city_push_key secret, empty for none) is copied to a 0600 file in
+/tmp, for ssh's `github-city` alias (PLAN.md) and github.com, with GitHub's
+host keys pinned.
 """
 
 from __future__ import annotations
@@ -31,6 +38,10 @@ import time
 from pathlib import Path
 
 PROJECTS = Path(os.environ.get("CITY_PROJECTS_DIR", "/srv/city/projects"))
+APP = Path(os.environ.get("CITY_APP_DIR", "/srv/city/app"))
+PUSH_KEY_SECRET = Path(os.environ.get("CITY_PUSH_KEY_FILE", "/run/secrets/city_push_key"))
+# GitHub's published ed25519 host key (the same pin as city/projects/gittask.py).
+GITHUB_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 SOCKET = os.environ.get("CITY_PLANNER_SOCKET", "/run/planner/ttyd.sock")
 SESSION = "planner"
 HERE = Path(__file__).parent
@@ -70,6 +81,45 @@ def write_projects_notes(projects: Path = PROJECTS) -> None:
         notes.write_text((HERE / "projects-notes.md").read_text())
 
 
+def setup_city_access(home: Path, secret: Path = PUSH_KEY_SECRET, tmp: Path = Path("/tmp"),
+                      app: Path = APP) -> list[str]:
+    """Git and ssh for changing the city. Returns what is missing, for the log."""
+    missing = []
+    if (app / ".git").exists():
+        have = subprocess.run(["git", "config", "--global", "--get-all", "safe.directory"],
+                              capture_output=True, text=True).stdout.split()
+        if str(app) not in have:
+            subprocess.run(["git", "config", "--global", "--add", "safe.directory", str(app)], check=False)
+    else:
+        missing.append(f"{app} is not mounted")
+    ssh = home / ".ssh"
+    ssh.mkdir(mode=0o700, exist_ok=True)
+    key = tmp / "city-push-key"
+    key.unlink(missing_ok=True)
+    try:
+        data = secret.read_text().strip() if secret.is_file() else ""
+    except OSError:
+        data = ""
+    if data:
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(data + "\n")
+    else:
+        missing.append("no push key (the city_push_key secret is empty): git push to GitHub will fail")
+    (ssh / "known_hosts_city").write_text(f"github.com {GITHUB_HOST_KEY}\n")
+    (ssh / "config").write_text(
+        "# Written by the city at each start (city/planner/__main__.py): edits are lost.\n"
+        "Host github-city github.com\n"
+        "  HostName github.com\n"
+        "  User git\n"
+        f"  IdentityFile {key}\n"
+        "  IdentitiesOnly yes\n"
+        f"  UserKnownHostsFile {ssh / 'known_hosts_city'}\n"
+        "  StrictHostKeyChecking yes\n")
+    os.chmod(ssh / "config", 0o600)
+    return missing
+
+
 def has_conversation(home: Path, projects: Path = PROJECTS) -> bool:
     """Claude Code keeps each folder's conversations in ~/.claude/projects/<folder
     with every other character than letters and digits turned into '-'>/*.jsonl."""
@@ -101,6 +151,8 @@ def start() -> None:
         sys.exit("planner: refusing to start, this could bill an API: " + "; ".join(problems))
     os.umask(0o007)                      # the socket: the planner and web users (group 0) only
     write_projects_notes()
+    for note in setup_city_access(Path(os.environ.get("HOME", "/home/planner"))):
+        print(f"planner: {note}", flush=True)
     try:
         if stat.S_ISSOCK(os.lstat(SOCKET).st_mode):
             os.unlink(SOCKET)            # left by the previous run

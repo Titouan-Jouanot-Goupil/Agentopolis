@@ -48,8 +48,10 @@ O_NOFOLLOW and a size cap.
 and mounted read-only into job containers and builds. A job that reaches review
 with commits gets a build check (its preview). A 'push' git task builds a branch,
 then pushes it and opens a pull request. Every minute, when jobs wait in review,
-the dispatcher may start an automatic review: a headless planner run, by docker
-exec in the planner container (city.planner review).
+the dispatcher may start an automatic review: a headless planner run
+(city.planner review) in a short-lived container from the planner image, which
+has the projects and the city tools but none of the planner's access to the
+city (no Docker socket, no city code, no push key).
 """
 
 from __future__ import annotations
@@ -937,31 +939,61 @@ class Dispatcher:
         new = [j["id"] for j in jobs if done is None or j["updated_at"] > done["started_at"]]
         if not new:
             return
+        if not await self.image_ready(s.planner_image):
+            self.warn_once("review-image", "automatic reviews: image %s is not built", s.planner_image)
+            return
+        self._warned.discard("review-image")
         cid = await self.planner_container()
-        if cid is None:
-            self.warn_once("review-planner", "automatic reviews: the planner container is not running")
-            return
-        self._warned.discard("review-planner")
-        code, out, _ = await self.docker.exec_run(cid, ["python", "-m", "city.planner", "idle",
-                                                        str(s.planner_idle_minutes)], timeout=60)
-        if code != 0:
-            log.debug("automatic review waits: %s", out.strip()[-200:])
-            return
+        if cid is not None:                 # the admin's own session must be quiet (no container: no session)
+            code, out, _ = await self.docker.exec_run(cid, ["python", "-m", "city.planner", "idle",
+                                                            str(s.planner_idle_minutes)], timeout=60)
+            if code != 0:
+                log.debug("automatic review waits: %s", out.strip()[-200:])
+                return
         ids = [j["id"] for j in jobs]
         rid = await self.records.review_start(ids)
         log.info("automatic review %s: jobs %s in review (new: %s)", rid, ids, new)
-        self.review_task = asyncio.create_task(self.run_review(rid, cid, ids, new))
+        self.review_task = asyncio.create_task(self.run_review(rid, ids, new))
 
-    async def run_review(self, rid: int, cid: str, ids: list[int], new: list[int]) -> None:
+    def review_spec(self, rid: int, ids: list[int], new: list[int]) -> RunSpec:
+        """The automatic review's container: the planner image with its home volume (the Claude
+        login), the projects and the planner token. No Docker socket, no city code, no push key."""
+        s = self.settings
+        return RunSpec(
+            image=s.planner_image,
+            cmd=["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
+                 "--minutes", str(s.planner_review_timeout_minutes)],
+            env={"CITY_API": f"http://web:{s.port}{s.base_path}/api/planner"},
+            mounts=[Mount(str(self.projects_root), str(self.projects_root)),
+                    Mount(s.planner_token_file, "/run/secrets/planner_token", read_only=True)],
+            volumes=[(f"{s.compose_project}_planner-home", "/home/planner")],
+            network=self.net("egress"),
+            memory_mb=1024,
+            pids=512,
+            tmpfs_mb=1024,
+            tmpfs_exec=True,
+            workdir=str(self.projects_root),
+            labels={"city.role": "review", "city.review": str(rid)},
+        )
+
+    async def run_review(self, rid: int, ids: list[int], new: list[int]) -> None:
         minutes = self.settings.planner_review_timeout_minutes
+        cid = None
         try:
-            code, out, err = await self.docker.exec_run(
-                cid, ["python", "-m", "city.planner", "review", "--id", str(rid), "--jobs", ",".join(map(str, ids)),
-                      "--new", ",".join(map(str, new)), "--minutes", str(minutes)],
-                timeout=(minutes + 5) * 60)
+            cid = await self.docker.create(f"city-review-{rid}-{secrets.token_hex(3)}",
+                                           self.review_spec(rid, ids, new).to_api())
+            await self.docker.network_connect(self.net("planner"), cid)      # the city tools reach web here
+            await self.docker.start(cid)
+            try:
+                code = await asyncio.wait_for(self.docker.wait(cid), timeout=(minutes + 5) * 60)
+            except TimeoutError:
+                await self.docker.kill(cid)
+                await self.records.review_finish(rid, "failed", error=f"stopped after {minutes + 5} minutes")
+                return
+            out, err = await self.docker.logs(cid, tail=50)
             ok, res, error = parse_task_output(out, "the planner")
             if not ok or not isinstance(res, dict):
-                await self.records.review_finish(rid, "failed", error=error or (err or out)[-1500:])
+                await self.records.review_finish(rid, "failed", error=error or f"exit code {code}: {(err or out)[-1500:]}")
                 log.info("automatic review %s failed: %s", rid, error)
                 return
             status = res.get("status") if res.get("status") in ("done", "failed", "busy", "limit") else "failed"
@@ -978,6 +1010,8 @@ class Dispatcher:
             if not self.stopping:
                 await self.records.review_finish(rid, "failed", error=f"dispatcher error: {type(exc).__name__}: {exc}")
         finally:
+            if cid is not None:
+                await self.remove_quietly(cid)
             self.review_task = None
             self.wake.set()
 

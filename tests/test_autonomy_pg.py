@@ -149,7 +149,7 @@ def test_the_admin_turns_pull_requests_on_and_sees_the_reviews(city):  # noqa: F
 # ---------- the dispatcher ----------
 
 class AutoDocker(Phase9Docker):
-    """Also fakes the dependency install, the planner container and docker exec."""
+    """Also fakes the dependency install, the planner container, docker exec and the review container."""
 
     def __init__(self, fake_aider):
         super().__init__(fake_aider)
@@ -157,9 +157,19 @@ class AutoDocker(Phase9Docker):
         self.answers = {"idle": (0, "idle\n", ""),
                         "review": (0, 'CITY-RESULT {"status": "done", "summary": "Accepted.", "turns": 3}\n', "")}
         self.planner_up = True
+        self.connected: list[tuple[str, str]] = []
+
+    async def network_connect(self, network, cid):
+        self.connected.append((network, cid))
 
     async def start(self, cid):
         spec = self.procs[cid]["spec"]
+        if spec["Labels"]["city.role"] == "review":
+            self.execs.append(["python", "-m", "city.planner", *spec["Cmd"]])
+            self.procs[cid]["proc"] = await asyncio.create_subprocess_exec(
+                "printf", "%s", self.answers["review"][1], stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE)
+            return
         if spec["Labels"]["city.role"] == "deps":
             binds = {b.split(":")[1]: b.split(":")[0] for b in spec["HostConfig"]["Binds"]}
             for w in (".cache", ".vite"):
@@ -271,6 +281,18 @@ def test_automatic_reviews_start_when_jobs_reach_review(pg_dsn, tmp_path):
             assert run["status"] == "done" and run["jobs"] == [a] and run["turns"] == 3
             review_cmd = docker.execs[-1]
             assert review_cmd[:4] == ["python", "-m", "city.planner", "review"] and f"{a}" in review_cmd
+            # Its own container: the planner's login volume and the projects, never the city's access.
+            spec = next(s for s in docker.created if s["Labels"]["city.role"] == "review")
+            dumped = json.dumps(spec)
+            assert "docker.sock" not in dumped and "/srv/city/app" not in dumped and "city_push_key" not in dumped
+            assert spec["Image"] == "city-planner:latest" and spec["User"] == "10001:0"
+            assert spec["HostConfig"]["Mounts"] == [{"Type": "volume", "Source": "city_planner-home",
+                                                     "Target": "/home/planner", "ReadOnly": False}]
+            assert sorted(b.split(":")[1] for b in spec["HostConfig"]["Binds"]) == \
+                sorted([settings.projects_dir, "/run/secrets/planner_token"])
+            assert spec["HostConfig"]["NetworkMode"] == "city_egress" and docker.connected[-1][0] == "city_planner"
+            assert spec["HostConfig"]["Tmpfs"]["/tmp"].startswith("rw,exec,")
+            assert spec["HostConfig"]["ReadonlyRootfs"] and spec["HostConfig"]["CapDrop"] == ["ALL"]
 
             # The same job, still in review: no new run. A new one: only after the gap.
             n = len(docker.execs)
@@ -298,7 +320,7 @@ def test_automatic_reviews_start_when_jobs_reach_review(pg_dsn, tmp_path):
             run = (await records.reviews_recent())[0]
             assert run["status"] == "failed" and set(run["jobs"]) == {a, b}   # b was still new after the limit
 
-            # The daily cap (2 runs in 24 hours), the off switch, a stopped planner.
+            # The daily cap (2 runs in 24 hours), the off switch; no planner container: no session, so idle.
             await records._exec("UPDATE planner_reviews SET started_at = now() - interval '1 hour'")
             (c,) = await records.jobs_create(pid, [{"title": "C", "goal": "g", "done_criteria": "d"}])
             await records._exec("UPDATE jobs SET status = 'in_review', updated_at = now() WHERE id = %s", (c,))
@@ -306,16 +328,13 @@ def test_automatic_reviews_start_when_jobs_reach_review(pg_dsn, tmp_path):
             await check()
             assert len(docker.execs) == n
             await records._exec("UPDATE planner_reviews SET started_at = now() - interval '2 days'")
-            docker.planner_up = False
-            await check()
-            assert len(docker.execs) == n
             settings.planner_auto_review = False
-            docker.planner_up = True
             await check()
             assert len(docker.execs) == n
             settings.planner_auto_review = True
+            docker.planner_up = False
             await check()
-            assert len(docker.execs) == n + 2                            # idle, then review
+            assert [c[3] for c in docker.execs[n:]] == ["review"]           # no idle check without a planner
         finally:
             await pool.close()
 

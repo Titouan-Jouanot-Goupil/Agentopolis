@@ -93,6 +93,10 @@ class Settings:
     planner_reviews_per_day: int = 16        # at most this many runs in 24 hours
     planner_idle_minutes: int = 10           # the admin's planner session must be this quiet
     planner_review_timeout_minutes: int = 40
+    # 0.9.7: automatic reviews run in a short-lived container from the planner image, without the planner's
+    # access to the city: the planner's home volume (its Claude login), the projects and the planner token only.
+    planner_image: str = "city-planner:latest"
+    planner_token_file: str = "/srv/city/secrets/planner_token"    # a host path: the daemon mounts it
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)

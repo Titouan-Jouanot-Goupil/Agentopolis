@@ -84,6 +84,10 @@ class Docker:
         await self._req("POST", f"/containers/{cid}/restart", params={"t": str(stop_timeout)},
                         timeout=stop_timeout + 90)
 
+    async def network_connect(self, network: str, cid: str) -> None:
+        """Put a created container on a second network (before it starts)."""
+        await self._req("POST", f"/networks/{network}/connect", json={"Container": cid}, ok=(200,))
+
     async def network_disconnect(self, network: str, cid: str) -> None:
         """Cut a container off a network (the tester's drill: a worker loses its network)."""
         await self._req("POST", f"/networks/{network}/disconnect", json={"Container": cid, "Force": True},
@@ -270,6 +274,7 @@ class RunSpec:
     # More writable in-memory folders, path -> MB: the cache folders inside a
     # read-only node_modules (they must exist in it, as empty folders).
     tmpfs_extra: dict[str, int] = field(default_factory=dict)
+    tmpfs_exec: bool = False          # /tmp allows exec (Claude Code runs helpers it unpacks there)
 
     def to_api(self) -> dict[str, Any]:
         mem = self.memory_mb * 1024 * 1024
@@ -288,7 +293,7 @@ class RunSpec:
                 "Memory": mem,
                 "MemorySwap": mem,            # no swap: the cap is the cap
                 "PidsLimit": self.pids,
-                "Tmpfs": {"/tmp": f"rw,nosuid,nodev,size={self.tmpfs_mb}m,mode=1777",
+                "Tmpfs": {"/tmp": f"rw,{'exec,' if self.tmpfs_exec else ''}nosuid,nodev,size={self.tmpfs_mb}m,mode=1777",
                           **{path: f"rw,nosuid,nodev,size={mb}m,mode=1777" for path, mb in self.tmpfs_extra.items()}},
                 "Init": True,
                 "Privileged": False,

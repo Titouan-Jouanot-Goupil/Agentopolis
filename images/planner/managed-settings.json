@@ -1,6 +1,8 @@
 {
   "forceLoginMethod": "claudeai",
-  "allowedProviders": ["anthropic"],
+  "allowedProviders": [
+    "anthropic"
+  ],
   "permissions": {
     "defaultMode": "acceptEdits",
     "disableBypassPermissionsMode": "disable",
@@ -25,7 +27,15 @@
       "Bash(rm -rf *)",
       "Bash(rm -Rf *)",
       "Bash(rm -fr *)",
-      "Bash(git clean *)"
+      "Bash(git clean *)",
+      "Bash(docker compose down*)",
+      "Bash(docker volume rm *)",
+      "Bash(docker volume prune*)",
+      "Bash(docker system prune*)",
+      "Bash(docker image prune*)"
+    ],
+    "additionalDirectories": [
+      "/srv/city"
     ]
   },
   "env": {

@@ -27,6 +27,23 @@ GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner 
   - Auto-review trigger (user's idea): the DISPATCHER checks every minute for jobs waiting for review and starts a
     headless review run in the planner container (docker exec). No polling loop in the planner.
 
+## 0.9.7: the planner has full access to the city (user decision, 2026-12-07)
+- The user reversed the 2026-12-06 rule ("planner never changes the city"): "full access on the city, keep the city
+  isolated from the rest of the VM" (issue #4).
+- Planner container: /srv/city/app, settings.toml (now 660), /srv/city/workers rw, the rootless Docker socket,
+  docker CLI + compose + buildx (same pins as the security image), openssh-client, XDG_RUNTIME_DIR, git identity
+  "Agentopolis planner". Managed settings: additionalDirectories /srv/city; ask on docker compose down / volume rm /
+  prunes (plus git push, rm -r, git clean).
+- Deploy path for the planner: `docker compose exec -T security city-security patch --now --force --image <img>`
+  (clean clone of HEAD, canary test suite, rollout one by one, rollback). Never recreate itself directly.
+- Push: user chose "push, asking each time". Secret city_push_key (copy of ~/.ssh/city_code, 640) copied at start
+  to /tmp/city-push-key 0600; ~/.ssh/config for `github-city` + github.com, GitHub host key pinned.
+- Automatic reviews: user chose "projects only". They now run in a short-lived container from city-planner:
+  planner-home volume, /srv/city/projects, planner token, egress + planner networks, /tmp exec. No socket, no app,
+  no push key. `idle` is still a docker exec in the planner container (none running = idle).
+- Isolation test (tests/test_city_access.py): every bind source under /srv/city or the rootless socket, secrets
+  under /srv/city/secrets, one port on 127.0.0.1, no privileged/cap_add/host namespaces.
+
 ## Design
 - PR push (gittask op `push`): clone the source branch from <project>/repo into a bare repo in /tmp (`--no-local`,
   so the planner-writable repo config is never used with the credential), then push to the project's URL from the DB.

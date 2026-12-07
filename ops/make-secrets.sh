@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run once as the city user (machinectl shell city@), and again after an update:
-# random secrets (database, sessions, the planner's API token), the settings
+# random secrets (database, sessions, the planner's API token), the planner's
+# copy of the city's push key, the settings
 # file, the city's folders, the example worker files, and the Docker socket's
 # group. Existing files are kept.
 # Secret files are 640 inside a 700 folder: group-readable so the containers'
@@ -22,13 +23,28 @@ for name in db_password session_key planner_token; do
   chmod 640 "$f"
 done
 
+# The key the planner pushes the city's repo with: the SSH deploy key with write
+# access made in PLAN.md (~/.ssh/city_code). Empty: the planner cannot push.
+f="$CITY/secrets/city_push_key"
+if [ -s "$f" ]; then
+  echo "kept    $f"
+elif [ -f "$HOME/.ssh/city_code" ]; then
+  cp "$HOME/.ssh/city_code" "$f"
+  echo "created $f (a copy of ~/.ssh/city_code)"
+else
+  : > "$f"
+  echo "created $f (empty: the planner cannot push the city's repo)"
+fi
+chmod 640 "$f"
+
 if [ -f "$CITY/settings.toml" ]; then
   echo "kept    $CITY/settings.toml"
 else
   cp "$APP/settings.example.toml" "$CITY/settings.toml"
   echo "created $CITY/settings.toml (edit it there, never in the repo)"
 fi
-chmod 640 "$CITY/settings.toml"
+# Group-writable: the planner (group 0 inside = the city group) may change the city's settings.
+chmod 660 "$CITY/settings.toml"
 
 # Projects: written by the dispatcher and the job containers (user 10001, group 0
 # inside = the city group outside), so the folder is group-writable.

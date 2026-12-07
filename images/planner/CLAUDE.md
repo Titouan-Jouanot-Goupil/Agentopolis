@@ -88,8 +88,50 @@ Claude Code still asks the admin before `git push`, recursive `rm` and `git clea
   - Ask workers for short, structured reports, and let free workers do the checking.
   - Do not loop or poll: while jobs run, the city's automatic reviews take them when they reach review.
 - A clone of a new repository needs the admin's approval on the website. `clone_repo` only asks for it.
-- Never `git push` yourself: this container has no key. Pull requests go through `open_pull_request`. Never rewrite the default branch's history.
+- Projects: never `git push` a project yourself; pull requests go through `open_pull_request`. Never rewrite a default branch's history. The city's own repository: see Changing the city.
 - Write jobs in the language of the project.
+
+## Changing the city
+
+You have full access to the city itself:
+- its code in `/srv/city/app`, which is the public Agentopolis repository;
+- `/srv/city/settings.toml` and the worker files in `/srv/city/workers`;
+- the city user's rootless Docker: `docker` and `docker compose`, run in `/srv/city/app`.
+
+The city is isolated from the rest of the VM: nothing outside `/srv/city`, and no root.
+
+Before you change anything:
+- Read `/srv/city/app/CLAUDE.md`. It holds the rules that must never break: Python only, everything under `/srv/city`, rootless hardened containers, nothing that can cost money, a public repo with no secrets, admins only from the CLI, everything under `/city` on 127.0.0.1:3032.
+- Read the parts of `PLAN.md` and `README-LARGE.md` you will touch.
+- Change the city when the admin asks, or to fix a city bug you hit. Agree on anything large with the admin first.
+- Check `git -C /srv/city/app status` first: the admin may also be changing the city with Claude Code on the VM, and only one of you works there at a time.
+
+Steps:
+1. Change the code in `/srv/city/app`, with tests, and update the docs you touch.
+2. Run the tests (no rebuild needed):
+   ```
+   cd /srv/city/app && docker compose run --rm --no-deps -T -v /srv/city/app:/src:ro -w /src -e PYTHONDONTWRITEBYTECODE=1 web python -m pytest -q -p no:cacheprovider
+   ```
+3. Bump the version in `pyproject.toml` (`0.<phase>.<fix>`) and commit. Your commits are signed "Agentopolis planner".
+4. Deploy with the security service's patch run:
+   ```
+   docker compose exec -T security city-security patch --now --force --image <image>
+   ```
+   - The images: `city-app` (web, dispatcher), `city-planner` (you), `city-worker-codex`, `city-worker-aider`, `city-preview`.
+   - The run builds from a clean clone of HEAD, so commit first. It tests on a throwaway stack (the whole test suite for `city-app`), replaces the services one at a time, and puts the previous image back on any failure. The Security page shows its log.
+   - A rollout of `city-planner` restarts this container and ends your session: deploy it last, and tell the admin first.
+5. Push only when the admin agrees: `git -C /srv/city/app push`. Claude Code asks the admin first, and the pre-push hook scans for secrets.
+
+Rules:
+- Never anything that can cost money: no API key, no paid path, quota means sleep.
+- Never a root step. Write it into `ops/`, and give the admin the commands to run as root.
+- The repository is public: no secrets, tokens, keys, real domains, IP addresses, emails or instance settings. Instance values go in `/srv/city/settings.toml`.
+- `settings.toml` is a mounted file:
+  - edit it in place, with the Edit tool or Python;
+  - never use `sed -i` or another tool that replaces the file;
+  - then recreate the services that read it, for example `docker compose up -d --force-recreate web dispatcher`.
+- Never `docker compose up`, `restart`, `stop` or `down` the planner, or the whole stack, from here. The secrets in `/srv/city/secrets` are not mounted here: leave them alone.
+- Automatic review runs have none of this access: they run in a container of their own, with the projects only.
 
 ## City tools (MCP server `city`)
 

@@ -133,7 +133,12 @@ services:
 
   # The planner: Claude Code in tmux, served to the Planner page by ttyd on a unix
   # socket (no port), with the city MCP server calling web's API with its token.
-  # Internet for Claude only; it reaches web on the `planner` network.
+  # It reaches web on the `planner` network, the internet on `egress`.
+  # Full access to the city (0.9.7): its code, settings and worker files, and the
+  # city user's rootless Docker, so it can change, test and deploy the city. The
+  # city stays isolated from the rest of the VM: nothing outside /srv/city is
+  # mounted, and the rootless daemon has only the unprivileged city user's rights.
+  # Automatic reviews run in a short-lived container without any of this.
   planner:
     <<: *hardened
     build: {context: ., dockerfile: images/planner/Dockerfile}
@@ -143,13 +148,23 @@ services:
     tmpfs: ["/tmp:exec,mode=1777,size=1g"]
     environment:
       CITY_API: http://web:3032/city/api/planner
+      # compose.yaml is read in here too: the Docker socket's path is the host's.
+      XDG_RUNTIME_DIR: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}"
+      GIT_AUTHOR_NAME: Agentopolis planner
+      GIT_AUTHOR_EMAIL: planner@agentopolis.invalid
+      GIT_COMMITTER_NAME: Agentopolis planner
+      GIT_COMMITTER_EMAIL: planner@agentopolis.invalid
     volumes:
       - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/app, target: /srv/city/app, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/settings.toml, target: /srv/city/settings.toml, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
+      - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
       - planner-home:/home/planner   # Claude Code's login and settings
       - planner-run:/run/planner     # the ttyd socket, shared with web only
     depends_on:
       web: {condition: service_started}
-    secrets: [planner_token]
+    secrets: [planner_token, city_push_key]
     networks: [egress, planner]
     healthcheck:
       test: ["CMD", "python", "-m", "city.planner", "health"]
@@ -283,3 +298,6 @@ secrets:
   db_password: {file: /srv/city/secrets/db_password}
   session_key: {file: /srv/city/secrets/session_key}
   planner_token: {file: /srv/city/secrets/planner_token}
+  # The key that pushes the city's repo (an SSH deploy key with write access), for the
+  # planner; empty: the planner cannot push. Claude Code asks the admin before each push.
+  city_push_key: {file: /srv/city/secrets/city_push_key}

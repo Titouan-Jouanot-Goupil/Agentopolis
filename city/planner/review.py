@@ -7,10 +7,14 @@
         one review run: `claude -p` in /srv/city/projects with the city's rules,
         then one line "CITY-RESULT {json}" (status done | failed | busy | limit)
 
-The dispatcher runs both by docker exec in this container: it decides when
-(jobs reached review, the gap and the daily cap in settings.toml); this side
-checks the admin is not using the planner, runs Claude Code on the claude.ai
-login (the Pro limits, never an API key) and reports. A limit message ("You've
+The dispatcher decides when (jobs reached review, the gap and the daily cap in
+settings.toml). It runs `idle` by docker exec in the planner container, where
+the admin's tmux session lives. It runs `review` in a short-lived container of
+its own from the planner image: the planner's home volume (the same claude.ai
+login), the projects and the city tools, but none of the planner's access to the
+city (no Docker socket, no city code, no push key), because an unattended run
+reads text written by workers. Claude Code runs on the Pro limits, never an API
+key. A limit message ("You've
 hit your session limit · resets 3:45pm") is a sleep until that time, never a
 reason to use another path.
 
