@@ -22,6 +22,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.8 | [CONTRIBUTING.md](CONTRIBUTING.md): how to understand, change and document the city; `tests/test_docs.py` fails when the docs miss a setting, a planner tool or a service, or a link between them breaks | Built |
 | 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
 | 9.10 | A "?" next to the title of each page and of its main sections opens a short explanation of that part of the city (issue #17) | Built |
+| 9.11 | Deploys of `city-app` work again: the tests that check the repository checkout (`test_docs.py`, `test_city_access.py`) skip inside the image, where the patch run tests it | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.

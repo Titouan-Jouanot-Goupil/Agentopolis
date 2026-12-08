@@ -4,10 +4,14 @@ docs forget, or a broken link between them, fails here."""
 import re
 from pathlib import Path
 
+import pytest
+
 from city.config import Settings
 from city.mcp.server import TOOLS
 
 REPO = Path(__file__).resolve().parent.parent
+if not (REPO / "README-LARGE.md").is_file():   # the city-app image holds city/ and tests/ only (patch run tests)
+    pytest.skip("checks the repository checkout: the docs are not present", allow_module_level=True)
 LARGE = (REPO / "README-LARGE.md").read_text()
 DOCS = ["README.md", "README-LARGE.md", "CONTRIBUTING.md", "CLAUDE.md", "PLAN.md", "images/planner/CLAUDE.md",
         *sorted(p.name for p in REPO.glob("FEATURE-*.md"))]
