@@ -273,3 +273,15 @@ pre.diff .meta { color: var(--muted); }
   .top nav { font-size: .82rem; }
   .top nav a { padding-left: .2rem; padding-right: .2rem; }
 }
+
+/* ---- "?" help next to titles: a popover, no script (city/web/help.py) ---- */
+body.app button.help { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; margin: 0 0 0 .4rem; padding: 0;
+  border: 1.5px solid var(--muted); border-radius: 50%; background: transparent; color: var(--muted);
+  font: 700 .75rem/1 system-ui, sans-serif; vertical-align: .2em; cursor: help; }
+body.app button.help:hover, body.app button.help:focus-visible { border-color: var(--accent); color: var(--accent); }
+.help-pop { max-width: min(30rem, calc(100vw - 2rem)); margin: auto; padding: 1rem 1.2rem; border: 1px solid rgb(127 127 127 / .3);
+  border-radius: 10px; background: var(--card); color: var(--fg); box-shadow: 0 6px 28px rgb(0 0 0 / .25);
+  font: 400 .95rem/1.5 system-ui, sans-serif; text-align: left; }
+.help-pop strong { display: block; margin-bottom: .35rem; }
+.help-pop > span { display: block; }
+.help-pop::backdrop { background: rgb(0 0 0 / .15); }

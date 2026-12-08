@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Security · Agentopolis{% endblock %}
 {% block content %}
-<h1>Security</h1>
+{% from "partials/help.html" import help %}
+<h1>Security {{ help("security") }}</h1>
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
 <div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>

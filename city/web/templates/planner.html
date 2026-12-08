@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Planner · Agentopolis{% endblock %}
 {% block content %}
+{% from "partials/help.html" import help %}
 {% if up %}
 {% set tty = base_path ~ "/planner/tty/?fontSize=" ~ font_size %}
 <div class="pagehead">
-  <h1>Planner</h1>
+  <h1>Planner {{ help("planner") }}</h1>
   <p class="row tight small termtools">
     <span class="muted">Text</span>
     {% for s in sizes %}<a href="{{ base_path }}/planner?text={{ s }}"{% if s == text %} aria-current="true"{% endif %}>{{ s }}</a>{% endfor %}
@@ -18,13 +19,13 @@
   <ul>
     <li>Sign in with your Claude Pro account (claude.ai) when Claude Code asks. The city refuses API keys and any other provider; <code>/status</code> shows the login method.</li>
     <li>Every message uses your Pro limits. Keep <strong>extra usage</strong> off in claude.ai, Settings, Usage: otherwise Claude Code can be billed at API rates once the limits are used.</li>
-    <li>The planner reaches the city only through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page.</li>
+    <li>The planner works on the projects through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page. It can also change the city itself (its code, settings and Docker), and asks you before every push.</li>
     <li>Ctrl-b d detaches; <code>exit</code> after Claude Code ends closes the session, and the next visit starts a new one.</li>
     <li>On a phone, "Own tab" gives the terminal the whole screen, and landscape gives it more columns.</li>
   </ul>
 </details>
 {% else %}
-<h1>Planner</h1>
+<h1>Planner {{ help("planner") }}</h1>
 <section class="panel">
   <p><span class="dot error"></span> <strong>The planner is not running.</strong> Its terminal socket is missing.</p>
   <p class="small">On the VM, as the <code>city</code> user: <code>cd /srv/city/app && docker compose up -d --build planner</code></p>
@@ -32,7 +33,7 @@
 {% endif %}
 
 <section class="panel" id="reviews">
-  <h2>Automatic reviews</h2>
+  <h2>Automatic reviews {{ help("auto-reviews") }}</h2>
   {% if s.planner_auto_review %}
   <p class="muted small">When jobs reach review (and their build check is done), the dispatcher starts a headless planner run that reviews, accepts and merges, retries, and opens pull requests. It waits until your own session here has been quiet for {{ s.planner_idle_minutes }} min; at most one run every {{ s.planner_review_minutes }} min and {{ s.planner_reviews_per_day }} a day. Each run uses your Pro limits; a limit message makes it sleep until the reset. What needs you goes under "For the admin" in the planner's notes. Settings: <code>planner_auto_review</code> and the lines after it in settings.toml.</p>
   {% else %}

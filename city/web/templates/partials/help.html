@@ -1,0 +1,8 @@
+{#- The "?" next to a title: a popover, no script. Import with
+    {% from "partials/help.html" import help %} and call {{ help("key") }} inside the heading.
+    Keys and texts: city/web/help.py. Only spans inside, so it stays valid inside <h1>/<h2>. -#}
+{% macro help(key) -%}
+{%- set h = help_text(key) -%}
+<button type="button" class="help" popovertarget="help-{{ key }}" aria-label="Help: {{ h[0] }}" title="What is this?">?</button>
+<span id="help-{{ key }}" class="help-pop" popover role="note"><strong>{{ h[0] }}</strong><span>{{ h[1] }}</span></span>
+{%- endmacro %}

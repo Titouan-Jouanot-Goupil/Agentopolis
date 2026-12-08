@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · Agentopolis{% endblock %}
 {% block content %}
+{% from "partials/help.html" import help %}
 <p class="crumbs"><a href="{{ base_path }}/projects">Projects</a> /</p>
-<h1>{{ project.name }} <span class="badge {{ project.status }}">{{ project.status }}</span></h1>
+<h1>{{ project.name }} <span class="badge {{ project.status }}">{{ project.status }}</span> {{ help("project") }}</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <dl class="facts">
   <dt>Source</dt><dd>{{ project.repo_url or "empty project" }}</dd>
@@ -63,7 +64,7 @@
 {% if project.status != "active" %}<p class="muted">Jobs wait in Ready until the project is started.</p>{% endif %}
 
 {% if graph.nodes %}
-<h2>Task graph <span class="muted">(each job right of the jobs it waits for; dashed: the parts of a split job)</span></h2>
+<h2>Task graph {{ help("task-graph") }} <span class="muted">(each job right of the jobs it waits for; dashed: the parts of a split job)</span></h2>
 {% include "partials/graph.html" %}
 {% endif %}
 
@@ -72,7 +73,7 @@
 
 {% if project.repo_state == "ready" %}
 <section class="panel" id="previews">
-  <h2>Preview settings</h2>
+  <h2>Preview settings {{ help("preview-settings") }}</h2>
   {% set unset = project.output_dir is none %}
   {% if unset and suggested %}<p class="note">Proposed from the repository's files ({{ suggested.framework }}): check them, then save to confirm.</p>{% endif %}
   <p class="muted">Each job's version of the site can be built and shown on its page. These commands run in a sandboxed container (no capabilities, a memory cap, the internet for the package registry), on a copy of the job's branch, never as root. <code>$CITY_PREVIEW_BASE</code> holds the path the site is served under, for frameworks that need a base path.</p>

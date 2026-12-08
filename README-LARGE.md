@@ -21,6 +21,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.7 | The planner has full access to the city (its code, settings, workers and rootless Docker): it changes, tests, deploys (through the security service's patch run) and pushes the city, which stays isolated from the rest of the VM; automatic reviews run in a container of their own with the projects only | Built |
 | 9.8 | [CONTRIBUTING.md](CONTRIBUTING.md): how to understand, change and document the city; `tests/test_docs.py` fails when the docs miss a setting, a planner tool or a service, or a link between them breaks | Built |
 | 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
+| 9.10 | A "?" next to the title of each page and of its main sections opens a short explanation of that part of the city (issue #17) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -63,7 +64,7 @@ city/
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
@@ -330,6 +331,10 @@ A passing Test from the Workers page wakes a sleeping worker early. A quota neve
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
 
 Git work (check, clone, init, prepare, collect, export, push) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone, the fetch before each job and push get network access.
+
+## Help on the pages
+
+A "?" next to the title of each signed-in page, and of its main sections (task graph, preview settings, questions for you, automatic reviews, Paid workers, git credentials), opens a short explanation of what it shows and how that part of the city works. It is an HTML popover (`popover`, `popovertarget`): no script, and Esc or a click outside closes it. The texts live in `city/web/help.py`, the button in the macro `templates/partials/help.html`; `tests/test_help.py` fails when a template asks for a text that does not exist, or a text is shown nowhere. Live parts that refresh by themselves (the City page's cards, the Status gauges) get no "?": a refresh would close it; the page's own "?" explains them.
 
 ## The City page
 
@@ -683,6 +688,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_phase9_pg.py`: the new tables (the unlogged live state, minutes, `status_since`, questions, diffs, previews), a run that saves its diff, gets the answers and waits while the city is paused, a preview built and pruned, restart tasks, a worker whose image has old adapter code kept from jobs until it is rebuilt, and the City page, banner, Pause, service pages and Restart, answers, preview settings and the task graph, and previews served sandboxed by a signed link.
 - `test_autonomy.py` and `test_autonomy_pg.py` (0.9.6): shared installs (the cache key, the read-only mount with writable caches, pruning), the build command given to workers, pushes (from a clean copy, never the default branch, never forced) and pull requests (GitHub's API with a token, `open_pull_request` waiting for the push), limit messages and automatic review runs; with PostgreSQL, pull requests off until the admin turns them on, build checks in the report, jobs getting the shared install, reviews starting when jobs reach review, and push tasks refused or run with the project's credential.
 - `test_city_access.py` (0.9.7): every mount stays inside `/srv/city`, nothing runs privileged and only `web` publishes a port, the planner gets the city and its Docker, its rules and settings follow, the Docker CLI pins match the security image, git and ssh are set up for the city.
+- `test_help.py` (0.9.10): every "?" a template shows has a text and every text is shown, the popover has no script and escapes its text, an unknown key fails, and each page shows its help.
 - `test_docs.py`: the docs keep up with the code: every setting in the Configuration table, only real keys in `settings.example.toml`, every planner tool in both tool lists, every compose service in this file, working links between the docs.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 
