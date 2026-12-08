@@ -48,11 +48,18 @@ def render(key, texts=HELP):
 
 def test_the_help_is_a_popover_with_no_script_and_escaped_text():
     html = render("jobs")
-    assert '<button type="button" class="help" popovertarget="help-jobs" aria-label="Help: Jobs"' in html
-    assert '<span id="help-jobs" class="help-pop" popover role="note">' in html
+    assert '<button type="button" class="help" id="help-btn-jobs" popovertarget="help-jobs" aria-label="Help: Jobs"' in html
+    assert '<span id="help-jobs" class="help-pop" popover role="note" aria-label="Jobs">' in html
+    assert 'popovertarget="help-jobs" popovertargetaction="hide" aria-label="Close"' in html     # the x
     assert "<script" not in html and "<div" not in html and "<p" not in html   # valid inside a heading
     html = render("x", {"x": ("A <b>", 'say "hi" & <i>bye</i>')})
     assert "<b>" not in html and "<i>" not in html and "&lt;i&gt;" in html
+
+
+def test_every_help_has_its_anchor_in_the_stylesheet():
+    css = (TEMPLATES.parent / "static" / "city.css").read_text()
+    for key in HELP:      # an inline style would break the CSP, so each anchor name is in city.css
+        assert f"#help-btn-{key} {{ anchor-name: --help-{key}; }} #help-{key} {{ position-anchor: --help-{key}; }}" in css, key
 
 
 def test_an_unknown_key_fails_loudly():

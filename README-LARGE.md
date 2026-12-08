@@ -23,6 +23,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
 | 9.10 | A "?" next to the title of each page and of its main sections opens a short explanation of that part of the city (issue #17) | Built |
 | 9.11 | Deploys of `city-app` work again: the tests that check the repository checkout (`test_docs.py`, `test_city_access.py`) skip inside the image, where the patch run tests it | Built |
+| 9.12 | The help looks like a tooltip anchored to its "?" (arrow, ×, no backdrop), as asked in issue #21 | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -335,7 +336,7 @@ Git work (check, clone, init, prepare, collect, export, push) always runs in a s
 
 ## Help on the pages
 
-A "?" next to the title of each signed-in page, and of its main sections (task graph, preview settings, questions for you, automatic reviews, Paid workers, git credentials), opens a short explanation of what it shows and how that part of the city works. It is an HTML popover (`popover`, `popovertarget`): no script, and Esc or a click outside closes it. The texts live in `city/web/help.py`, the button in the macro `templates/partials/help.html`; `tests/test_help.py` fails when a template asks for a text that does not exist, or a text is shown nowhere. Live parts that refresh by themselves (the City page's cards, the Status gauges) get no "?": a refresh would close it; the page's own "?" explains them.
+A "?" next to the title of each signed-in page, and of its main sections (task graph, preview settings, questions for you, automatic reviews, Paid workers, git credentials), opens a short explanation of what it shows and how that part of the city works. It is an HTML popover (`popover`, `popovertarget`) with no script: a dark bubble under the "?", with an arrow pointing at it and a × that closes it (so do Esc and a click outside). CSS anchor positioning attaches it to its button and opens it leftwards when the right side has no room; a browser without anchor positioning shows it centred. The texts live in `city/web/help.py`, the button in the macro `templates/partials/help.html`, and one anchor rule per text in `static/city.css` (an inline style would break the CSP); `tests/test_help.py` fails when a template asks for a text that does not exist, or a text is shown nowhere. Live parts that refresh by themselves (the City page's cards, the Status gauges) get no "?": a refresh would close it; the page's own "?" explains them.
 
 ## The City page
 
