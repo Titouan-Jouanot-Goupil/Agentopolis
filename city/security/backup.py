@@ -62,7 +62,7 @@ def _dump_time(path: Path) -> datetime | None:
 def prune(daily: int = KEEP_DAILY, weekly: int = KEEP_WEEKLY, monthly: int = KEEP_MONTHLY,
           now: datetime | None = None) -> list[str]:
     """Keep the newest dump for each selected day, ISO week and calendar month."""
-    dumps = [(p, _dump_time(p)) for p in BACKUPS.glob(f"{PREFIX}*{SUFFIX}")
+    dumps = [(p, _dump_time(p)) for p in sorted(BACKUPS.glob(f"{PREFIX}*{SUFFIX}"))
              if p.is_file() and not p.is_symlink()]
     parsed = sorted(((p, stamp) for p, stamp in dumps if stamp is not None), key=lambda row: row[1])
     keep: set[Path] = set()
