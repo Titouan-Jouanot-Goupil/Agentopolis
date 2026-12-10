@@ -227,6 +227,9 @@ class Records:
     async def job_get(self, job_id: int) -> dict | None:
         return await self._one(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.id = %s", (job_id,))
 
+    async def job_delete(self, job_id: int) -> bool:
+        return await self._exec("DELETE FROM jobs WHERE id = %s", (job_id,)) == 1
+
     async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM}"
