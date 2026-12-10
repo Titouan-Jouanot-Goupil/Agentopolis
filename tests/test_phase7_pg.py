@@ -221,3 +221,17 @@ def test_the_security_page(city):  # noqa: F811
     assert city.call(r.stasks_open)[-1]["options"] == {"force": True}
     assert city.post("/city/security/task", data={"csrf": "bad", "kind": "scan"}).status_code in (400, 403)
     assert city.post("/city/security/task", data={"csrf": csrf, "kind": "rm"}).status_code == 400
+
+
+def test_the_security_page_shows_settings_changes_with_values(city):  # noqa: F811
+    """A change entry has a "values" key: Jinja's change.values would be dict.values (the 0.9.22 crash)."""
+    admin_session(city)
+    city.call(city.records.state_set, "settings_changes", {"entries": [
+        {"at": "2026-12-10T20:00:00+00:00", "changed_keys": ["allow_paid_workers", "openai_api_key"], "alert": True,
+         "values": {"allow_paid_workers": {"old": False, "new": True},
+                    "openai_api_key": {"old": "sk-stored-before-0.9.19", "new": "(hidden)"}}},
+        {"at": "2026-12-10T19:00:00+00:00", "changed_keys": ["port"], "alert": False}]})
+    r = city.get("/city/security")
+    assert r.status_code == 200
+    assert "<code>allow_paid_workers</code>: <code>false</code> → <code>true</code>" in r.text
+    assert "sk-stored" not in r.text and "(hidden)" in r.text
