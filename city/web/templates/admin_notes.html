@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "partials/help.html" import help %}
+{% block title %}For admins · Agentopolis{% endblock %}
+{% block content %}
+<h1>For admins {{ help("for-admins") }}</h1>
+{% if updated %}<p class="muted">Last updated {{ updated|ago }}</p>{% endif %}
+{% if blocks %}
+  {% for block in blocks %}
+    {% if block.type == "list" %}<ul>{% for item in block.items %}<li>{% for part in item %}{% if part.code is defined %}<code>{{ part.code }}</code>{% elif part.link is defined %}<a href="{{ part.link }}" rel="noopener noreferrer" target="_blank">{{ part.link }}</a>{% else %}{{ part.text }}{% endif %}{% endfor %}</li>{% endfor %}</ul>
+    {% else %}<p>{% for part in block.parts %}{% if part.code is defined %}<code>{{ part.code }}</code>{% elif part.link is defined %}<a href="{{ part.link }}" rel="noopener noreferrer" target="_blank">{{ part.link }}</a>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>{% endif %}
+  {% endfor %}
+{% else %}<p class="muted">Nothing is waiting for you.</p>{% endif %}
+{% endblock %}
