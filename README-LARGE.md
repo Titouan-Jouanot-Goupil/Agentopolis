@@ -30,6 +30,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.17 | Fix: the For admins page crashed (500) on any list in the notes: the template read `block.items`, which Jinja resolves to the dict's `items` method | Built |
 | 9.18 | "## For the admin" (the For admins page) holds only what the admin must do, each with why and numbered steps: a rule in the planner's rules and in both automatic run prompts | Built |
 | 9.19 | The settings watch never keeps or shows the values of secret-like keys (API keys, tokens, passwords): only `(hidden)`, as the admin asked for #15 | Built |
+| 9.22 | Before writing "## For the admin", every planner run checks each item is still to do (issues still open, pull requests still unmerged, through GitHub's public API) and drops the rest. 9.20 and 9.21 are the agentopolis project's merge and its backup job | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.

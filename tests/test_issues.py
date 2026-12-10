@@ -137,3 +137,4 @@ def test_both_automatic_runs_get_the_for_admin_rule(tmp_path, monkeypatch, capsy
     assert review.issues(["--id", "2", "--repo", "owner/repo", "--project", "agentopolis"]) == 0
     assert len(prompts) == 2 and all(review.FOR_ADMIN in p for p in prompts)
     assert "only what the admin must do" in review.FOR_ADMIN and "numbered steps" in review.FOR_ADMIN
+    assert "still to do" in review.FOR_ADMIN and "issues?state=open" in review.FOR_ADMIN     # done items drop out

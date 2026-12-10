@@ -107,6 +107,9 @@ only what the admin must do. One item per action: a bold line saying what to do,
 numbered steps with the exact links, buttons, commands and values. Add to an existing item for the same thing
 (for example one "Close the issues that are done" item with every number) and remove items that are done. Never
 history, logs, summaries or notes there: they go in the project's section. Keep it the last section of the file.
+Before you write it, check that every item is still to do, and drop the rest: an issue to close must still be open,
+a pull request to merge must still be unmerged (the repository is public: GitHub's API answers without a key, for
+example https://api.github.com/repos/<owner>/<repo>/issues?state=open and .../pulls?state=open, from python3).
 """
 
 
