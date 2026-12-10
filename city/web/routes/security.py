@@ -96,6 +96,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "backups": await records.backups_recent(14),
         "releases": releases,
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
+        "settings_changes": (await records.state_get("settings_changes") or {}).get("entries", [])[:50],
         "paused": await records.claims_paused(),
         "nightly": next_nightly(settings.security_nightly_utc, now), "auto_patch": settings.security_auto_patch,
         "severities": SEVERITIES,

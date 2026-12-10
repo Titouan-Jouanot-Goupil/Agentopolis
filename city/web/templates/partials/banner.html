@@ -1,4 +1,5 @@
-<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="every 10s" hx-swap="outerHTML"{% if items %} class="banner" role="alert"{% endif %}>
-  {% if items %}<ul class="plain">{% for i in items %}<li>{{ i }}</li>{% endfor %}</ul>
-  <a href="{{ base_path }}/">Open the City page</a>{% endif %}
+<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="every 10s" hx-swap="outerHTML">
+  {% if items %}<div class="banner" role="alert"><ul class="plain">{% for i in items %}<li>{{ i }}</li>{% endfor %}</ul>
+  <a href="{{ base_path }}/">Open the City page</a></div>{% endif %}
+  {% if activity %}<div class="activity" role="status"><ul class="plain">{% for a in activity %}<li><a href="{{ base_path }}{{ a.href }}">{{ a.text }}</a></li>{% endfor %}</ul></div>{% endif %}
 </div>

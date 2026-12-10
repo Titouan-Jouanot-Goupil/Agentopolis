@@ -85,6 +85,11 @@ def view(snap: dict | None, project: str, now: datetime) -> dict | None:
         v["city_total"] = sum(p["size"] for p in parts)
         v["rest"] = max(h["disk_used"] - v["city_total"], 0)
         v["disk_at"] = datetime.fromisoformat(disk["at"])
+    cs = snap.get("containers") or []
+    v["city_cpu"] = round(sum(c.get("cpu_percent") or 0 for c in cs), 1)
+    v["city_mem"] = sum(c.get("mem_used") or 0 for c in cs)
+    v["city_mem_percent"] = pct(v["city_mem"], h["mem_total"])
+    v["city_disk_percent"] = pct(v["city_total"], h["disk_used"] + h["disk_free"])
     return v
 
 

@@ -78,6 +78,76 @@ def test_health(client, store):
     assert client.get("/city/health").status_code == 503
 
 
+def _city_health_client(store, snapshot):
+    from fastapi.testclient import TestClient
+
+    from city.config import Settings
+    from city.web.app import create_app
+
+    class FakeRecords:
+        async def live_get(self):
+            return snapshot
+
+        async def job_counts(self):
+            return {"ready": 2}
+
+    from .conftest import SESSION_KEY
+
+    app = create_app(Settings(), store, SESSION_KEY, records=FakeRecords())
+    return TestClient(app, base_url="https://testserver", follow_redirects=False)
+
+
+def test_city_health_all_ok(store):
+    snapshot = {"age_s": 2.0, "services": {"web": {"state": "running", "health": "healthy"}},
+                "errors": ["sensitive detail"], "jobs": {"private": "title"}}
+    with _city_health_client(store, snapshot) as c:
+        r = c.get("/city/health/city")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    assert r.json() == {"status": "ok", "db": "ok", "dispatcher": {"status": "ok", "age_s": 2.0},
+                        "services": [{"name": "web", "state": "running", "health": "healthy"}],
+                        "jobs": {"ready": 2}}
+
+
+def test_city_health_stale_dispatcher(store):
+    snapshot = {"age_s": 31, "services": {"web": {"state": "running", "health": "healthy"}}}
+    with _city_health_client(store, snapshot) as c:
+        r = c.get("/city/health/city")
+    assert r.status_code == 503
+    assert r.json()["dispatcher"]["status"] == "stale"
+
+
+def test_city_health_db_down(store):
+    store.down = True
+    snapshot = {"age_s": 1, "services": {"web": {"state": "running", "health": "healthy"}}}
+    with _city_health_client(store, snapshot) as c:
+        r = c.get("/city/health/city")
+    assert r.status_code == 503
+    assert r.json()["db"] == "down"
+
+
+def test_city_health_records_down_is_503_not_500(store):
+    from fastapi.testclient import TestClient
+
+    from city.config import Settings
+    from city.web.app import create_app
+
+    from .conftest import SESSION_KEY
+
+    class DownRecords:
+        async def live_get(self):
+            raise ConnectionError("db down")
+
+        async def job_counts(self):
+            raise ConnectionError("db down")
+
+    app = create_app(Settings(), store, SESSION_KEY, records=DownRecords())
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+        r = c.get("/city/health/city")
+    assert r.status_code == 503
+    assert r.json()["db"] == "down" and r.json()["dispatcher"]["status"] == "missing"
+
+
 def test_security_headers_everywhere(client):
     for path in ["/city/", "/city/health", "/nope"]:
         h = client.get(path).headers

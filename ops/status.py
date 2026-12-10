@@ -32,7 +32,7 @@ import sys
 import time
 import tomllib
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,6 +43,9 @@ APP = ROOT / "app"
 STATUS = ROOT / "status"
 KEY = ROOT / "secrets" / "status_deploy_key"
 LOG_LINES = 100
+LOG_BYTES_PER_SERVICE = 8_000
+REPORT_MAX_BYTES = 200_000
+REPORTS_KEEP_DAYS = 90
 BRANCH = "main"
 
 DEFAULT_MESSAGES = {
@@ -99,6 +102,22 @@ def compose(*args: str, timeout: int = 30) -> tuple[int, str]:
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+def truncate_log(text: str, limit: int = LOG_BYTES_PER_SERVICE) -> str:
+    """Keep the last `limit` UTF-8 bytes, starting at a line boundary."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text
+    marker = b"[... truncated]\n"
+    if limit <= len(marker):
+        return marker[:limit].decode("ascii")
+    tail = encoded[-max(0, limit - len(marker)):]
+    if b"\n" in tail:
+        tail = tail[tail.index(b"\n") + 1:]
+    else:
+        tail = b""
+    return (marker + tail).decode("utf-8", errors="ignore")
 
 
 # ---------- collecting ----------
@@ -166,10 +185,10 @@ def collect() -> dict:
     if info["docker_ok"]:
         for svc in sorted({s["service"] for s in info["services"]}):
             _, out = compose("logs", "--no-color", "--tail", str(LOG_LINES), svc, timeout=30)
-            logs[svc] = out
+            logs[svc] = truncate_log(out)
     else:
         _, out = run(["journalctl", "--user", "-u", "docker", "-n", str(LOG_LINES), "--no-pager"])
-        logs["docker (journal)"] = out
+        logs["docker (journal)"] = truncate_log(out)
     info["logs"] = logs
 
     try:
@@ -242,9 +261,31 @@ def render_report(kind: str, state: str, message: str, rollback: str | None, inf
         f"- Uptime: {info['uptime_h']:.1f} h\n",
         f"## Last {LOG_LINES} log lines per service (redacted)\n",
     ]
-    for svc, text in info["logs"].items():
-        parts.append(f"### {svc}\n\n~~~~\n{text.replace('~~~~', '~~~')}\n~~~~\n")
-    return redact("\n".join(parts))
+    prefix = redact("\n".join(parts))
+    logs = [(svc, truncate_log(text)) for svc, text in info["logs"].items()]
+
+    def assemble(entries: list[tuple[str, str]]) -> str:
+        section = "".join(f"### {svc}\n\n~~~~\n{text.replace('~~~~', '~~~')}\n~~~~\n" for svc, text in entries)
+        return redact(prefix + section)
+
+    report = assemble(logs)
+    if len(report.encode("utf-8")) <= REPORT_MAX_BYTES:
+        return report
+    # Reduce the log section until the rendered document fits, sharing the
+    # available space across services and preserving each retained tail.
+    low, high = 0, LOG_BYTES_PER_SERVICE
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = assemble([(svc, truncate_log(text, middle)) for svc, text in logs])
+        if len(candidate.encode("utf-8")) <= REPORT_MAX_BYTES:
+            low = middle
+        else:
+            high = middle - 1
+    report = assemble([(svc, truncate_log(text, low)) for svc, text in logs])
+    if len(report.encode("utf-8")) <= REPORT_MAX_BYTES:
+        return report
+    # Metadata alone can exceed the cap; retain a valid UTF-8 prefix as a last resort.
+    return report.encode("utf-8")[:REPORT_MAX_BYTES].decode("utf-8", errors="ignore")
 
 
 def render_status(kind: str, state: str, message: str, rollback: str | None, info: dict, recent: list[str]) -> str:
@@ -279,6 +320,30 @@ def recent_reports(limit: int = 10) -> list[str]:
     return files[:limit]
 
 
+def prune_reports(now: datetime) -> None:
+    """Delete dated report files older than the retention window."""
+    reports = STATUS / "reports"
+    if not reports.is_dir():
+        return
+    cutoff = now.date() - timedelta(days=REPORTS_KEEP_DAYS)
+    for path in reports.rglob("*"):
+        if not path.is_file() or path.suffix != ".md":
+            continue
+        try:
+            year, month = int(path.parent.parent.name), int(path.parent.name)
+            day = int(path.name[:2])
+            report_date = datetime(year, month, day).date()
+        except (ValueError, IndexError):
+            continue
+        if report_date < cutoff:
+            path.unlink()
+    for path in sorted((p for p in reports.rglob("*") if p.is_dir()), reverse=True):
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+
+
 def require_repo() -> None:
     if not (STATUS / ".git").is_dir():
         raise StatusError(f"status repo not initialized: run ops/status.py init <git-url> ({STATUS} missing)")
@@ -294,6 +359,7 @@ def write_report(kind: str, message: str | None, rollback: str | None) -> tuple[
     rel = report_path(kind, info["at"])
     (STATUS / rel).parent.mkdir(parents=True, exist_ok=True)
     (STATUS / rel).write_text(render_report(kind, state, message, rollback, info))
+    prune_reports(info["at"])
     (STATUS / "STATUS.md").write_text(render_status(kind, state, message, rollback, info, recent_reports()))
     git("add", "-A", "--", "STATUS.md", "reports")
     code, out = git("commit", "-q", "-m", f"{kind}: {state}")

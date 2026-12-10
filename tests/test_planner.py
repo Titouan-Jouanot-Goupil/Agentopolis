@@ -16,6 +16,14 @@ from city.planner import __main__ as planner
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_planner_on_screen_keys_assets():
+    template = (REPO / "city/web/templates/planner.html").read_text()
+    script = REPO / "city/web/static/planner-keys.js"
+    assert 'class="row tight small termkeys"' in template
+    assert 'src="{{ base_path }}/static/planner-keys.js" defer' in template
+    assert script.is_file() and "\\x1b" in script.read_text()
+
+
 class FakeApi:
     """Records each request; answers like the city's planner API."""
 
