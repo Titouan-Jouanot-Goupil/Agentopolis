@@ -33,7 +33,7 @@ def test_archive_append_and_prune(tmp_path):
     append_archive(root, job(2), NOW)
     path = root / ".archive" / "jobs.jsonl"
     lines = [json.loads(line) for line in path.read_text().splitlines()]
-    assert lines[0]["project"] == "demo" and lines[0]["report_outcome"] == "changes"
+    assert lines[0]["project"] == "demo" and lines[0]["outcome"] == "changes"
     assert lines[0]["deleted_at"] == (NOW - timedelta(days=100)).isoformat()
     assert prune_archive(root, 90, NOW) == 1
     assert [json.loads(line)["id"] for line in path.read_text().splitlines()] == [2]

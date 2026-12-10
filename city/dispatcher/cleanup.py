@@ -48,7 +48,7 @@ def append_archive(root: Path, job: dict, now: datetime | None = None) -> Path:
     archive.parent.mkdir(parents=True, exist_ok=True)
     line = {key: job.get(key) for key in ("id", "project_name", "title", "status", "branch", "base_commit", "finished_at")}
     line["project"] = line.pop("project_name")
-    line["report_outcome"] = (job.get("report") or {}).get("outcome")
+    line["outcome"] = (job.get("report") or {}).get("outcome")
     line["deleted_at"] = (now or datetime.now(UTC)).isoformat()
     with archive.open("a", encoding="utf-8") as f:
         f.write(json.dumps(line, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)) + "\n")
