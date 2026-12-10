@@ -7,6 +7,7 @@ has a safe default, so the city starts with no settings file at all.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,8 @@ class Settings:
     security_keep_weekly_backups: int = 2
     security_keep_monthly_backups: int = 1
     security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
+    city_update_repo: str = ""
+    city_update_mode: str = "notify"
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
     public_url: str = ""
@@ -117,6 +120,10 @@ class Settings:
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        if self.city_update_mode not in ("notify", "auto"):
+            raise ConfigError("invalid city_update_mode (notify or auto): " + repr(self.city_update_mode))
+        if self.city_update_repo != "" and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.city_update_repo):
+            raise ConfigError("invalid city_update_repo (owner/repo): " + repr(self.city_update_repo))
         hh, _, mm = str(self.security_nightly_utc).partition(":")
         if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
             raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")

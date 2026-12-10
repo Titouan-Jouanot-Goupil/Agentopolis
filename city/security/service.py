@@ -14,6 +14,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
+
 from city.security import backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan
@@ -146,7 +148,17 @@ class SecurityService:
             version = r.json().get("Version", "")
         except Exception:  # noqa: BLE001
             pass
-        return await releases.check(images, self.records, version, log=log.info)
+        rows = await releases.check(images, self.records, version, log=log.info)
+        from city.version import city_version
+
+        current = city_version().get("version", "dev")
+        async with httpx.AsyncClient(headers=releases.UA, timeout=30, follow_redirects=True) as client:
+            city_release = await releases.check_city_release(
+                client, self.settings.city_update_repo, current, datetime.now(UTC), log=log.info)
+        if city_release:  # Jsonb cannot hold datetimes
+            city_release = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in city_release.items()}
+        await self.records.state_set("city_release", city_release or {})
+        return rows
 
     async def rollback_last(self, who: str) -> str:
         """Put every service of the last successful patch run back on <image>:previous."""
