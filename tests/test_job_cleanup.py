@@ -75,3 +75,18 @@ def test_remove_job_files_and_only_merged_matching_branches(tmp_path):
     assert "job/12-unmerged" in branches
     assert "job/120-other" in branches
     assert any("job/12-merged" in item for item in removed)
+
+
+def test_remove_job_files_continues_when_git_fails(tmp_path):
+    root = tmp_path / "projects"
+    repo = root / "demo" / "repo"
+    (repo / ".git").mkdir(parents=True)
+    for folder in (root / "demo" / "logs" / "13", root / "demo" / "work" / "13"):
+        folder.mkdir(parents=True)
+        (folder / "data").write_text("x")
+
+    removed = remove_job_files(root, job(13, default_branch="main"))
+
+    assert not (root / "demo" / "logs" / "13").exists()
+    assert not (root / "demo" / "work" / "13").exists()
+    assert len(removed) == 2

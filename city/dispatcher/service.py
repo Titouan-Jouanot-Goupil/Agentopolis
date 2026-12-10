@@ -967,9 +967,9 @@ class Dispatcher:
                 project = await self.records.project_get(current["project_id"])
                 current["default_branch"] = (project or {}).get("default_branch")
                 await asyncio.to_thread(job_cleanup.append_archive, root, current)
-                files = await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
                 if await self.records.job_delete(current["id"]):
                     deleted.append(str(current["id"]))
+                    files = await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
                     for path in files:
                         log.info("job %s cleanup removed %s", current["id"], path)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:

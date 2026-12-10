@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 DONE = {"accepted", "cancelled", "failed", "split"}
 NOT_DONE = {"ready", "waiting_input", "claimed", "in_review", "retry"}
+log = logging.getLogger("city.dispatcher.cleanup")
 
 
 def select_jobs(jobs: list[dict], days: int, now: datetime | None = None) -> list[dict]:
@@ -90,7 +93,6 @@ def remove_job_files(root: Path, job: dict) -> list[str]:
     for folder in (project_root / "logs" / str(job["id"]), project_root / "work" / str(job["id"])):
         folder = _under(root, folder)
         if folder.is_dir():
-            import shutil
             shutil.rmtree(folder)
             removed.append(str(folder))
     repo = _under(root, project_root / "repo")
@@ -98,17 +100,36 @@ def remove_job_files(root: Path, job: dict) -> list[str]:
         default_branch = job.get("default_branch")
         if not default_branch:
             return removed
-        names = subprocess.run(["git", "-C", str(repo), "branch", "--list", f"job/{job['id']}-*"],
-                               check=True, capture_output=True, text=True).stdout.splitlines()
+        git = ["git", "-c", f"safe.directory={repo}", "-C", str(repo)]
+        try:
+            names_proc = subprocess.run([*git, "branch", "--list", f"job/{job['id']}-*"],
+                                        capture_output=True, text=True)
+            if names_proc.returncode != 0:
+                log.warning("could not list cleanup branches in %s: %s", repo, names_proc.stderr.strip())
+                return removed
+            names = names_proc.stdout.splitlines()
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("could not inspect cleanup branches in %s: %s", repo, exc)
+            return removed
         for raw in names:
             branch = raw.strip().lstrip("* ")
             if not branch.startswith(f"job/{job['id']}-"):
                 continue
-            merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", branch,
-                                     default_branch], capture_output=True)
+            try:
+                merged = subprocess.run([*git, "merge-base", "--is-ancestor", branch,
+                                         default_branch], capture_output=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                log.warning("could not check cleanup branch %s in %s: %s", branch, repo, exc)
+                continue
             if merged.returncode == 0:
-                proc = subprocess.run(["git", "-C", str(repo), "branch", "-d", branch],
-                                      capture_output=True, text=True)
+                try:
+                    proc = subprocess.run([*git, "branch", "-d", branch], capture_output=True, text=True)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    log.warning("could not remove cleanup branch %s in %s: %s", branch, repo, exc)
+                    continue
                 if proc.returncode == 0:
                     removed.append(f"{repo}: {branch}")
+                else:
+                    log.warning("could not remove cleanup branch %s in %s: %s", branch, repo,
+                                proc.stderr.strip())
     return removed
