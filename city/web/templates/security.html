@@ -102,7 +102,7 @@
 
 <section class="panel">
   <h2>Database backups</h2>
-  <p class="muted small"><code>pg_dump</code> each night into <code>/srv/city/backups</code> (custom format, for <code>pg_restore</code>); the newest {{ request.app.state.settings.security_keep_backups }} are kept.</p>
+  <p class="muted small"><code>pg_dump</code> each night into <code>/srv/city/backups</code> (custom format, for <code>pg_restore</code>); {{ request.app.state.settings.security_keep_backups }} daily, {{ request.app.state.settings.security_keep_weekly_backups }} weekly and {{ request.app.state.settings.security_keep_monthly_backups }} monthly dumps are kept.</p>
   {% if v.backups %}
   <table class="stack">
     <thead><tr><th>When</th><th>File</th><th>Size</th><th>Result</th></tr></thead>
