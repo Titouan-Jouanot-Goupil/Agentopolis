@@ -20,7 +20,7 @@ from city.tester.run import WEB, TestRun
 UA = "agentopolis-tester (website check)"
 MIN_HSTS = 15_552_000           # 180 days
 # Routes anyone may open: the login page (the base itself), the health check, assets.
-PUBLIC_ROUTES = {"/", "/health", "/login", "/logout"}
+PUBLIC_ROUTES = {"/", "/health", "/health/city", "/login", "/logout"}   # /health/city: for outside monitors (#12)
 OUTSIDE = ("/", "/health", "/login", "/static/htmx.min.js", "/api/planner/jobs", "/admin", "/.env", "/server-status")
 # What a refused request looks like: a redirect to the login page, or an error.
 REFUSED = (301, 302, 303, 307, 308, 400, 401, 403, 404, 405, 422)

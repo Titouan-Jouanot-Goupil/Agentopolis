@@ -293,6 +293,7 @@ class Dispatcher:
         self._jobs_pruned = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
+        self._issues_checked: float | None = None        # monotonic time of the last GitHub check
         self.settings_path = os.environ.get("CITY_SETTINGS", DEFAULT_SETTINGS_PATH)
 
     def net(self, name: str) -> str:
@@ -503,6 +504,7 @@ class Dispatcher:
         await self.start_restarts()
         await self.start_jobs()
         await self.start_previews()
+        await self.maybe_check_issues()
         await self.maybe_review()
         await self.prune_deps()
         await self.prune_jobs()
@@ -1011,7 +1013,8 @@ class Dispatcher:
         jobs = await self.records.jobs_awaiting_review()
         done = await self.records.review_last(("done", "failed"))
         new = [j["id"] for j in jobs if done is None or j["updated_at"] > done["started_at"]]
-        if not new:
+        issues = [] if new else await self.issues_for_run()
+        if not new and not issues:
             return
         if not await self.image_ready(s.planner_image):
             self.warn_once("review-image", "automatic reviews: image %s is not built", s.planner_image)
@@ -1024,20 +1027,87 @@ class Dispatcher:
             if code != 0:
                 log.debug("automatic review waits: %s", out.strip()[-200:])
                 return
+        if issues:
+            numbers = [i["number"] for i in issues]
+            rid = await self.records.review_start([], "issues", numbers)
+            log.info("automatic issue run %s: issues %s of %s", rid, numbers, s.issues_repo)
+            self.review_task = asyncio.create_task(self.run_review(rid, [], [], issues))
+            return
         ids = [j["id"] for j in jobs]
         rid = await self.records.review_start(ids)
         log.info("automatic review %s: jobs %s in review (new: %s)", rid, ids, new)
         self.review_task = asyncio.create_task(self.run_review(rid, ids, new))
 
-    def review_spec(self, rid: int, ids: list[int], new: list[int]) -> RunSpec:
+    # ----- automatic issue runs (the repo owner's GitHub issues) -----
+
+    async def maybe_check_issues(self) -> None:
+        """Every issues_check_minutes: ask GitHub for the repo owner's open issues, from a short-lived
+        container on the egress network (the dispatcher has no internet), and save them."""
+        s = self.settings
+        if not s.issues_repo or self.docker is None:
+            return
+        now = time.monotonic()
+        if self._issues_checked is not None and now - self._issues_checked < s.issues_check_minutes * 60:
+            return
+        self._issues_checked = now
+        rs = RunSpec(image=s.git_image, cmd=["python", "-m", "city.issues", s.issues_repo], env={"HOME": "/tmp"},
+                     network=self.net("egress"), memory_mb=128, pids=64, tmpfs_mb=16,
+                     labels={"city.role": "issues"})
+        cid = None
+        try:
+            cid = await self.docker.create(f"city-issues-{secrets.token_hex(4)}", rs.to_api())
+            await self.docker.start(cid)
+            await asyncio.wait_for(self.docker.wait(cid), timeout=120)
+            out, _ = await self.docker.logs(cid, tail=5)
+            ok, res, error = parse_task_output(out, "the issue check")
+            if not ok or not isinstance((res or {}).get("issues"), list):
+                self.warn_once("issues-fetch", "issue check of %s failed: %s", s.issues_repo, error or "no issues list")
+                return
+            self._warned.discard("issues-fetch")
+            pending = await self.records.issues_sync(s.issues_repo, res["issues"])
+            log.info("issue check of %s: %s open issues of its owner, %s waiting for the planner",
+                     s.issues_repo, len(res["issues"]), pending)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a failed check never stops the dispatcher
+            self.warn_once("issues-fetch", "issue check of %s failed: %s: %s", s.issues_repo, type(exc).__name__, exc)
+        finally:
+            if cid is not None:
+                await self.remove_quietly(cid)
+
+    async def issues_for_run(self) -> list[dict]:
+        """The issues the next run takes: pending ones, when the project they go to exists and is ready."""
+        s = self.settings
+        if not s.issues_repo:
+            return []
+        pending = await self.records.issues_pending(s.issues_repo, s.issues_per_run)
+        if not pending:
+            return []
+        project = await self.records.project_by_name(s.issues_project) if s.issues_project else None
+        if project is None or project.get("repo_state") != "ready":
+            self.warn_once("issues-project", "issue runs wait: issues_project %r is not a ready city project",
+                           s.issues_project)
+            return []
+        self._warned.discard("issues-project")
+        return pending
+
+    def review_spec(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None) -> RunSpec:
         """The automatic review's container: the planner image with its home volume (the Claude
         login), the projects and the planner token. No Docker socket, no city code, no push key."""
         s = self.settings
+        env = {"CITY_API": f"http://web:{s.port}{s.base_path}/api/planner"}
+        if issues:              # an issues run: the issues go in the environment, the jobs to issues_project
+            cmd = ["issues", "--id", str(rid), "--repo", s.issues_repo, "--project", s.issues_project,
+                   "--minutes", str(s.planner_review_timeout_minutes)]
+            env["CITY_ISSUES_JSON"] = json.dumps(
+                [{k: i[k] for k in ("number", "title", "body", "url")} for i in issues], ensure_ascii=False)
+        else:
+            cmd = ["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
+                   "--minutes", str(s.planner_review_timeout_minutes)]
         return RunSpec(
             image=s.planner_image,
-            cmd=["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
-                 "--minutes", str(s.planner_review_timeout_minutes)],
-            env={"CITY_API": f"http://web:{s.port}{s.base_path}/api/planner"},
+            cmd=cmd,
+            env=env,
             mounts=[Mount(str(self.projects_root), str(self.projects_root)),
                     Mount(s.planner_token_file, "/run/secrets/planner_token", read_only=True)],
             volumes=[(f"{s.compose_project}_planner-home", "/home/planner")],
@@ -1050,12 +1120,12 @@ class Dispatcher:
             labels={"city.role": "review", "city.review": str(rid)},
         )
 
-    async def run_review(self, rid: int, ids: list[int], new: list[int]) -> None:
+    async def run_review(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None) -> None:
         minutes = self.settings.planner_review_timeout_minutes
         cid = None
         try:
             cid = await self.docker.create(f"city-review-{rid}-{secrets.token_hex(3)}",
-                                           self.review_spec(rid, ids, new).to_api())
+                                           self.review_spec(rid, ids, new, issues).to_api())
             await self.docker.network_connect(self.net("planner"), cid)      # the city tools reach web here
             await self.docker.start(cid)
             try:
@@ -1074,6 +1144,8 @@ class Dispatcher:
             sleep_until = parse_utc(res.get("resets_at")) if res.get("resets_at") else None
             await self.records.review_finish(rid, status, summary=str(res.get("summary") or ""),
                                              error=res.get("error"), turns=res.get("turns"), sleep_until=sleep_until)
+            if issues and status == "done":       # only a finished run took them; any other one leaves them pending
+                await self.records.issues_handled(self.settings.issues_repo, issues, rid)
             log.info("automatic review %s: %s%s", rid, status,
                      f", sleeping until {sleep_until:%H:%M} UTC" if sleep_until else "")
             await self.records.reviews_prune()

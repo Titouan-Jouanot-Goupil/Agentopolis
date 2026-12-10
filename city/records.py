@@ -849,8 +849,9 @@ class Records:
 
     # ---------- automatic reviews (the planner, started by the dispatcher) ----------
 
-    async def review_start(self, jobs: list[int]) -> int:
-        row = await self._one("INSERT INTO planner_reviews (jobs) VALUES (%s) RETURNING id", (jobs,))
+    async def review_start(self, jobs: list[int], kind: str = "jobs", issues: list[int] | None = None) -> int:
+        row = await self._one("INSERT INTO planner_reviews (jobs, kind, issues) VALUES (%s, %s, %s) RETURNING id",
+                              (jobs, kind, issues or []))
         return row["id"]
 
     async def review_finish(self, review_id: int, status: str, summary: str = "", error: str | None = None,
@@ -883,6 +884,36 @@ class Records:
         return await self._exec(
             "DELETE FROM planner_reviews WHERE id < (SELECT min(id) FROM"
             " (SELECT id FROM planner_reviews ORDER BY id DESC LIMIT %s) t)", (keep,))
+
+    # ---------- automatic issue runs (the repo owner's GitHub issues) ----------
+
+    async def issues_sync(self, repo: str, issues: list[dict]) -> int:
+        """Save the open issues GitHub gave; the others of this repo are closed. Returns how many are pending."""
+        numbers = [int(i["number"]) for i in issues]
+        async with self.pool.connection() as conn, conn.transaction():
+            for i in issues:
+                await conn.execute(
+                    "INSERT INTO github_issues (repo, number, title, body, author, url, updated_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo, number) DO UPDATE SET"
+                    " title = EXCLUDED.title, body = EXCLUDED.body, author = EXCLUDED.author, url = EXCLUDED.url,"
+                    " updated_at = EXCLUDED.updated_at, state = 'open', seen_at = now()",
+                    (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"]))
+            await conn.execute("UPDATE github_issues SET state = 'closed' WHERE repo = %s AND state = 'open'"
+                               " AND NOT (number = ANY(%s))", (repo, numbers))
+        return len(await self.issues_pending(repo, 1000))
+
+    async def issues_pending(self, repo: str, limit: int) -> list[dict]:
+        """Open issues no run has taken yet, or edited since: the oldest first."""
+        return await self._all(
+            "SELECT * FROM github_issues WHERE repo = %s AND state = 'open'"
+            " AND (handled_updated_at IS NULL OR handled_updated_at < updated_at) ORDER BY number LIMIT %s",
+            (repo, limit))
+
+    async def issues_handled(self, repo: str, taken: list[dict], review_id: int) -> None:
+        """A run that finished took these issues as they were when it started."""
+        for i in taken:
+            await self._exec("UPDATE github_issues SET handled_updated_at = %s, handled_by = %s"
+                             " WHERE repo = %s AND number = %s", (i["updated_at"], review_id, repo, i["number"]))
 
     async def project_preview_set(self, project_id: int, install_cmd: str, build_cmd: str, output_dir: str) -> None:
         await self._exec(

@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Job {{ job.id }} · Agentopolis{% endblock %}
 {% block content %}
+{% from "partials/help.html" import help %}
 <p class="crumbs"><a href="{{ base_path }}/projects/{{ job.project_id }}">{{ job.project_name }}</a> / job {{ job.id }}</p>
-<h1>{{ job.title }}</h1>
+<h1>{{ job.title }} {{ help("job") }}</h1>
 {% if request.query_params.get("error") %}<p class="error" role="alert">{{ request.query_params.get("error") }}</p>{% endif %}
 
 {% if job.questions and job.status == "waiting_input" %}
 <section class="panel questions">
-  <h2>Questions for you</h2>
+  <h2>Questions for you {{ help("questions") }}</h2>
   <p class="muted">Workers must not invent facts about you or your work: your answers become this job's report, and the jobs that depend on it get them in their prompt. Write "I don't know" where you have no answer.</p>
   <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/answer">
     <input type="hidden" name="csrf" value="{{ csrf }}">

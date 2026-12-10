@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pytest
 
+if not (Path(__file__).parents[1] / "ops" / "status.py").is_file():   # the city-app image has no ops/
+    pytest.skip("ops/ not present", allow_module_level=True)
+
 
 @pytest.fixture
 def status_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

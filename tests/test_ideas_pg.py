@@ -5,8 +5,7 @@ import asyncio
 import pytest
 
 from .conftest import needs_pg, open_records
-from .test_phase4_pg import ready_project
-from .test_web import admin_session
+from .test_phase4_pg import admin_session, city, ready_project  # noqa: F401  (fixture)
 
 pytestmark = needs_pg
 

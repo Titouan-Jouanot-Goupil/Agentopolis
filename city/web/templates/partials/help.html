@@ -1,0 +1,9 @@
+{#- The "?" next to a title: a popover anchored to its button, no script. Import with
+    {% from "partials/help.html" import help %} and call {{ help("key") }} inside the heading.
+    Keys and texts: city/web/help.py; one anchor rule per key in static/city.css.
+    Only phrasing content inside (buttons and spans), so it stays valid inside <h1>/<h2>. -#}
+{% macro help(key) -%}
+{%- set h = help_text(key) -%}
+<button type="button" class="help" id="help-btn-{{ key }}" popovertarget="help-{{ key }}" aria-label="Help: {{ h[0] }}" title="What is this?">?</button>
+<span id="help-{{ key }}" class="help-pop" popover role="note" aria-label="{{ h[0] }}"><button type="button" class="help-close" popovertarget="help-{{ key }}" popovertargetaction="hide" aria-label="Close">&times;</button>{{ h[1] }}</span>
+{%- endmacro %}

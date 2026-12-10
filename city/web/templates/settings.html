@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Settings · Agentopolis{% endblock %}
 {% block content %}
-<h1>Settings</h1>
+{% from "partials/help.html" import help %}
+<h1>Settings {{ help("settings") }}</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
 <section class="panel">
-  <h2>Paid workers</h2>
+  <h2>Paid workers {{ help("paid") }}</h2>
   {% if not s.allow_paid_workers %}
   <p><span class="dot locked"></span> <strong>Locked.</strong> <code>allow_paid_workers = false</code> in <code>/srv/city/settings.toml</code>, so no Paid worker can start, not even for a test.</p>
   <p class="muted small">To unlock on purpose: set it to true in that file, run <code>docker compose restart web dispatcher</code>, then type PAID here. Each Paid worker also needs <code>i_accept_charges = true</code> and a <code>monthly_cap_eur</code> in its own file. Setting it back to false locks them again and clears the typed confirmation.</p>
@@ -41,7 +42,7 @@
 </section>
 
 <section class="panel" id="git">
-  <h2>Git credentials</h2>
+  <h2>Git credentials {{ help("git-credentials") }}</h2>
   <p class="muted small">For private repositories. Saved in <code>/srv/city/secrets/git</code>; a token or a private key is never shown again. Pick one when you clone, or on a project's page. Give each one only what the city needs: reading the repository.</p>
   {% if credentials %}
   <table class="stack">
