@@ -3,10 +3,10 @@
 [[proposal]]
 name = "Codex (free ChatGPT)"
 adapter = "codex"
-model = "Codex default for the signed-in plan"
+model = "The default model depends on the CLI or IDE extension version and configuration."
 tier = "Free ChatGPT login"
-limits = "Usage limits vary by plan; see source and the account usage dashboard."
-how_to_add = "Build the worker image, add the worker, then Log in and Test before enabling it."
+limits = "Usage limits vary by plan; check Settings or the usage dashboard."
+how_to_add = "Sign in to ChatGPT in your preferred Codex client and follow that client's setup steps."
 source_url = "https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan"
 paid = false
 prefill = { name = "Codex (free ChatGPT)", slug = "codex-free", adapter = "codex", capabilities = ["code", "cheap"], cost_class = "free", cost_note = "Free ChatGPT plan, Codex limits", network = "egress", job_minutes = "60", model_name = "", model_endpoint = "", model_edit_format = "", codex_sandbox = "container" }
@@ -14,10 +14,10 @@ prefill = { name = "Codex (free ChatGPT)", slug = "codex-free", adapter = "codex
 [[proposal]]
 name = "Aider with Ollama"
 adapter = "aider"
-model = "ollama_chat/qwen2.5-coder:3b (example; choose an installed Ollama model)"
+model = "See source."
 tier = "Local model; no model service account"
-limits = "See source; hardware and model determine practical capacity."
-how_to_add = "Install/pull an Ollama model, then add an Aider worker using the local Ollama endpoint."
+limits = "See source."
+how_to_add = "Install Aider, pull an Ollama model, start the Ollama server, then run Aider with --model ollama_chat/<model>."
 source_url = "https://aider.chat/docs/llms/ollama.html"
 paid = false
-prefill = { name = "Aider with Ollama", slug = "aider-ollama", adapter = "aider", capabilities = ["cheap", "code"], cost_class = "free", cost_note = "Runs a local model through Ollama", model_name = "ollama_chat/qwen2.5-coder:3b", model_endpoint = "http://ollama:11434", model_edit_format = "whole", network = "models", job_minutes = "45" }
+prefill = { name = "Aider with Ollama", slug = "aider-ollama", adapter = "aider", capabilities = ["cheap", "code"], cost_class = "free", cost_note = "Runs a local model through Ollama", model_name = "", model_endpoint = "http://ollama:11434", model_edit_format = "whole", network = "models", job_minutes = "45" }
