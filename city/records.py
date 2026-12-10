@@ -63,6 +63,18 @@ class Records:
             cur = await conn.execute(sql, params)
             return cur.rowcount
 
+    async def usage_jobs(self, since: datetime) -> list[dict]:
+        return await self._all(
+            "SELECT w.name AS worker, (COALESCE(j.finished_at, j.updated_at) AT TIME ZONE 'UTC')::date AS day,"
+            " j.report->>'tokens_used' AS tokens_used FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
+            " WHERE COALESCE(j.finished_at, j.updated_at) >= %s ORDER BY day, worker", (since,))
+
+    async def usage_planner(self, since: datetime) -> list[dict]:
+        return await self._all(
+            "SELECT (started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"
+            " COALESCE(sum(EXTRACT(EPOCH FROM (COALESCE(finished_at, now()) - started_at)) / 60), 0) AS minutes"
+            " FROM planner_reviews WHERE started_at >= %s GROUP BY day ORDER BY day", (since,))
+
     async def notify(self, what: str = "") -> None:
         await self._exec("SELECT pg_notify(%s, %s)", (CHANNEL, what))
 
