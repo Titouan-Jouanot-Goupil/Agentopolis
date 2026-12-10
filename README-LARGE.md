@@ -219,6 +219,8 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
 | `git_credentials_dir` | `/srv/city/secrets/git` | Saved git credentials of private repositories |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
+| `jobs_cleanup_days` | 30 | Finished jobs retained before cleanup (0 disables job deletion; 0 to 3650) |
+| `jobs_archive_days` | 90 | Archive JSONL entries retained (1 to 3650 days) |
 | `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
 | `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
@@ -254,6 +256,15 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
+
+The dispatcher checks job cleanup once an hour. It can delete only accepted,
+cancelled, failed and split jobs older than `jobs_cleanup_days`. A job stays if
+any unfinished job depends on it or has it as its parent. Before deletion, one
+JSON line is appended to `/srv/city/projects/.archive/jobs.jsonl`; entries older
+than `jobs_archive_days` are pruned on the same pass. Cleanup removes that job's
+`logs/<id>/` and `work/<id>/` folders and removes only its `job/<id>-*` branches
+that Git confirms are merged. Unmerged branches remain. Cleanup paths are kept
+inside `projects_dir`.
 
 ## Projects and jobs
 

@@ -64,6 +64,7 @@ import re
 import secrets
 import shutil
 import stat
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -73,6 +74,7 @@ import httpx
 from city.adapters.common import code_hash, strip_ansi
 from city.config import DEFAULT_SETTINGS_PATH, Settings
 from city.dispatcher import deps
+from city.dispatcher import cleanup as job_cleanup
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
 from city.dispatcher.previews import PreviewError, build_tree, remove_preview, run_preview
@@ -288,6 +290,7 @@ class Dispatcher:
         self.deps_locks: dict[str, asyncio.Lock] = {}    # "<project>/<key>" -> its install
         self.deps_in_use: dict[str, int] = {}            # "<project>/<key>" -> containers mounting it
         self._deps_pruned = 0.0
+        self._jobs_pruned = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
         self.settings_path = os.environ.get("CITY_SETTINGS", DEFAULT_SETTINGS_PATH)
@@ -502,6 +505,7 @@ class Dispatcher:
         await self.start_previews()
         await self.maybe_review()
         await self.prune_deps()
+        await self.prune_jobs()
 
     def busy(self) -> int:
         """Containers that count toward max_running: jobs and preview builds."""
@@ -936,6 +940,43 @@ class Dispatcher:
                                                deps.busy_keys(self, name))
         if removed:
             log.info("dependency installs removed: %s", ", ".join(removed))
+
+    async def prune_jobs(self) -> None:
+        if time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
+            return
+        self._jobs_pruned = time.monotonic()
+        root = Path(self.settings.projects_dir)
+        if not root.is_dir():
+            return
+        removed_archive = await asyncio.to_thread(job_cleanup.prune_archive, root, self.settings.jobs_archive_days)
+        if self.settings.jobs_cleanup_days == 0:
+            if removed_archive:
+                log.info("job archive lines pruned: %s", removed_archive)
+            return
+        jobs = await self.records.job_list(limit=1_000_000)
+        candidates = job_cleanup.select_jobs(jobs, self.settings.jobs_cleanup_days)
+        deleted = []
+        for job in candidates:
+            # A concurrent state change to claimed means its workspace is live; recheck it.
+            current = await self.records.job_get(job["id"])
+            if not current or current.get("status") == "claimed":
+                continue
+            if current.get("status") not in job_cleanup.DONE:
+                continue
+            try:
+                project = await self.records.project_get(current["project_id"])
+                current["default_branch"] = (project or {}).get("default_branch")
+                await asyncio.to_thread(job_cleanup.append_archive, root, current)
+                if await self.records.job_delete(current["id"]):
+                    deleted.append(str(current["id"]))
+                    files = await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
+                    for path in files:
+                        log.info("job %s cleanup removed %s", current["id"], path)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                log.warning("job %s cleanup skipped: %s", current["id"], exc)
+        if deleted or removed_archive:
+            log.info("finished jobs removed: %s; archive lines pruned: %s", ", ".join(deleted) or "none",
+                     removed_archive)
 
     # ----- automatic reviews -----
 
