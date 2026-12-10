@@ -1,0 +1,27 @@
+from .conftest import needs_pg
+from .test_phase4_pg import admin_session, city, ready_project  # noqa: F401  (fixture)
+
+
+@needs_pg
+def test_admin_notes_page_and_dispatcher_copy(city):
+    response = city.get("/city/for-admins")
+    assert response.status_code == 303
+    admin_session(city)
+    city.call(city.records.state_set, "admin_notes", {
+        "section": '<script>alert(1)</script> https://example.com/path', "mtime": None,
+    })
+    response = city.get("/city/for-admins")
+    assert response.status_code == 200
+    assert '<a href="https://example.com/path"' in response.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text
+    assert "<script>alert(1)</script>" not in response.text
+    assert "For admins" in response.text
+
+    from city.dispatcher.service import Dispatcher
+
+    path = city.tmp / "projects"
+    path.mkdir(exist_ok=True)
+    (path / "CLAUDE.md").write_text("## For the admin\nPlease review.\n## Other\nignore")
+    dispatcher = Dispatcher(city.settings, city.records, None)
+    city.call(dispatcher.read_admin_notes)
+    assert city.call(city.records.state_get, "admin_notes")["section"] == "Please review."

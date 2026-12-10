@@ -84,6 +84,7 @@ from city.dispatcher.settings_watch import settings_diff
 from city.projects import credentials
 from city.records import CHANNEL, Records
 from city.workers.files import cap_status, file_status, scan
+from city.web.admin_notes import extract as extract_admin_notes
 
 log = logging.getLogger("city.dispatcher")
 
@@ -95,6 +96,7 @@ MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900}
 REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
 SETTINGS_WATCH_SECONDS = 60                     # settings.toml is reported, never reloaded
+ADMIN_NOTES_WATCH_SECONDS = 60
 DEPS_PRUNE_SECONDS = 3600
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
@@ -338,6 +340,7 @@ class Dispatcher:
         self.projects_root.mkdir(mode=0o770, exist_ok=True)
         await self.recover()
         settings_watcher = asyncio.create_task(self.watch_settings())
+        admin_notes_watcher = asyncio.create_task(self.watch_admin_notes())
         listener = asyncio.create_task(self.listen()) if self.dsn else None
         sampler = asyncio.create_task(self.sample_stats()) if self.docker is not None else None
         live = asyncio.create_task(self.sample_live()) if self.docker is not None else None
@@ -361,7 +364,7 @@ class Dispatcher:
             # still open. A cancelled job stays claimed: recover() at the next start
             # returns it to ready. Docker gives the container 10 s before SIGKILL.
             self.stopping = True
-            for t in (listener, sampler, live, settings_watcher):
+            for t in (listener, sampler, live, settings_watcher, admin_notes_watcher):
                 if t:
                     t.cancel()
             running = (list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
@@ -399,6 +402,28 @@ class Dispatcher:
             except Exception as exc:  # noqa: BLE001 - watching must not stop dispatch
                 log.warning("settings.toml watch failed: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(SETTINGS_WATCH_SECONDS)
+
+    async def read_admin_notes(self) -> None:
+        """Refresh the database copy of the planner's admin section once."""
+        path = self.projects_root / "CLAUDE.md"
+        try:
+            try:
+                stat_result = path.stat()
+                content = path.read_text(encoding="utf-8")
+                mtime = datetime.fromtimestamp(stat_result.st_mtime, UTC).isoformat()
+            except FileNotFoundError:
+                content, mtime = "", None
+            section = extract_admin_notes(content)
+            previous = await self.records.state_get("admin_notes")
+            if previous is None or previous.get("section") != section:
+                await self.records.state_set("admin_notes", {"section": section, "mtime": mtime})
+        except Exception as exc:  # noqa: BLE001 - notes must never stop dispatch
+            self.warn_once("admin_notes_watch", "admin notes watch failed: %s: %s", type(exc).__name__, exc)
+
+    async def watch_admin_notes(self) -> None:
+        while True:
+            await self.read_admin_notes()
+            await asyncio.sleep(ADMIN_NOTES_WATCH_SECONDS)
 
     async def sample_stats(self) -> None:
         """The Status page's numbers, every minute. Never stops the dispatcher."""

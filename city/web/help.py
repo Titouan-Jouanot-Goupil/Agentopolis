@@ -103,6 +103,12 @@ HELP: dict[str, tuple[str, str]] = {
         "else lives in /srv/city/settings.toml, shown at the bottom. The website cannot write that file: "
         "edit it on the VM, then restart the services that read it.",
     ),
+    "for-admins": (
+        "For admins",
+        "This page shows the planner's notes that need your attention. The planner and its automatic runs write "
+        "them under the 'For the admin' heading in /srv/city/projects/CLAUDE.md. The dispatcher copies the section "
+        "to the database, and this page refreshes from that copy within a minute.",
+    ),
     "paid": (
         "Paid workers",
         "A Paid worker runs only when all three locks are open: allow_paid_workers = true in "
