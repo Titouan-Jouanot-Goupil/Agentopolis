@@ -35,8 +35,11 @@ expected_ports = []
 security_nightly_utc = "01:30"
 # Roll out rebuilt images at night (false: scan and back up only; patch from the Security page).
 security_auto_patch = true
-# Database dumps kept in /srv/city/backups.
-security_keep_backups = 14
+# Daily database dumps kept in /srv/city/backups (1 to 365).
+security_keep_backups = 3
+# Weekly and monthly database dumps retained (0 to 52 weeks; 0 to 24 months).
+security_keep_weekly_backups = 2
+security_keep_monthly_backups = 1
 # Postpone a rollout whose pre-flight report could not be pushed to the status repo
 # (a run that carries a Critical fix goes on anyway).
 security_require_report = true

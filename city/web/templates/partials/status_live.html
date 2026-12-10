@@ -23,6 +23,7 @@
     <p class="muted small">{{ v.disk_free | size }} free on the VM's disk, which <code>/srv/city</code> shares with the system</p>
   </section>
 </div>
+<p class="muted">The city: {{ v.city_cpu }} % CPU, {{ v.city_mem | size }} of RAM ({{ v.city_mem_percent }} %), {{ v.city_total | size }} of disk ({{ v.city_disk_percent }} %)</p>
 
 <section class="panel">
   <h2>Disk used by the city{% if v.parts %} <span class="muted">{{ v.city_total | size }}</span>{% endif %}</h2>

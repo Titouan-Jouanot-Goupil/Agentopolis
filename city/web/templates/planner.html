@@ -13,6 +13,17 @@
   </p>
 </div>
 <iframe class="terminal" src="{{ tty }}" title="Planner terminal"></iframe>
+<p class="row tight small termkeys">
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="up">↑</button>
+  <button type="button" data-key="down">↓</button>
+  <button type="button" data-key="left">←</button>
+  <button type="button" data-key="right">→</button>
+  <button type="button" data-key="ctrlc">Ctrl-C</button>
+  <button type="button" data-key="enter">Enter</button>
+</p>
+<script src="{{ base_path }}/static/planner-keys.js" defer></script>
 <p class="muted small">Claude Code in <code>/srv/city/projects</code>, in a tmux session that keeps running when you close this page. It starts the first time this page opens.</p>
 <details class="small">
   <summary>Signing in and costs</summary>
@@ -22,6 +33,7 @@
     <li>The planner works on the projects through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page. It can also change the city itself (its code, settings and Docker), and asks you before every push.</li>
     <li>Ctrl-b d detaches; <code>exit</code> after Claude Code ends closes the session, and the next visit starts a new one.</li>
     <li>On a phone, "Own tab" gives the terminal the whole screen, and landscape gives it more columns.</li>
+    <li>On a phone, the keys under the terminal send Esc, Tab, arrows, Ctrl-C and Enter (Esc leaves /usage).</li>
   </ul>
 </details>
 {% else %}

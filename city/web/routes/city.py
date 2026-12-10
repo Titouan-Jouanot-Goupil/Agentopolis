@@ -20,7 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from city.web import citymap
-from city.web.pages import admin, checked_form, go, render
+from city.web.pages import admin, checked_form, fmt_ago, go, render
 
 router = APIRouter()
 
@@ -58,6 +58,7 @@ async def banner(request: Request) -> Response:
     session = await admin(request)
     records = request.app.state.records
     items: list[str] = []
+    activity: list[dict[str, str]] = []
     if records is not None:
         workers = await records.workers_list(include_removed=False)
         v = citymap.city_view(await records.live_get(), workers, {})
@@ -65,7 +66,23 @@ async def banner(request: Request) -> Response:
         city = await records.city_paused()
         if city:
             items.append(f"The city is paused by {city.get('by')}: no job starts until it is resumed.")
-    return render(request, "partials/banner.html", session, items=items)
+        patch = await records.patch_running()
+        if patch:
+            images = ", ".join(i.get("image", "") for i in patch.get("images", []) if i.get("image"))
+            images = images or "preparing"
+            activity.append({
+                "text": f"Deploying city images (patch run #{patch['id']}, {patch['trigger']}, "
+                        f"started {fmt_ago(patch['started_at'])}): {images}",
+                "href": f"/security/runs/{patch['id']}",
+            })
+        tasks = await records.stasks_open()
+        for task in tasks:
+            if task["kind"] == "patch" and patch:
+                continue
+            since = task.get("started_at") if task["status"] == "running" else task.get("created_at")
+            activity.append({"text": f"{task['kind'].capitalize()} task {task['status']} since {fmt_ago(since)}",
+                             "href": "/security"})
+    return render(request, "partials/banner.html", session, items=items, activity=activity)
 
 
 @router.post("/pause")

@@ -25,6 +25,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.11 | Deploys of `city-app` work again: the tests that check the repository checkout (`test_docs.py`, `test_city_access.py`) skip inside the image, where the patch run tests it | Built |
 | 9.12 | The help looks like a tooltip anchored to its "?" (arrow, ×, no backdrop), as asked in issue #21 | Built |
 | 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
+| 9.14 | The first work from issue runs, merged from GitHub (PR #33): status report caps and 90-day pruning (#2), `GET /city/health/city` (#12), the city's own share of CPU, memory and disk on the Status page (#14), a watch on `settings.toml` (#15), running deployments in the banner (#19), backup rotation (#23, #24), on-screen keys under the planner terminal (#29) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -69,7 +70,7 @@ city/
   issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
+  dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
@@ -217,7 +218,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `session_idle_hours` | 12 | Sessions end after this long without activity |
 | `login_max_failures` | 5 | Wrong passwords before the account and the IP are locked |
 | `login_lock_minutes` | 15 | Lock duration |
-| `allow_paid_workers` | false | First lock of Paid workers: true **and** PAID typed on the Settings page; false also clears that confirmation |
+| `allow_paid_workers` | false | First lock of Paid workers: true **and** PAID typed on the Settings page; false also clears that confirmation. The dispatcher watches settings.toml for changes and highlights this key on Security |
 | `max_running` | 4 | Job containers running at once, all workers together (0 to 32) |
 | `job_memory_mb` | 1200 | Memory cap of each job container (no swap) |
 | `memory_reserve_mb` | 500 | A job starts only if `job_memory_mb + memory_reserve_mb` MB are available on the VM |
@@ -229,7 +230,9 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
 | `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
-| `security_keep_backups` | 14 | Dumps kept in `/srv/city/backups` (1 to 365) |
+| `security_keep_backups` | 3 | Daily dumps kept in `/srv/city/backups` (1 to 365) |
+| `security_keep_weekly_backups` | 2 | Weekly dumps kept (0 to 52) |
+| `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
@@ -336,7 +339,7 @@ A job paused this way (`quota`, `killed`, `oom`, `unreachable`, `reboot`, `lease
 
 A passing Test from the Workers page wakes a sleeping worker early. A quota never switches a worker to a paid path: it only sleeps.
 
-**The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
+**The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). The page also shows the city's combined CPU and memory use, plus the city's measured disk use, each as a share of the VM's total. Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
 
 Git work (check, clone, init, prepare, collect, export, push) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone, the fetch before each job and push get network access.
 
@@ -355,7 +358,7 @@ The home page (`/city/`) shows the whole city, refreshed every 2 seconds:
 
 How it works: the dispatcher (the only service with the Docker socket, besides the planner, the security service and the tester) samples Docker every 2 seconds: each compose service's container (inspect: state, health, restarts, exit code, out of memory) and the one-shot stats of every running service and job container (CPU as a share of the VM, memory without the file cache, bytes received and sent per second). It saves one snapshot in `live_state`, an unlogged table (no WAL is written every 2 seconds), every 10 seconds the services' last log lines, and every minute one-minute averages in `live_minutes`, kept 7 days. The website only reads them. If the snapshot is older than 6 seconds, the dispatcher's card turns red ("not reporting") and the other cards grey, so a stopped dispatcher shows within 10 seconds too. **Restart** is a `restart` task in the shared queue, taken by the dispatcher (restarting itself, it marks the task done first).
 
-A service down, or a worker in error, for more than `incident_minutes` (1) puts a **banner** on every page, and the tester, which reads the same snapshot every 15 seconds, sends **one incident report per outage** to the status repo. While a patch run or the tester's drills hold the queue (services go down on purpose), an outage is only reported if it outlasts them. The tester cannot report its own outage: its card still turns red.
+A service down, or a worker in error, for more than `incident_minutes` (1) puts a **banner** on every page, and the tester, which reads the same snapshot every 15 seconds, sends **one incident report per outage** to the status repo. The banner also shows active city image deployments and open security tasks. While a patch run or the tester's drills hold the queue (services go down on purpose), an outage is only reported if it outlasts them. The tester cannot report its own outage: its card still turns red.
 
 ## Task graphs, diffs, previews and questions
 
@@ -392,7 +395,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
    - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
    - **waits for pip**: a library bundled in pip;
    - **patched**: gone since the last scan.
-2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`, the last `security_keep_backups` kept.
+2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`; keep the newest dump of each of the last `security_keep_backups` days, then `security_keep_weekly_backups` older ISO weeks and `security_keep_monthly_backups` older calendar months.
 3. **Release check.** The newest release of each pinned tool (Claude Code, Codex CLI, Aider, ttyd, Ollama, Trivy, Compose, Buildx, ZAP, Nuclei) and of the Docker daemon, and when its 7-day cool-down ends. This only notifies: the city never edits its own repo. Bump the pin in a Claude Code session, then build.
 4. **Patch run** (unless `security_auto_patch = false`):
    1. An image is rebuilt when its base image has a newer build (its layers no longer start with the base's), when it has an open finding with a fixed version, or when forced.
@@ -411,7 +414,8 @@ During a run the service probes the website every second and writes any outage i
 - the VM's kernel, unattended upgrades and pending reboot;
 - patch runs, each with its own page and log;
 - backups;
-- the releases of the pinned tools and their cool-down.
+- the releases of the pinned tools and their cool-down;
+- settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `api_key`, `apikey`, `provider` or `cost` show old and new values and are marked as alerts. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
 
@@ -512,6 +516,7 @@ How the terminal reaches you:
 - After `exit` in the shell that follows Claude Code, the next visit starts a new session.
 - **After a restart** (a reboot, a new image), the first session runs `claude --continue`, which reopens the last conversation in `/srv/city/projects` (when there is one; otherwise a new one starts). `/clear` starts a new conversation.
 - **Text size:** small, medium or large at the top of the page (`/city/planner?text=small`). Phones get small by default, for a few more columns. ttyd reads its `fontSize` from its own URL, so no script is involved. "Own tab" opens the terminal alone, which on a phone gives it the whole screen.
+- **On-screen keys:** the row under the terminal sends Esc, Tab, arrows, Ctrl-C and Enter, so you can leave `/usage` on a phone.
 - The website logs every terminal opened, refused (with the reason: wrong origin, no session) or closed (by the browser, by ttyd, or because the session ended), in `docker compose logs web`.
 
 ### The planner changes the city
@@ -647,10 +652,12 @@ docker compose exec web city admin delete <name> [--yes]
 - nginx does not compress the city's pages (`gzip off` in `ops/nginx/city.location.conf`): compressed pages that carry a CSRF token are open to BREACH.
 - The tester checks all of this every 6 hours on the public site, and attacks a throwaway copy every week (above).
 - `GET /city/health` returns `{"status": "ok", "db": "ok"}` or 503; Docker's health check runs `city health`.
+- `GET /city/health/city` returns a no-store JSON summary of database, dispatcher snapshot age, service states and job counts for outside monitors; it returns 503 when any part is degraded.
 
 ## Status reporter
 
 `ops/status.py` pushes reports to a private repo, one per city, readable only by its owner.
+Each service's log text is capped at 8,000 bytes and each report at 200,000 bytes; report files older than 90 days are pruned. Git history still retains old reports, so start a fresh status repo to reset that history.
 
 ```bash
 ./ops/status.py init <git-url>     # deploy key in /srv/city/secrets, clone in /srv/city/status

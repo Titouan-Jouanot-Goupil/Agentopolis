@@ -1014,6 +1014,12 @@ class Records:
     async def patch_runs(self, limit: int = 10) -> list[dict]:
         return await self._all("SELECT * FROM patch_runs ORDER BY id DESC LIMIT %s", (limit,))
 
+    async def patch_running(self) -> dict | None:
+        """The newest patch run that is still recent and unfinished."""
+        return await self._one(
+            "SELECT * FROM patch_runs WHERE result IS NULL"
+            " AND started_at > now() - interval '6 hours' ORDER BY started_at DESC LIMIT 1")
+
     async def patch_run(self, run_id: int) -> dict | None:
         return await self._one("SELECT * FROM patch_runs WHERE id = %s", (run_id,))
 

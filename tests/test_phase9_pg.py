@@ -332,6 +332,24 @@ def test_the_city_page_shows_the_live_state(city9):
     assert c.get("/city/banner", headers={"hx-request": "true"}).status_code == 401
 
 
+def test_banner_shows_deployments_and_open_security_tasks(city9):
+    c = city9
+    c.call(c.records._exec,
+           "INSERT INTO patch_runs (trigger, images) VALUES ('admin', %s::jsonb)",
+           ('[{"image":"city-app"}]',))
+    run = c.call(c.records.patch_running)
+    b = c.get("/city/banner").text
+    assert "Deploying city images" in b and "city-app" in b
+    assert f"/security/runs/{run['id']}" in b and 'role="status"' in b
+    c.call(c.records._exec,
+           "UPDATE patch_runs SET result = 'ok', finished_at = now() WHERE id = %s",
+           (run["id"],))
+    assert "Deploying city images" not in c.get("/city/banner").text
+    c.call(c.records._exec, "INSERT INTO security_tasks (kind, status) VALUES ('scan', 'pending')")
+    b = c.get("/city/banner").text
+    assert "Scan task pending" in b and "/security" in b
+
+
 def test_pause_and_resume_the_city(city9):
     c = city9
     assert c.post("/city/pause", data={}).status_code == 403              # no CSRF token

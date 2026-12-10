@@ -106,6 +106,8 @@ def test_sampler_turns_counters_into_rates(proc, tmp_path):
 def test_view_and_sizes(proc, tmp_path):
     s = stats.Sampler(FakeDocker(), tmp_path, proc)
     snap = asyncio.run(s.snapshot())
+    snap["containers"][0]["cpu_percent"] = 5.0
+    snap["containers"][1]["cpu_percent"] = 25.0
     now = datetime.now(UTC)
     v = view({**snap, "saved_at": now}, "city", now)
     assert v["mem_percent"] == 25.0 and not v["stale"] and v["uptime"] == "1 d 1 h"
@@ -113,9 +115,15 @@ def test_view_and_sizes(proc, tmp_path):
     assert labels[:2] == ["Docker images", "Build cache"] and "Database" in labels
     assert "Planner socket" not in labels                        # empty parts are left out
     assert v["city_total"] == sum(p["size"] for p in v["parts"])
+    assert v["city_cpu"] == 30.0
+    assert v["city_mem"] == sum(c["mem_used"] for c in snap["containers"])
+    assert v["city_mem_percent"] == round(100 * v["city_mem"] / snap["host"]["mem_total"], 1)
+    assert v["city_disk_percent"] == round(100 * v["city_total"] / (snap["host"]["disk_used"] + snap["host"]["disk_free"]), 1)
     web = v["containers"][0]
     assert web["limited"] and web["mem_percent"] == 50.0
     assert view({**snap, "saved_at": now - timedelta(minutes=5)}, "city", now)["stale"]
     assert view(None, "city", now) is None
+    empty = view({**snap, "saved_at": now, "containers": []}, "city", now)
+    assert empty["city_cpu"] == 0 and empty["city_mem"] == 0
     assert fmt_size(0) == "0 B" and fmt_size(2048) == "2 KiB" and fmt_size(3 << 30) == "3.0 GiB"
     assert fmt_size(1536 << 20) == "1.5 GiB" and fmt_size(5 << 40) == "5.0 TiB"

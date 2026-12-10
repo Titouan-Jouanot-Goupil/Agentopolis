@@ -60,7 +60,7 @@ The rules that must never break are in [CLAUDE.md](CLAUDE.md). This file says ho
   - Pin every download and check its SHA-256. Wait a 7-day cool-down before taking a new release.
   - The docker CLI pins are the same in `images/planner/Dockerfile` and `images/security/Dockerfile`: bump both together.
 - **Fake secrets in tests:** the pre-push scan refuses strings that look like real secrets. Build them at run time (`"-----BEGIN " + "OPENSSH PRIVATE KEY-----"`).
-- **The `city-app` image holds only `city/`, `tests/`, `pyproject.toml`, `README.md` and `LICENSE`.** A patch run runs the suite inside it, with `-x`. A test that reads other repository files (`compose.yaml`, the docs, `images/`, `ops/`) must skip when they are missing, as `test_ops.py`, `test_docs.py` and `test_city_access.py` do, or every deploy of `city-app` is refused.
+- **The `city-app` image holds only `city/`, `tests/`, `pyproject.toml`, `README.md` and `LICENSE`.** A patch run runs the suite inside it, with `-x`. A test that reads other repository files (`compose.yaml`, the docs, `images/`, `ops/`) must skip when they are missing, as `test_ops.py`, `test_status_reporter.py`, `test_docs.py` and `test_city_access.py` do, or every deploy of `city-app` is refused.
 - **Docker's `/tmp` is `noexec` by default.** A test that runs a script from `tmp_path` fails in the web container: run the script with `sys.executable` instead.
 
 ## 2. Change it without breaking it
