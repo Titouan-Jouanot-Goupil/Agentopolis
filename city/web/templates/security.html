@@ -2,6 +2,7 @@
 {% block title %}Security · Agentopolis{% endblock %}
 {% block content %}
 <h1>Security</h1>
+<div id="security-page">
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
 <div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
@@ -114,4 +115,5 @@
   </table>
   {% else %}<p class="muted">No backup yet.</p>{% endif %}
 </section>
+</div>
 {% endblock %}
