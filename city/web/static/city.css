@@ -247,6 +247,19 @@ pre.diff .meta { color: var(--muted); }
   label.choice.inline { margin-right: .7rem; }
   fieldset { padding: .3rem .7rem .8rem; }
 
+  /* Security rows share one text-first, action-last layout on phones. */
+  #security-page, #security-page * { min-width: 0; }
+  #security-page { overflow-wrap: anywhere; }
+  #security-page table.stack { width: 100%; }
+  #security-page table.stack tr { flex-direction: column; align-items: stretch; gap: .45rem; }
+  #security-page table.stack td { width: 100%; flex: 0 1 auto; text-align: left; }
+  #security-page table.stack td.lead { flex-basis: auto; }
+  #security-page table.stack td form { display: block; width: fit-content; max-width: 100%; }
+  #security-page table.stack td button { min-height: 2.5rem; max-width: 100%; overflow-wrap: anywhere; }
+  #security-page .actions { justify-content: flex-start; }
+  #security-page .actions form { max-width: 100%; }
+  #security-page li, #security-page p, #security-page dd { overflow-wrap: anywhere; }
+
   /* Tables become one card per row: the first cell as the title, the rest as
      small labelled values (data-label) side by side. */
   table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
