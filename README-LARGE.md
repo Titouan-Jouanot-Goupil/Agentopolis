@@ -24,6 +24,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.10 | A "?" next to the title of each page and of its main sections opens a short explanation of that part of the city (issue #17) | Built |
 | 9.11 | Deploys of `city-app` work again: the tests that check the repository checkout (`test_docs.py`, `test_city_access.py`) skip inside the image, where the patch run tests it | Built |
 | 9.12 | The help looks like a tooltip anchored to its "?" (arrow, ×, no backdrop), as asked in issue #21 | Built |
+| 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -65,6 +66,7 @@ city/
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   version.py            the city's version: package version and the image's commit
+  issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
@@ -252,6 +254,10 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `planner_review_timeout_minutes` | 40 | An automatic review stops after this long (5 to 180) |
 | `planner_image` | `city-planner:latest` | Image of the automatic reviews' containers |
 | `planner_token_file` | `/srv/city/secrets/planner_token` | The planner token on the VM, mounted read-only into the automatic reviews' containers |
+| `issues_repo` | empty (off) | The GitHub repository (`owner/name`) whose owner's open issues become issue runs |
+| `issues_project` | empty | The city project the issue runs file their jobs in |
+| `issues_check_minutes` | 60 | How often the dispatcher reads the issues (15 to 1440) |
+| `issues_per_run` | 5 | At most this many issues in one issue run (1 to 20) |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
@@ -532,7 +538,16 @@ The planner reviews by itself: you do not have to open the Planner page when job
 - **Its own container:** each run starts a short-lived container from `city-planner` (read-only, no capabilities, a 1 GB cap). It holds the planner's home volume (the same Claude login), `/srv/city/projects`, the planner token, and the `egress` and `planner` networks. It gets none of the planner's access to the city: no Docker socket, no city code, no push key. An unattended run reads text written by workers, so a prompt injection in a report can reach the projects at most.
 - **The run:** `python -m city.planner review` runs `claude -p` in `/srv/city/projects` with the city's prompt: review each job, accept and merge what meets its criteria and builds, retry with the build error, split, file one fix job, open a pull request when a goal is done, and write what needs you under "## For the admin" in `/srv/city/projects/CLAUDE.md`. It cannot ask anything, and the `ask` rules (`git push`, recursive `rm`, `git clean`) are refused in this mode. `--no-session-persistence`: `claude --continue` in your terminal never picks it up. Its transcript is kept in `~/reviews/<id>.jsonl` in the planner's home (the last 50).
 - **Limits:** it uses your Pro limits, never an API key (the same refusals as the session). A message such as "You've hit your session limit · resets 3:45pm" makes the next runs wait until that time; nothing switches to another path.
-- **The Planner page** lists the last runs: jobs, result (`done`, `failed`, `busy`, `limit` with its reset), turns and summary. `planner_auto_review = false` in `settings.toml` turns them off.
+- **The Planner page** lists the last runs: jobs (or issues), result (`done`, `failed`, `busy`, `limit` with its reset), turns and summary. `planner_auto_review = false` in `settings.toml` turns them off.
+
+### Automatic issue runs
+
+Since 0.9.13 the admin can ask for a change by opening an issue on GitHub.
+
+- **The check:** every `issues_check_minutes` (60), the dispatcher, which has no internet, starts a short-lived container from `city-app` on the `egress` network: `python -m city.issues <issues_repo>` (`city/issues.py`, standard library). It sends one request per page to GitHub's REST API, without a token, for the open issues created by the repository's owner. It drops pull requests and every issue whose author is not the owner (both the login and `author_association = OWNER`): the repository is public, and an unattended run must not be steered by strangers. The issues go into `github_issues`; those gone from the open list are marked closed.
+- **The run:** an issue is pending when it is open and no finished run took it, or it was edited since. When no job review is due, pending issues (at most `issues_per_run`, the oldest first) start an **issues run**: the same container, gap, daily cap, idle check and limit sleep as a review. It runs `python -m city.planner issues`, with the issues in `CITY_ISSUES_JSON`. The planner checks whether each issue is already done (then writes "can be closed" under "## For the admin"), files jobs for a small, clear one in `issues_project` (titles start with `#N `, never twice), and writes a plan and questions for a large or vague one, or one that is only an image. Only a `done` run marks its issues as taken.
+- **Before it does anything:** the project in `issues_project` must exist and be ready (a clone of the repository, approved on the Projects page). For the work to come back as a pull request, turn pull requests on for that project, with a credential that can write.
+- The city never closes an issue: close it on GitHub when its work is merged.
 
 ## Workers
 
@@ -690,6 +705,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_phase9_pg.py`: the new tables (the unlogged live state, minutes, `status_since`, questions, diffs, previews), a run that saves its diff, gets the answers and waits while the city is paused, a preview built and pruned, restart tasks, a worker whose image has old adapter code kept from jobs until it is rebuilt, and the City page, banner, Pause, service pages and Restart, answers, preview settings and the task graph, and previews served sandboxed by a signed link.
 - `test_autonomy.py` and `test_autonomy_pg.py` (0.9.6): shared installs (the cache key, the read-only mount with writable caches, pruning), the build command given to workers, pushes (from a clean copy, never the default branch, never forced) and pull requests (GitHub's API with a token, `open_pull_request` waiting for the push), limit messages and automatic review runs; with PostgreSQL, pull requests off until the admin turns them on, build checks in the report, jobs getting the shared install, reviews starting when jobs reach review, and push tasks refused or run with the project's credential.
 - `test_city_access.py` (0.9.7): every mount stays inside `/srv/city`, nothing runs privileged and only `web` publishes a port, the planner gets the city and its Docker, its rules and settings follow, the Docker CLI pins match the security image, git and ssh are set up for the city.
+- `test_issues.py` and `test_issues_pg.py` (0.9.13): only the owner's issues, never pull requests; paging; repository names; the settings; the issues prompt; with PostgreSQL, issues saved, edited and closed, the check's hardened container, an issues run with at most `issues_per_run` issues, job reviews first, and only a finished run taking its issues.
 - `test_help.py` (0.9.10): every "?" a template shows has a text and every text is shown, the popover has no script and escapes its text, an unknown key fails, and each page shows its help.
 - `test_docs.py`: the docs keep up with the code: every setting in the Configuration table, only real keys in `settings.example.toml`, every planner tool in both tool lists, every compose service in this file, working links between the docs.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.

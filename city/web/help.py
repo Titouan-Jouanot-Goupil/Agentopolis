@@ -81,7 +81,8 @@ HELP: dict[str, tuple[str, str]] = {
         "When jobs reach review, the city starts a run of the planner by itself, once your own session "
         "has been quiet for a while. The run reviews, merges, retries and files fix jobs, but cannot ask "
         "you anything: what needs you goes under \"For the admin\" in /srv/city/projects/CLAUDE.md. "
-        "It has the projects only: no Docker, no city code, no push key.",
+        "It has the projects only: no Docker, no city code, no push key. With issues_repo set, new or edited "
+        "GitHub issues opened by the repo's owner start the same kind of run, which files their jobs.",
     ),
     "security": (
         "Security",

@@ -5,6 +5,7 @@
     python -m city.planner health    the container's health check
     python -m city.planner idle M    exit 0 if the admin's session was quiet M minutes (city.planner.review)
     python -m city.planner review    an automatic review run, started by the dispatcher (city.planner.review)
+    python -m city.planner issues    an automatic issue run, started by the dispatcher (city.planner.review)
 
 ttyd listens on a unix socket in a volume shared only with the web container,
 so nothing on a Docker network can reach the terminal. Each browser that opens
@@ -246,11 +247,11 @@ def main(argv: list[str]) -> int:
         session()
     elif mode == "health":
         return health()
-    elif mode in ("idle", "review"):
+    elif mode in ("idle", "review", "issues"):
         # Started by docker exec, which gives umask 0000: write like every city process.
         os.umask(0o007)
-        from city.planner.review import idle, review
-        return (idle if mode == "idle" else review)(argv[1:])
+        from city.planner.review import idle, issues, review
+        return {"idle": idle, "review": review, "issues": issues}[mode](argv[1:])
     else:
         print(__doc__, file=sys.stderr)
         return 2

@@ -77,3 +77,10 @@ planner_auto_review = true
 planner_review_minutes = 30
 planner_reviews_per_day = 16
 planner_idle_minutes = 10
+
+# Issue runs: the repo owner's open GitHub issues become planner runs that file jobs
+# in issues_project. Off while issues_repo is empty. See README-LARGE.md > Automatic issue runs.
+issues_repo = ""
+issues_project = ""
+issues_check_minutes = 60
+issues_per_run = 5

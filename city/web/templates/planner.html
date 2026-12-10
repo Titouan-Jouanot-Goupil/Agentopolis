@@ -39,14 +39,19 @@
   {% else %}
   <p class="muted small">Off (<code>planner_auto_review = false</code> in settings.toml): jobs wait in review until you ask the planner.</p>
   {% endif %}
+  {% if s.issues_repo %}
+  <p class="muted small">Issue runs: every {{ s.issues_check_minutes }} min the city reads the open issues of <code>{{ s.issues_repo }}</code> opened by its owner (nobody else's). New or edited ones start a run, through the same gap and daily cap, that files jobs in <code>{{ s.issues_project or "?" }}</code> or writes a plan under "For the admin".</p>
+  {% else %}
+  <p class="muted small">Issue runs are off: set <code>issues_repo</code> and <code>issues_project</code> in settings.toml.</p>
+  {% endif %}
   {% if reviews %}
   <table class="small">
-    <thead><tr><th>Started</th><th>Jobs</th><th>Result</th><th>Summary</th></tr></thead>
+    <thead><tr><th>Started</th><th>Jobs or issues</th><th>Result</th><th>Summary</th></tr></thead>
     <tbody>
     {% for r in reviews %}
     <tr>
       <td>{{ r.started_at | dt }}</td>
-      <td>{% for j in r.jobs %}<a href="{{ base_path }}/jobs/{{ j }}">#{{ j }}</a> {% endfor %}</td>
+      <td>{% if r.kind == "issues" %}<span class="muted">issues</span> {% for n in r.issues %}{% if s.issues_repo %}<a href="https://github.com/{{ s.issues_repo }}/issues/{{ n }}" rel="noopener noreferrer" target="_blank">#{{ n }}</a>{% else %}#{{ n }}{% endif %} {% endfor %}{% else %}{% for j in r.jobs %}<a href="{{ base_path }}/jobs/{{ j }}">#{{ j }}</a> {% endfor %}{% endif %}</td>
       <td><span class="badge {{ r.status }}">{{ r.status }}</span>{% if r.turns %} <span class="muted">{{ r.turns }} turns</span>{% endif %}{% if r.sleep_until %}<br><span class="muted">sleeps until {{ r.sleep_until | dt }}</span>{% endif %}</td>
       <td>{% if r.summary %}<details><summary>{{ (r.summary.splitlines() | first or "")[:120] }}</summary><pre class="log short">{{ r.summary | plain }}</pre></details>{% endif %}{% if r.error %}<span class="error">{{ r.error }}</span>{% endif %}</td>
     </tr>
