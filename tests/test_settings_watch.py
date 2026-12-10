@@ -45,3 +45,31 @@ def test_invalid_toml_is_alert():
     assert entry["alert"] is True
     assert entry["changed_keys"] == ["<parse error>"]
     assert "error" in entry
+
+
+def test_secret_like_values_are_never_kept_or_shown():
+    """The admin asked for it (#15): api keys, tokens and passwords alert, but only as "(hidden)"."""
+    before, _ = settings_diff(None, b'openai_api_key = "sk-first-value"\ncity_token = "t1"\n', "first")
+    assert before["sensitive_values"] == {"openai_api_key": "(hidden)", "city_token": "(hidden)"}
+    assert "sk-first-value" not in str(before) and '"t1"' not in str(before)
+    _, entry = settings_diff(before, b'openai_api_key = "sk-second-value"\ncity_token = "t1"\n', "next")
+    assert entry["alert"] is True and entry["changed_keys"] == ["openai_api_key"]
+    assert entry["values"] == {"openai_api_key": {"old": "(hidden)", "new": "(hidden)"}}
+    assert "sk-" not in str(entry)
+    _, entry = settings_diff(before, b'city_token = "t1"\n', "removed")
+    assert entry["values"] == {"openai_api_key": {"old": "(hidden)", "new": None}}
+    # A snapshot from before the masking still holds the raw value: it never reaches the entry.
+    old = {**before, "sensitive_values": {"openai_api_key": "sk-raw-old"}}
+    _, entry = settings_diff(old, b'openai_api_key = "sk-new"\n', "later")
+    assert "sk-raw-old" not in str(entry) and "sk-new" not in str(entry)
+
+
+def test_the_security_page_masks_old_entries_too():
+    from city.web.routes.security import masked_changes
+    old = [{"at": "x", "changed_keys": ["api_key", "allow_paid_workers"], "alert": True,
+            "values": {"api_key": {"old": "sk-raw", "new": "sk-raw2"}, "allow_paid_workers": {"old": False, "new": True}}},
+           {"at": "y", "changed_keys": ["port"], "alert": False}]
+    shown = masked_changes(old)
+    assert shown[0]["values"] == {"api_key": {"old": "(hidden)", "new": "(hidden)"},
+                                  "allow_paid_workers": {"old": False, "new": True}}
+    assert shown[1] == old[1] and "sk-raw" in str(old)       # the stored list is not changed in place

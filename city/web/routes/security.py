@@ -15,11 +15,24 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city.dispatcher.settings_watch import shown
 from city.security.trivy import PIP_BUNDLED
 from city.tester import drills as tester_drills
 from city.tester import service as tester_service
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
+
+
+def masked_changes(entries: list) -> list:
+    """settings.toml changes as the Security page shows them: secret-like values only as "(hidden)",
+    even in entries recorded before the watch masked them itself."""
+    out = []
+    for e in entries:
+        if isinstance(e, dict) and isinstance(e.get("values"), dict):
+            e = {**e, "values": {k: {side: shown(k, (v or {}).get(side)) for side in ("old", "new")}
+                                 for k, v in e["values"].items()}}
+        out.append(e)
+    return out
 
 router = APIRouter()
 
@@ -97,7 +110,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "releases": releases,
         "city_release": await records.state_get("city_release"),
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
-        "settings_changes": (await records.state_get("settings_changes") or {}).get("entries", [])[:50],
+        "settings_changes": masked_changes((await records.state_get("settings_changes") or {}).get("entries", [])[:50]),
         "paused": await records.claims_paused(),
         "nightly": next_nightly(settings.security_nightly_utc, now), "auto_patch": settings.security_auto_patch,
         "severities": SEVERITIES,
