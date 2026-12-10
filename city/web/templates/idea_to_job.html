@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Turn idea into a job · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/jobs/{{ job.id }}">Job {{ job.id }}</a> / turn idea into a job</p>
+<h1>Turn idea into a job</h1>
+<p class="muted">Review and edit the proposal. The new job will be ready for a code worker.</p>
+{% if job.report and job.report.summary %}<section class="panel"><h2>Idea report</h2><pre class="log">{{ job.report.summary | plain }}</pre></section>{% endif %}
+<form method="post" action="{{ base_path }}/jobs/{{ job.id }}/turn-into-job" class="panel">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="title">Title</label><input id="title" name="title" maxlength="200" required value="{{ job.title }}">
+  <label for="goal">Goal</label><textarea id="goal" name="goal" rows="5" maxlength="20000" required>{{ job.goal }}</textarea>
+  <label for="done_criteria">Done criteria</label><textarea id="done_criteria" name="done_criteria" rows="3" maxlength="10000">{{ job.done_criteria }}</textarea>
+  <label for="context">Context</label><textarea id="context" name="context" rows="4" maxlength="50000">{{ job.context }}</textarea>
+  <button type="submit">Create ready job</button>
+  <a href="{{ base_path }}/jobs/{{ job.id }}">Back</a>
+</form>
+{% endblock %}

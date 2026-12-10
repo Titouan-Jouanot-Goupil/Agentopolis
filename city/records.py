@@ -17,7 +17,7 @@ LEASE_MINUTES = 10
 
 JOB_COLUMNS = """
     j.id, j.project_id, j.parent_id, j.title, j.goal, j.context, j.done_criteria, j.depends_on,
-    j.capability, j.priority, j.status, j.pause_reason, j.worker_id, j.container_id,
+    j.capability, j.priority, j.kind, j.status, j.pause_reason, j.worker_id, j.container_id,
     j.lease_expires_at, j.attempts, j.handoff_count, j.interruptions, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
     j.created_at, j.updated_at, j.questions, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
