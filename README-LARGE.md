@@ -27,6 +27,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
 | 9.14 | The first work from issue runs, merged from GitHub (PR #33): status report caps and 90-day pruning (#2), `GET /city/health/city` (#12), the city's own share of CPU, memory and disk on the Status page (#14), a watch on `settings.toml` (#15), running deployments in the banner (#19), backup rotation (#23, #24), on-screen keys under the planner terminal (#29) | Built |
 | 9.16 | The signed-in For admins page: the planner's notes copied by the dispatcher from `CLAUDE.md` into the database | Built |
+| 9.17 | Fix: the For admins page crashed (500) on any list in the notes: the template read `block.items`, which Jinja resolves to the dict's `items` method | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.

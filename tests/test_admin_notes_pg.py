@@ -8,10 +8,13 @@ def test_admin_notes_page_and_dispatcher_copy(city):
     assert response.status_code == 303
     admin_session(city)
     city.call(city.records.state_set, "admin_notes", {
-        "section": '<script>alert(1)</script> https://example.com/path', "mtime": None,
+        "section": '<script>alert(1)</script> https://example.com/path\n\n- First item with `code`\n  continued\n- Second',
+        "mtime": None,
     })
     response = city.get("/city/for-admins")
     assert response.status_code == 200
+    # A list: Jinja's block.items would be dict.items, not the key (the 0.9.16 crash).
+    assert "<li>First item with <code>code</code> continued</li><li>Second</li>" in response.text
     assert '<a href="https://example.com/path"' in response.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text
     assert "<script>alert(1)</script>" not in response.text
