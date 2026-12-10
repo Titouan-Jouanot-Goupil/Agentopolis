@@ -63,6 +63,18 @@ class Records:
             cur = await conn.execute(sql, params)
             return cur.rowcount
 
+    async def usage_jobs(self, since: datetime) -> list[dict]:
+        return await self._all(
+            "SELECT w.name AS worker, (COALESCE(j.finished_at, j.updated_at) AT TIME ZONE 'UTC')::date AS day,"
+            " j.report->>'tokens_used' AS tokens_used FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
+            " WHERE COALESCE(j.finished_at, j.updated_at) >= %s ORDER BY day, worker", (since,))
+
+    async def usage_planner(self, since: datetime) -> list[dict]:
+        return await self._all(
+            "SELECT (started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"
+            " COALESCE(sum(EXTRACT(EPOCH FROM (COALESCE(finished_at, now()) - started_at)) / 60), 0) AS minutes"
+            " FROM planner_reviews WHERE started_at >= %s GROUP BY day ORDER BY day", (since,))
+
     async def notify(self, what: str = "") -> None:
         await self._exec("SELECT pg_notify(%s, %s)", (CHANNEL, what))
 
@@ -87,6 +99,11 @@ class Records:
     async def project_set_pull_requests(self, project_id: int, allowed: bool) -> None:
         await self._exec("UPDATE projects SET allow_pull_requests = %s, updated_at = now() WHERE id = %s",
                          (allowed, project_id))
+
+    async def project_set_ideas(self, project_id: int, enabled: bool, time: str, focus: str) -> None:
+        await self._exec(
+            "UPDATE projects SET ideas_enabled = %s, ideas_time = %s, ideas_focus = %s, updated_at = now()"
+            " WHERE id = %s", (enabled, time, focus, project_id))
 
     async def credential_users(self) -> dict[str, list[str]]:
         """{credential name: [project names]}"""
@@ -214,18 +231,61 @@ class Records:
     # ---------- jobs ----------
 
     async def job_create(self, project_id: int, title: str, goal: str, context: str = "", done_criteria: str = "",
-                         capability: str = "code", depends_on: list[int] | None = None, priority: int = 0) -> int:
+                         capability: str = "code", depends_on: list[int] | None = None, priority: int = 0,
+                         kind: str = "work") -> int:
         row = await self._one(
-            "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, priority)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (project_id, title, goal, context, done_criteria, capability, depends_on or [], priority),
+            "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, priority, kind)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (project_id, title, goal, context, done_criteria, capability, depends_on or [], priority, kind),
         )
         await self.event(row["id"], None, "created", {})
         await self.notify("job")
         return row["id"]
 
+    async def idea_context(self, project_id: int) -> tuple[list[str], list[str]]:
+        """Titles used to avoid repeating the project's recent and still-open work."""
+        previous = await self._all(
+            "SELECT title FROM jobs WHERE project_id = %s AND kind = 'idea' ORDER BY created_at DESC LIMIT 30",
+            (project_id,),
+        )
+        opened = await self._all(
+            "SELECT title FROM jobs WHERE project_id = %s AND status IN ('ready', 'retry', 'claimed', 'in_review', 'waiting_input')"
+            " ORDER BY created_at DESC",
+            (project_id,),
+        )
+        return [r["title"] for r in previous], [r["title"] for r in opened]
+
+    async def idea_exists_today(self, project_id: int, day_start: datetime, day_end: datetime) -> bool:
+        return bool(await self._one(
+            "SELECT 1 AS found FROM jobs WHERE project_id = %s AND kind = 'idea' AND created_at >= %s AND created_at < %s LIMIT 1",
+            (project_id, day_start, day_end),
+        ))
+
+    async def idea_create_once(self, project_id: int, job: dict, day_start: datetime, day_end: datetime) -> int | None:
+        """Create at most one idea for the project in this UTC day."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(%s)", (project_id,))
+            cur = await conn.execute(
+                "SELECT 1 FROM jobs WHERE project_id = %s AND kind = 'idea' AND created_at >= %s AND created_at < %s LIMIT 1",
+                (project_id, day_start, day_end),
+            )
+            if await cur.fetchone():
+                return None
+            cur = await conn.execute(
+                "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, kind)"
+                " VALUES (%s, %s, %s, %s, %s, 'cheap', '{}', 'idea') RETURNING id",
+                (project_id, job["title"], job["goal"], job["context"], job["done_criteria"]),
+            )
+            job_id = (await cur.fetchone())["id"]
+            await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', '{}'::jsonb)", (job_id,))
+        await self.notify("job")
+        return job_id
+
     async def job_get(self, job_id: int) -> dict | None:
         return await self._one(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.id = %s", (job_id,))
+
+    async def job_delete(self, job_id: int) -> bool:
+        return await self._exec("DELETE FROM jobs WHERE id = %s", (job_id,)) == 1
 
     async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
         return await self._all(

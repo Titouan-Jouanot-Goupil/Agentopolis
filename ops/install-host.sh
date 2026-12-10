@@ -77,7 +77,7 @@ Unattended-Upgrade::Origins-Pattern {
         "origin=Docker,label=Docker CE";
 };
 Unattended-Upgrade::Automatic-Reboot "$AUTO_REBOOT";
-Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+Unattended-Upgrade::Automatic-Reboot-Time "06:30";
 CONF
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 systemctl enable --now unattended-upgrades

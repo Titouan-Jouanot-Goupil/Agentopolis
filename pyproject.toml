@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "city"
-version = "0.9.19"
+version = "0.9.20"
 description = "Agentopolis: splits large projects into small jobs and runs them on many AI workers"
 readme = "README.md"
 license = "MIT"
@@ -32,7 +32,7 @@ city-tester = "city.tester.cli:main"
 include = ["city*"]
 
 [tool.setuptools.package-data]
-city = ["migrations/*.sql", "web/templates/*.html", "web/templates/partials/*.html", "web/static/*", "planner/*.md", "tester/*.yaml"]
+city = ["migrations/*.sql", "workers/*.toml", "web/templates/*.html", "web/templates/partials/*.html", "web/static/*", "planner/*.md", "tester/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -10,7 +10,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 |---|---|---|
 | 1 | VM setup script, `compose.yaml` with `db` and `web`, admin CLI, login page, status reporter, nginx location | Built |
 | 2 | Tables, the `SKIP LOCKED` claim, the dispatcher starting one container per job, the local-model worker (Aider + Ollama), the Projects and Jobs pages with cloning from a URL | Built |
-| 3 | Workers page (cards, Add worker form with a live preview, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
+| 3 | Workers page (cards, Add worker form with a live preview, Proposals for documented worker setups, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
 | 4 | The planner container (Claude Code in tmux, ttyd on a unix socket), the website terminal, the city MCP server and the planner's API, `CLAUDE.md`, clone approval, Accept | Built |
 | 5 | Quotas (workers sleep until their reset, the job goes to another worker at once), killed containers and restarts that never lose a job, the planner reopening its last conversation, the city's version on the website | Built |
 | 6 | Handoffs: a progress log written as the job runs, the 85% reserve and `HANDOFF.md`, STOP files, the next worker (any model) picking the job up | Built |
@@ -26,15 +26,19 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.12 | The help looks like a tooltip anchored to its "?" (arrow, ×, no backdrop), as asked in issue #21 | Built |
 | 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
 | 9.14 | The first work from issue runs, merged from GitHub (PR #33): status report caps and 90-day pruning (#2), `GET /city/health/city` (#12), the city's own share of CPU, memory and disk on the Status page (#14), a watch on `settings.toml` (#15), running deployments in the banner (#19), backup rotation (#23, #24), on-screen keys under the planner terminal (#29) | Built |
+| 9.15 | Work from the issue runs merged in the agentopolis project: the Usage page (#13), cleanup of old finished jobs (#6), Security page rows on phones (#22), the ideas settings (#25), a WSL2 guide (#30), the worker proposals tab (#32) | Built |
 | 9.16 | The signed-in For admins page: the planner's notes copied by the dispatcher from `CLAUDE.md` into the database | Built |
 | 9.17 | Fix: the For admins page crashed (500) on any list in the notes: the template read `block.items`, which Jinja resolves to the dict's `items` method | Built |
 | 9.18 | "## For the admin" (the For admins page) holds only what the admin must do, each with why and numbered steps: a rule in the planner's rules and in both automatic run prompts | Built |
 | 9.19 | The settings watch never keeps or shows the values of secret-like keys (API keys, tokens, passwords): only `(hidden)`, as the admin asked for #15 | Built |
+| 9.20 | The agentopolis project's main brought level with the city: the issue-run jobs (9.15) and the city's 0.9.16-0.9.19 together | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
+
+The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
 ## Technologies
 
@@ -73,8 +77,8 @@ city/
   version.py            the city's version: package version and the image's commit
   issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
+  web/                  app.py (mounted at base_path), pages.py, admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
+  dispatcher/           service.py (the loop), ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
@@ -144,6 +148,8 @@ Files written by containers belong to user 10001 inside, which is a subordinate 
 
 ## Starting your own city
 
+Windows 11 with WSL2: [installation guide](ops/WINDOWS.md).
+
 ### 1. Host setup (as root, once)
 
 ```bash
@@ -158,7 +164,7 @@ The script can be run again safely. It:
 3. Delegates CPU, memory, IO and process limits to user services, so container limits work rootless.
 4. Turns on lingering for `city`, so its Docker starts at boot without a login.
 5. Installs and enables rootless Docker for `city`, and sets `XDG_RUNTIME_DIR` and `DOCKER_HOST` in its `.profile`.
-6. Turns on `unattended-upgrades` for Debian security and Docker updates, with `needrestart` and a reboot at 04:30 when needed (`--no-auto-reboot` turns the reboot off, for VMs shared with other projects).
+6. Turns on `unattended-upgrades` for Debian security and Docker updates, with `needrestart` and a reboot at 06:30 when needed (`--no-auto-reboot` turns the reboot off, for VMs shared with other projects).
 7. Adds a 4 GB swap file if there is no swap.
 8. Installs the status reporter's systemd units: a report at boot, one before shutdown, and a heartbeat every 6 hours.
 
@@ -229,23 +235,27 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `git_hosts` | github.com, gitlab.com | Hosts the city may clone from |
 | `git_credentials_dir` | `/srv/city/secrets/git` | Saved git credentials of private repositories |
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
+| `jobs_cleanup_days` | 30 | Finished jobs retained before cleanup (0 disables job deletion; 0 to 3650) |
+| `jobs_archive_days` | 90 | Archive JSONL entries retained (1 to 3650 days) |
 | `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
 | `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
-| `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
+| `security_nightly_utc` | `"03:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
 | `security_keep_backups` | 3 | Daily dumps kept in `/srv/city/backups` (1 to 365) |
 | `security_keep_weekly_backups` | 2 | Weekly dumps kept (0 to 52) |
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
+| `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` is accepted but does not apply updates yet |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
 | `tester_health_minutes` | 15 | Health checks, every N minutes (5 to 1440) |
 | `tester_website_hours` | 6 | Website checks, every N hours (1 to 168) |
-| `tester_passive_utc` | `"06:00"` | The daily ZAP baseline of the live site (UTC) |
+| `tester_passive_utc` | `"08:00"` | The daily ZAP baseline of the live site (UTC) |
 | `tester_weekly_day` | `"sun"` | The day of the weekly tests (`mon` to `sun`) |
-| `tester_attack_utc`, `tester_drills_utc`, `tester_restore_utc`, `tester_review_utc` | `"04:00"`, `"05:00"`, `"06:30"`, `"07:00"` | The weekly tests (UTC), after the security night and away from the VM's 04:30 local reboot. A test missed by more than 3 hours (VM off) waits for the next week |
+| `tester_attack_utc`, `tester_drills_utc`, `tester_restore_utc`, `tester_review_utc` | `"06:00"`, `"07:00"`, `"08:30"`, `"09:00"` | The weekly tests (UTC), after the security night and away from the VM's 06:30 local reboot. A test missed by more than 3 hours (VM off) waits for the next week |
 | `tester_drills` | true | false: no scheduled crash drills |
 | `previews_dir` | `/srv/city/previews` | Built previews (the same path on the VM and in containers) |
 | `preview_image` | `city-preview:latest` | Image of the preview builds |
@@ -269,6 +279,15 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
 
+The dispatcher checks job cleanup once an hour. It can delete only accepted,
+cancelled, failed and split jobs older than `jobs_cleanup_days`. A job stays if
+any unfinished job depends on it or has it as its parent. Before deletion, one
+JSON line is appended to `/srv/city/projects/.archive/jobs.jsonl`; entries older
+than `jobs_archive_days` are pruned on the same pass. Cleanup removes that job's
+`logs/<id>/` and `work/<id>/` folders and removes only its `job/<id>-*` branches
+that Git confirms are merged. Unmerged branches remain. Cleanup paths are kept
+inside `projects_dir`.
+
 ## Projects and jobs
 
 Projects page (`/city/projects`):
@@ -277,6 +296,8 @@ Projects page (`/city/projects`):
 - **Start an empty project:** a new repository with one empty commit on `main`.
 - Every project starts **paused**: press **Start** when jobs may run. **Pause** stops new claims, **Archive** hides it, **Delete** (type its name) removes its rows and its folder.
 - From the command line: `docker compose exec web city project clone <url> [--name N] [--branch B]`, `city project new <name>`, `city project list`.
+
+- **Daily ideas:** on a project's page, enable suggestions, choose a UTC time (`HH:MM`) and focus (new feature, improve existing, or both). Off by default. At that time the dispatcher files one report-only idea job per UTC day for that project. It needs a `cheap` capable worker, lists the previous 30 idea titles and open job titles to avoid repeats, and asks the worker to make no file changes or commit. The suggestion is a report for the admin; it never becomes work unless the admin accepts it. The report and accept flow are not built yet.
 
 Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Accept** (a job in review met its done criteria: jobs that depend on it can start), **Retry** (with feedback) and **Cancel** are there. Cancel works on any job not accepted yet: it stops a running one and drops one in review or failed (a duplicate, an abandoned idea). Jobs are never deleted: a cancelled job keeps its history and stays under the `cancelled` filter, and Retry brings it back. Merging an accepted branch into the project is the planner's step, in `<project>/repo`.
 
@@ -345,6 +366,8 @@ A passing Test from the Workers page wakes a sleeping worker early. A quota neve
 
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). The page also shows the city's combined CPU and memory use, plus the city's measured disk use, each as a share of the VM's total. Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
 
+**The Usage page** (`/city/usage`): shows known job tokens summed per worker for today, the current ISO week and the last 30 days, plus the per-day breakdown. Jobs whose reports do not include `tokens_used` are counted as unknown. It also shows planner automatic review runs and their total duration per UTC day. Providers do not expose remaining quota; the page links to Claude's usage settings.
+
 Git work (check, clone, init, prepare, collect, export, push) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone, the fetch before each job and push get network access.
 
 ## Help on the pages
@@ -392,7 +415,7 @@ A job can pass from one worker to another, across providers, and still meet its 
 
 The `security` service (`city-security run`, image `city-security`) keeps the VM and the city's images patched. It drives the rootless Docker socket with the Docker CLI and Compose, and mounts this repo read-only, `/srv/city/security`, `/srv/city/backups`, `/srv/city/status/requests` and Trivy's cache volume. Networks: `internal` (database, website) and `egress` (Trivy's database, release checks).
 
-**Every night** at `security_nightly_utc` (01:30 UTC):
+**Every night** at `security_nightly_utc` (03:30 UTC):
 
 1. **Scan.** Trivy updates its database, then scans the VM and each image `compose.yaml` builds (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-preview`, `city-security` and the three scanner images). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
    - **open**: a rebuild can fix it;
@@ -435,7 +458,7 @@ docker compose exec security city-security releases      # checks now and prints
 
 `--drill-break IMAGE` is a drill: that image's candidate gets a start command that fails. The throwaway stack or the health check catches it, and the running service stays as it was.
 
-**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 04:30 local time when needed. The Security page shows a pending reboot.
+**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
 
 **Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/<file>`, then `docker compose up -d`.
 
@@ -454,11 +477,11 @@ Networks: `internal` (database, website) and `egress` (the public site, as a vis
 |---|---|---|
 | Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; disk and memory; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
 | Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
-| ZAP baseline | daily at 06:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
-| Attack scan | Sundays at 04:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
-| Crash drills | Sundays at 05:00 UTC | Below |
-| Backup restore | Sundays at 06:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
-| Code review | Sundays at 07:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
+| ZAP baseline | daily at 08:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
+| Attack scan | Sundays at 06:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
+| Crash drills | Sundays at 07:00 UTC | Below |
+| Backup restore | Sundays at 08:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
+| Code review | Sundays at 09:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
 
 **Crash drills.** One fault at a time, on the city's own containers, each with its expected outcome. They use a `drills` project and two drill workers (`drill-a`, `drill-b`, files the tester writes in `/srv/city/workers`). A drill worker uses the `drill` adapter: no model, free, and it takes `drill` jobs only. Each drill job commits a few files, one per step, and can fake a fault on request. While the drills run, job claims are held for anything but `drill` jobs. A drill run starts with a pre-flight status report and ends with a result report.
 
@@ -492,7 +515,7 @@ docker compose exec tester city-tester pause         # resume, drills-on
 The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
 
 **Where this differs from PLAN.md:**
-- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 01:30 UTC, and the VM's upgrades may reboot it at 04:30 local time.
+- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 03:30 UTC, and the VM's upgrades may reboot it at 06:30 local time.
 - **Findings and the weekly review.** Findings go to the Security page and the status repo, never into jobs of a `city` project, and the weekly review is a script, not a worker. Workers never change the city itself. Since 0.9.7 the planner can, in your sessions, directly in `/srv/city/app` (see The planner changes the city), rather than through a `city` project of worker jobs.
 - **The reboot drill.** The city never reboots the VM (that needs root). Instead, the tester checks the city after every boot, whoever rebooted.
 - **The kill and offline drills.** A killed job container is seen at once (exit 137), not when its lease expires. A worker cut off its network notices at its next step and hands off, rather than timing out.

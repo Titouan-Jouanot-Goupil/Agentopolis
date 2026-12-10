@@ -20,6 +20,8 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 
 ### Prod: start your own city
 
+Windows 11 with WSL2: [installation guide](ops/WINDOWS.md).
+
 On a Debian 13 VM, with nginx and an SSL certificate for your domain already in place:
 
 ```bash

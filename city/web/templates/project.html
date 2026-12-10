@@ -35,6 +35,24 @@
   <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
 </dl>
 
+<section class="panel" id="ideas">
+  <h2>Daily ideas</h2>
+  <p class="muted">When enabled, the city can ask a free worker to suggest an idea at this UTC time. Ideas are reports for you to review; they never become jobs unless you accept them.</p>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/ideas">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label><input type="checkbox" name="enabled" value="on"{% if project.ideas_enabled %} checked{% endif %}> Enable daily ideas</label>
+    <div class="cols two">
+      <div><label for="ideas-time">Time (UTC, HH:MM)</label><input id="ideas-time" name="time" type="time" required value="{{ project.ideas_time }}"></div>
+      <div><label for="ideas-focus">Focus</label><select id="ideas-focus" name="focus">
+        <option value="new"{% if project.ideas_focus == "new" %} selected{% endif %}>New feature</option>
+        <option value="improve"{% if project.ideas_focus == "improve" %} selected{% endif %}>Improve existing</option>
+        <option value="both"{% if project.ideas_focus == "both" %} selected{% endif %}>Both</option>
+      </select></div>
+    </div>
+    <button type="submit">Save idea settings</button>
+  </form>
+</section>
+
 {% if project.status == "awaiting_approval" %}
 <section class="panel">
   <h2>Clone requested{% if project.requested_by %} by the {{ project.requested_by }}{% endif %}</h2>
