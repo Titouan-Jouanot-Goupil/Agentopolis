@@ -625,6 +625,7 @@ docker compose exec web city admin delete <name> [--yes]
 - nginx does not compress the city's pages (`gzip off` in `ops/nginx/city.location.conf`): compressed pages that carry a CSRF token are open to BREACH.
 - The tester checks all of this every 6 hours on the public site, and attacks a throwaway copy every week (above).
 - `GET /city/health` returns `{"status": "ok", "db": "ok"}` or 503; Docker's health check runs `city health`.
+- `GET /city/health/city` returns a no-store JSON summary of database, dispatcher snapshot age, service states and job counts for outside monitors; it returns 503 when any part is degraded.
 
 ## Status reporter
 
