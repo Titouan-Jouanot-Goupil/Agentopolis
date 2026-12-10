@@ -79,6 +79,37 @@ def newer(candidate: str, installed: str) -> bool:
     return bool(candidate) and candidate != installed and _key(candidate) > _key(installed)
 
 
+def _numeric_version(value: str) -> tuple[int, ...] | None:
+    parts = value.split(".")
+    if not parts or any(not p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+async def check_city_release(client: httpx.AsyncClient, repo: str, current_version: str,
+                             now: datetime, log=print) -> dict | None:
+    """Return a newer tagged city release, with its seven-day cool-down."""
+    if not repo:
+        return None
+    try:
+        response = await client.get(f"https://api.github.com/repos/{repo}/releases/latest")
+        response.raise_for_status()
+        data = response.json()
+        tag = str(data.get("tag_name") or "")
+        version = tag[1:] if tag.startswith("v") else tag
+        candidate, installed = _numeric_version(version), _numeric_version(current_version)
+        if candidate is None or installed is None or candidate <= installed:
+            return None
+        published = _when(data.get("published_at"))
+        if published is None:
+            return None
+        return {"name": "Agentopolis", "version": version, "published_at": published,
+                "cooldown_ends": published + COOLDOWN}
+    except Exception as exc:  # noqa: BLE001 - a GitHub outage must not fail the nightly run
+        log(f"city release check failed for {repo}: {exc}")
+        return None
+
+
 async def check(images, records, daemon_version: str = "", log=print) -> list[dict]:
     """Compare every pin with upstream; save one row per tool."""
     pins: dict[str, tuple[str, list[str]]] = {}
