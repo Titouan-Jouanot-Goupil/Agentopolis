@@ -21,6 +21,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.7 | The planner has full access to the city (its code, settings, workers and rootless Docker): it changes, tests, deploys (through the security service's patch run) and pushes the city, which stays isolated from the rest of the VM; automatic reviews run in a container of their own with the projects only | Built |
 | 9.8 | [CONTRIBUTING.md](CONTRIBUTING.md): how to understand, change and document the city; `tests/test_docs.py` fails when the docs miss a setting, a planner tool or a service, or a link between them breaks | Built |
 | 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
+| 9.10 | Usage page: worker token usage by day and period, planner automatic runs | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -63,7 +64,7 @@ city/
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
@@ -341,6 +342,8 @@ A job paused this way (`quota`, `killed`, `oom`, `unreachable`, `reboot`, `lease
 A passing Test from the Workers page wakes a sleeping worker early. A quota never switches a worker to a paid path: it only sleeps.
 
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). The page also shows the city's combined CPU and memory use, plus the city's measured disk use, each as a share of the VM's total. Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
+
+**The Usage page** (`/city/usage`): shows known job tokens summed per worker for today, the current ISO week and the last 30 days, plus the per-day breakdown. Jobs whose reports do not include `tokens_used` are counted as unknown. It also shows planner automatic review runs and their total duration per UTC day. Providers do not expose remaining quota; the page links to Claude's usage settings.
 
 Git work (check, clone, init, prepare, collect, export, push) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone, the fetch before each job and push get network access.
 
