@@ -9,7 +9,7 @@
   {% endfor %}
   <dl class="facts small">
     <dt>The VM</dt><dd>{% if v.vm %}kernel {{ v.vm.kernel }} · unattended upgrades {{ v.vm.unattended_upgrades }} ·
-      {% if v.vm.reboot_required %}<strong>reboot pending</strong> (at {{ v.vm.reboot_time or "04:30" }} local time{% if v.vm.reboot_packages %}, for {{ v.vm.reboot_packages | join(", ") }}{% endif %}){% else %}no reboot pending{% endif %}
+      {% if v.vm.reboot_required %}<strong>reboot pending</strong> (at {{ v.vm.reboot_time or "06:30" }} local time{% if v.vm.reboot_packages %}, for {{ v.vm.reboot_packages | join(", ") }}{% endif %}){% else %}no reboot pending{% endif %}
       <span class="muted">· checked {{ v.vm_at | ago if v.vm_at else "?" }}</span>{% else %}<span class="muted">no snapshot from the host yet (ops/status.py vm-snapshot)</span>{% endif %}</dd>
   </dl>
   <div class="actions">

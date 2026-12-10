@@ -59,7 +59,7 @@ class Settings:
     # Phase 4: the planner's ttyd socket, in the volume shared by planner and web.
     planner_socket: str = "/run/planner/ttyd.sock"
     # Phase 7: the security service's night (UTC), and what it may do alone.
-    security_nightly_utc: str = "01:30"     # scan, backup, release check, then a patch run
+    security_nightly_utc: str = "03:30"     # scan, backup, release check, then a patch run
     security_auto_patch: bool = True         # roll out rebuilt images at night
     security_keep_backups: int = 3
     security_keep_weekly_backups: int = 2
@@ -71,12 +71,12 @@ class Settings:
     tests_enabled: bool = True               # false: no scheduled test (buttons still work)
     tester_health_minutes: int = 15
     tester_website_hours: int = 6
-    tester_passive_utc: str = "06:00"        # ZAP baseline of the live site, daily
+    tester_passive_utc: str = "08:00"        # ZAP baseline of the live site, daily
     tester_weekly_day: str = "sun"           # attack scan, crash drills, restore test, code review
-    tester_attack_utc: str = "04:00"
-    tester_drills_utc: str = "05:00"
-    tester_restore_utc: str = "06:30"
-    tester_review_utc: str = "07:00"
+    tester_attack_utc: str = "06:00"
+    tester_drills_utc: str = "07:00"
+    tester_restore_utc: str = "08:30"
+    tester_review_utc: str = "09:00"
     tester_drills: bool = True               # the weekly crash drills (they also stop after a failed recovery)
     # Phase 9: previews of each job's version of a site, built in short-lived containers.
     previews_dir: str = "/srv/city/previews"

@@ -148,7 +148,7 @@ The script can be run again safely. It:
 3. Delegates CPU, memory, IO and process limits to user services, so container limits work rootless.
 4. Turns on lingering for `city`, so its Docker starts at boot without a login.
 5. Installs and enables rootless Docker for `city`, and sets `XDG_RUNTIME_DIR` and `DOCKER_HOST` in its `.profile`.
-6. Turns on `unattended-upgrades` for Debian security and Docker updates, with `needrestart` and a reboot at 04:30 when needed (`--no-auto-reboot` turns the reboot off, for VMs shared with other projects).
+6. Turns on `unattended-upgrades` for Debian security and Docker updates, with `needrestart` and a reboot at 06:30 when needed (`--no-auto-reboot` turns the reboot off, for VMs shared with other projects).
 7. Adds a 4 GB swap file if there is no swap.
 8. Installs the status reporter's systemd units: a report at boot, one before shutdown, and a heartbeat every 6 hours.
 
@@ -222,7 +222,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
 | `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
-| `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
+| `security_nightly_utc` | `"03:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
 | `security_keep_backups` | 3 | Daily dumps kept in `/srv/city/backups` (1 to 365) |
 | `security_keep_weekly_backups` | 2 | Weekly dumps kept (0 to 52) |
@@ -233,9 +233,9 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
 | `tester_health_minutes` | 15 | Health checks, every N minutes (5 to 1440) |
 | `tester_website_hours` | 6 | Website checks, every N hours (1 to 168) |
-| `tester_passive_utc` | `"06:00"` | The daily ZAP baseline of the live site (UTC) |
+| `tester_passive_utc` | `"08:00"` | The daily ZAP baseline of the live site (UTC) |
 | `tester_weekly_day` | `"sun"` | The day of the weekly tests (`mon` to `sun`) |
-| `tester_attack_utc`, `tester_drills_utc`, `tester_restore_utc`, `tester_review_utc` | `"04:00"`, `"05:00"`, `"06:30"`, `"07:00"` | The weekly tests (UTC), after the security night and away from the VM's 04:30 local reboot. A test missed by more than 3 hours (VM off) waits for the next week |
+| `tester_attack_utc`, `tester_drills_utc`, `tester_restore_utc`, `tester_review_utc` | `"06:00"`, `"07:00"`, `"08:30"`, `"09:00"` | The weekly tests (UTC), after the security night and away from the VM's 06:30 local reboot. A test missed by more than 3 hours (VM off) waits for the next week |
 | `tester_drills` | true | false: no scheduled crash drills |
 | `previews_dir` | `/srv/city/previews` | Built previews (the same path on the VM and in containers) |
 | `preview_image` | `city-preview:latest` | Image of the preview builds |
@@ -374,7 +374,7 @@ A job can pass from one worker to another, across providers, and still meet its 
 
 The `security` service (`city-security run`, image `city-security`) keeps the VM and the city's images patched. It drives the rootless Docker socket with the Docker CLI and Compose, and mounts this repo read-only, `/srv/city/security`, `/srv/city/backups`, `/srv/city/status/requests` and Trivy's cache volume. Networks: `internal` (database, website) and `egress` (Trivy's database, release checks).
 
-**Every night** at `security_nightly_utc` (01:30 UTC):
+**Every night** at `security_nightly_utc` (03:30 UTC):
 
 1. **Scan.** Trivy updates its database, then scans the VM and each image `compose.yaml` builds (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-preview`, `city-security` and the three scanner images). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
    - **open**: a rebuild can fix it;
@@ -417,7 +417,7 @@ docker compose exec security city-security releases      # checks now and prints
 
 `--drill-break IMAGE` is a drill: that image's candidate gets a start command that fails. The throwaway stack or the health check catches it, and the running service stays as it was.
 
-**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 04:30 local time when needed. The Security page shows a pending reboot.
+**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
 
 **Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/<file>`, then `docker compose up -d`.
 
@@ -436,11 +436,11 @@ Networks: `internal` (database, website) and `egress` (the public site, as a vis
 |---|---|---|
 | Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; disk and memory; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
 | Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
-| ZAP baseline | daily at 06:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
-| Attack scan | Sundays at 04:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
-| Crash drills | Sundays at 05:00 UTC | Below |
-| Backup restore | Sundays at 06:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
-| Code review | Sundays at 07:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
+| ZAP baseline | daily at 08:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
+| Attack scan | Sundays at 06:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
+| Crash drills | Sundays at 07:00 UTC | Below |
+| Backup restore | Sundays at 08:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
+| Code review | Sundays at 09:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
 
 **Crash drills.** One fault at a time, on the city's own containers, each with its expected outcome. They use a `drills` project and two drill workers (`drill-a`, `drill-b`, files the tester writes in `/srv/city/workers`). A drill worker uses the `drill` adapter: no model, free, and it takes `drill` jobs only. Each drill job commits a few files, one per step, and can fake a fault on request. While the drills run, job claims are held for anything but `drill` jobs. A drill run starts with a pre-flight status report and ends with a result report.
 
@@ -474,7 +474,7 @@ docker compose exec tester city-tester pause         # resume, drills-on
 The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
 
 **Where this differs from PLAN.md:**
-- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 01:30 UTC, and the VM's upgrades may reboot it at 04:30 local time.
+- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 03:30 UTC, and the VM's upgrades may reboot it at 06:30 local time.
 - **Findings and the weekly review.** Findings go to the Security page and the status repo, never into jobs of a `city` project, and the weekly review is a script, not a worker. Workers never change the city itself. Since 0.9.7 the planner can, in your sessions, directly in `/srv/city/app` (see The planner changes the city), rather than through a `city` project of worker jobs.
 - **The reboot drill.** The city never reboots the VM (that needs root). Instead, the tester checks the city after every boot, whoever rebooted.
 - **The kill and offline drills.** A killed job container is seen at once (exit 137), not when its lease expires. A worker cut off its network notices at its next step and hands off, rather than timing out.
