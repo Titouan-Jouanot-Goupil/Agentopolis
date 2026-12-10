@@ -32,7 +32,7 @@ git_hosts = ["github.com", "gitlab.com"]
 expected_ports = []
 
 # The security service's night (UTC, HH:MM): scan, backup, release check, patch run.
-security_nightly_utc = "01:30"
+security_nightly_utc = "03:30"
 # Roll out rebuilt images at night (false: scan and back up only; patch from the Security page).
 security_auto_patch = true
 # Daily database dumps kept in /srv/city/backups (1 to 365).
@@ -51,14 +51,14 @@ public_url = ""                  # for example "https://example.com/city/"
 tests_enabled = true
 tester_health_minutes = 15
 tester_website_hours = 6
-tester_passive_utc = "06:00"     # ZAP baseline of the live site, daily
+tester_passive_utc = "08:00"     # ZAP baseline of the live site, daily
 # Weekly tests (UTC): attack scan, crash drills, restore test, code review;
-# the defaults avoid the security night and the VM's 04:30 local reboot.
+# the defaults avoid the security night and the VM's 06:30 local reboot.
 tester_weekly_day = "sun"
-tester_attack_utc = "04:00"
-tester_drills_utc = "05:00"
-tester_restore_utc = "06:30"
-tester_review_utc = "07:00"
+tester_attack_utc = "06:00"
+tester_drills_utc = "07:00"
+tester_restore_utc = "08:30"
+tester_review_utc = "09:00"
 tester_drills = true
 
 # Previews: each job's site, built in a short-lived container (counts toward max_running).

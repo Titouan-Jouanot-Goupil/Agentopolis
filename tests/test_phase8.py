@@ -121,22 +121,22 @@ def test_the_tester_writes_valid_drill_worker_files():
 
 def test_schedule():
     s = Settings(public_url="https://example.com/city/")
-    sunday = datetime(2026, 12, 6, 5, 10, tzinfo=UTC)               # a Sunday
+    sunday = datetime(2026, 12, 6, 7, 10, tzinfo=UTC)               # a Sunday
     assert service.due("health", sunday, s, None, {})
     assert not service.due("health", sunday, s, sunday - timedelta(minutes=5), {})
     assert service.due("health", sunday, s, sunday - timedelta(minutes=16), {})
     assert service.due("website", sunday, s, sunday - timedelta(hours=7), {})
     assert not service.due("website", sunday, s, sunday - timedelta(hours=5), {})
-    assert service.due("drills", sunday, s, None, {})                 # 05:00 Sunday, within its window
+    assert service.due("drills", sunday, s, None, {})                 # 07:00 Sunday, within its window
     assert not service.due("drills", sunday, s, None, {"drills": "2026-12-06"})      # done today
     assert not service.due("drills", sunday + timedelta(days=1), s, None, {})        # Monday
-    assert not service.due("drills", sunday.replace(hour=8, minute=30), s, None, {})  # window over
+    assert not service.due("drills", sunday.replace(hour=10, minute=30), s, None, {})  # window over
     assert not service.due("drills", sunday, Settings(tester_drills=False), None, {})
-    assert service.due("attack", sunday.replace(hour=4, minute=1), s, None, {})
-    assert service.due("passive", datetime(2026, 12, 8, 6, 5, tzinfo=UTC), s, None, {})   # daily
-    assert not service.due("passive", datetime(2026, 12, 8, 6, 5, tzinfo=UTC), Settings(), None, {})  # no url
+    assert service.due("attack", sunday.replace(hour=6, minute=1), s, None, {})
+    assert service.due("passive", datetime(2026, 12, 8, 8, 5, tzinfo=UTC), s, None, {})   # daily
+    assert not service.due("passive", datetime(2026, 12, 8, 8, 5, tzinfo=UTC), Settings(), None, {})  # no url
     assert "off" in service.schedule_text("passive", Settings())
-    assert service.schedule_text("drills", s) == "Sundays at 05:00 UTC"
+    assert service.schedule_text("drills", s) == "Sundays at 07:00 UTC"
 
 
 def test_settings_validate_the_tester_keys():
