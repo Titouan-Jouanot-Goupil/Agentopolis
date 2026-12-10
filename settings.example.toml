@@ -48,6 +48,10 @@ security_keep_monthly_backups = 1
 # Postpone a rollout whose pre-flight report could not be pushed to the status repo
 # (a run that carries a Critical fix goes on anyway).
 security_require_report = true
+# The public repository to check for city releases; empty disables the check.
+city_update_repo = ""
+# notify: show releases after their 7-day cool-down; auto is reserved for a later update mode.
+city_update_mode = "notify"
 
 # The tester. public_url is the city's address on the internet, checked from
 # outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.

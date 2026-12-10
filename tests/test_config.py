@@ -8,6 +8,8 @@ def test_defaults_without_file(tmp_path):
     assert s.base_path == "/city"
     assert s.port == 3032
     assert s.allow_paid_workers is False
+    assert s.city_update_repo == ""
+    assert s.city_update_mode == "notify"
 
 
 def test_file_and_overrides(tmp_path):
@@ -33,6 +35,18 @@ def test_bad_base_path(raw):
 def test_bad_port():
     with pytest.raises(ConfigError):
         Settings(port=0)
+
+
+@pytest.mark.parametrize("mode", ["", "automatic", "AUTO"])
+def test_bad_city_update_mode(mode):
+    with pytest.raises(ConfigError, match="city_update_mode"):
+        Settings(city_update_mode=mode)
+
+
+@pytest.mark.parametrize("repo", ["owner", "owner/repo/extra", "https://example.test/repo", "/repo", "owner/"])
+def test_bad_city_update_repo(repo):
+    with pytest.raises(ConfigError, match="city_update_repo"):
+        Settings(city_update_repo=repo)
 
 
 def test_secrets(tmp_path, monkeypatch):

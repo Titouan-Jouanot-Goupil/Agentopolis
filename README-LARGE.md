@@ -235,6 +235,8 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `security_keep_weekly_backups` | 2 | Weekly dumps kept (0 to 52) |
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
+| `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` is accepted but does not apply updates yet |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
