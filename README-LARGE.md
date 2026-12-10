@@ -502,6 +502,7 @@ How the terminal reaches you:
 - After `exit` in the shell that follows Claude Code, the next visit starts a new session.
 - **After a restart** (a reboot, a new image), the first session runs `claude --continue`, which reopens the last conversation in `/srv/city/projects` (when there is one; otherwise a new one starts). `/clear` starts a new conversation.
 - **Text size:** small, medium or large at the top of the page (`/city/planner?text=small`). Phones get small by default, for a few more columns. ttyd reads its `fontSize` from its own URL, so no script is involved. "Own tab" opens the terminal alone, which on a phone gives it the whole screen.
+- **On-screen keys:** the row under the terminal sends Esc, Tab, arrows, Ctrl-C and Enter, so you can leave `/usage` on a phone.
 - The website logs every terminal opened, refused (with the reason: wrong origin, no session) or closed (by the browser, by ttyd, or because the session ended), in `docker compose logs web`.
 
 ### The planner changes the city
