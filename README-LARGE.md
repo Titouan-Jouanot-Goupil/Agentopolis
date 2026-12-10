@@ -134,6 +134,8 @@ Files written by containers belong to user 10001 inside, which is a subordinate 
 
 ## Starting your own city
 
+Windows 11 with WSL2: [installation guide](ops/WINDOWS.md).
+
 ### 1. Host setup (as root, once)
 
 ```bash
