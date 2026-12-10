@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-from urllib.parse import quote
+import tomllib
+from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
@@ -19,6 +21,10 @@ from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, CO
                                 render_worker_file, save_worker_file, set_enabled, worker_path)
 
 router = APIRouter()
+
+PREFILL_FIELDS = frozenset({"slug", "name", "adapter", "capabilities", "max_running", "enabled", "cost_class",
+                            "cost_note", "i_accept_charges", "monthly_cap_eur", "model_name", "model_endpoint",
+                            "model_edit_format", "network", "job_minutes", "codex_sandbox"})
 
 RESERVED = {"new", "cards", "preview"}        # /workers/<these> are pages, not workers
 
@@ -40,6 +46,57 @@ def _dir(request: Request) -> str:
 
 def sha(text: str | None) -> str:
     return hashlib.sha256((text or "").encode()).hexdigest()
+
+
+def load_proposals() -> list[dict]:
+    """Load the hand-maintained worker suggestions shipped with the city."""
+    path = Path(__file__).resolve().parents[2] / "workers" / "proposals.toml"
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    proposals = data.get("proposal", [])
+    if not isinstance(proposals, list):
+        raise ValueError("proposals.toml must contain [[proposal]] entries")
+    for proposal in proposals:
+        required = ("name", "adapter", "model", "tier", "limits", "how_to_add", "source_url", "paid", "prefill")
+        if any(key not in proposal for key in required) or any(
+                not proposal[key] for key in required if key not in ("paid", "prefill")):
+            raise ValueError("each proposal needs all documented fields")
+        if proposal["adapter"] not in ADAPTER_SPECS:
+            raise ValueError(f"unknown proposal adapter: {proposal['adapter']}")
+        if not isinstance(proposal["paid"], bool) or not isinstance(proposal["prefill"], dict):
+            raise ValueError("proposal paid must be boolean and prefill must be a table")
+        if set(proposal["prefill"]) - PREFILL_FIELDS:
+            raise ValueError("proposal prefill contains an unknown form field")
+    return proposals
+
+
+def new_worker_values(params) -> dict:
+    """Apply only known form query parameters to the new worker defaults."""
+    v = dict(DEFAULTS)
+    for key in PREFILL_FIELDS:
+        values = params.getlist(key)
+        if not values:
+            continue
+        v[key] = values if key == "capabilities" else values[-1]
+    v["capabilities"] = [c for c in (v["capabilities"] if isinstance(v["capabilities"], list)
+                                      else str(v["capabilities"]).split(",")) if c in CAPABILITIES]
+    if v["adapter"] not in ADAPTER_SPECS:
+        v["adapter"] = DEFAULTS["adapter"]
+    if v["cost_class"] not in COST_CLASSES:
+        v["cost_class"] = DEFAULTS["cost_class"]
+    if v["network"] not in NETWORKS + ("",):
+        v["network"] = DEFAULTS["network"]
+    for key in ("max_running", "job_minutes"):
+        try:
+            v[key] = int(v[key])
+        except (TypeError, ValueError):
+            v[key] = DEFAULTS[key]
+    v["enabled"] = v["enabled"] in (True, "yes")
+    v["i_accept_charges"] = v["i_accept_charges"] in (True, "yes")
+    if v["adapter"] == "codex" and not params.getlist("name"):
+        v.update(capabilities=["code", "cheap"], model_name="", model_endpoint="", model_edit_format="",
+                 job_minutes=60, cost_note="Free ChatGPT plan, Codex limits")
+    return v
 
 
 async def paid_state(request: Request) -> dict:
@@ -129,9 +186,13 @@ async def check_values(request: Request, form) -> dict:
 @router.get("/workers", response_class=HTMLResponse)
 async def workers(request: Request) -> Response:
     session = await admin(request)
+    tab = request.query_params.get("tab")
+    proposals = [p for p in load_proposals()
+                 if not p["paid"] or request.app.state.settings.allow_paid_workers] if tab == "proposals" else []
     return render(request, "workers.html", session, workers=await _records(request).workers_list(),
                   paid=await paid_state(request), error=request.query_params.get("error"),
-                  note=request.query_params.get("note"))
+                  note=request.query_params.get("note"), tab=tab, proposals=proposals,
+                  proposal_url=lambda p: request.app.state.settings.base_path + "/workers/new?" + urlencode(p["prefill"], doseq=True))
 
 
 @router.get("/workers/cards", response_class=HTMLResponse)
@@ -144,10 +205,7 @@ async def worker_cards(request: Request) -> Response:
 @router.get("/workers/new", response_class=HTMLResponse)
 async def worker_new(request: Request) -> Response:
     session = await admin(request)
-    v = dict(DEFAULTS)
-    if request.query_params.get("adapter") == "codex":
-        v.update(adapter="codex", capabilities=["code", "cheap"], model_name="", model_endpoint="",
-                 model_edit_format="", job_minutes=60, cost_note="Free ChatGPT plan, Codex limits")
+    v = new_worker_values(request.query_params)
     return render(request, "worker_new.html", session, v=v, adapters=ADAPTER_SPECS, capabilities=CAPABILITIES,
                   networks=NETWORKS, sandboxes=CODEX_SANDBOXES, problems=[], paid=await paid_state(request))
 

@@ -7,6 +7,7 @@ has a safe default, so the city starts with no settings file at all.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +51,8 @@ class Settings:
     secrets_dir: str = DEFAULT_SECRETS_DIR
     # Phase 2: where projects and worker files live, and how job containers run.
     projects_dir: str = "/srv/city/projects"
+    jobs_cleanup_days: int = 30
+    jobs_archive_days: int = 90
     workers_dir: str = "/srv/city/workers"
     compose_project: str = "city"           # prefix of the Docker networks: city_egress, city_models
     git_image: str = "city-app:latest"      # image of the short-lived git containers
@@ -59,24 +62,26 @@ class Settings:
     # Phase 4: the planner's ttyd socket, in the volume shared by planner and web.
     planner_socket: str = "/run/planner/ttyd.sock"
     # Phase 7: the security service's night (UTC), and what it may do alone.
-    security_nightly_utc: str = "01:30"     # scan, backup, release check, then a patch run
+    security_nightly_utc: str = "03:30"     # scan, backup, release check, then a patch run
     security_auto_patch: bool = True         # roll out rebuilt images at night
     security_keep_backups: int = 3
     security_keep_weekly_backups: int = 2
     security_keep_monthly_backups: int = 1
     security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
+    city_update_repo: str = ""
+    city_update_mode: str = "notify"
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
     public_url: str = ""
     tests_enabled: bool = True               # false: no scheduled test (buttons still work)
     tester_health_minutes: int = 15
     tester_website_hours: int = 6
-    tester_passive_utc: str = "06:00"        # ZAP baseline of the live site, daily
+    tester_passive_utc: str = "08:00"        # ZAP baseline of the live site, daily
     tester_weekly_day: str = "sun"           # attack scan, crash drills, restore test, code review
-    tester_attack_utc: str = "04:00"
-    tester_drills_utc: str = "05:00"
-    tester_restore_utc: str = "06:30"
-    tester_review_utc: str = "07:00"
+    tester_attack_utc: str = "06:00"
+    tester_drills_utc: str = "07:00"
+    tester_restore_utc: str = "08:30"
+    tester_review_utc: str = "09:00"
     tester_drills: bool = True               # the weekly crash drills (they also stop after a failed recovery)
     # Phase 9: previews of each job's version of a site, built in short-lived containers.
     previews_dir: str = "/srv/city/previews"
@@ -111,7 +116,14 @@ class Settings:
             raise ConfigError(f"invalid port: {self.port}")
         if not 0 <= int(self.max_running) <= 32:
             raise ConfigError(f"invalid max_running: {self.max_running}")
+        for key, low, high in (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650)):
+            if not low <= int(getattr(self, key)) <= high:
+                raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        if self.city_update_mode not in ("notify", "auto"):
+            raise ConfigError("invalid city_update_mode (notify or auto): " + repr(self.city_update_mode))
+        if self.city_update_repo != "" and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.city_update_repo):
+            raise ConfigError("invalid city_update_repo (owner/repo): " + repr(self.city_update_repo))
         hh, _, mm = str(self.security_nightly_utc).partition(":")
         if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
             raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")

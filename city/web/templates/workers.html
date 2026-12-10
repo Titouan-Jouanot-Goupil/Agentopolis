@@ -3,6 +3,27 @@
 {% block content %}
 {% from "partials/help.html" import help %}
 <h1>Workers {{ help("workers") }}</h1>
+<nav class="tabs" aria-label="Workers sections">
+  <a href="{{ base_path }}/workers"{% if tab != 'proposals' %} aria-current="page"{% endif %}>Workers</a>
+  <a href="{{ base_path }}/workers?tab=proposals"{% if tab == 'proposals' %} aria-current="page"{% endif %}>Proposals</a>
+</nav>
+{% if tab == 'proposals' %}
+<p>Free worker setups documented by their maintainers. Limits can change; check each source before relying on them.</p>
+{% for p in proposals %}
+<section class="panel">
+  <h2>{{ p.name }}</h2>
+  <dl>
+    <dt>Adapter</dt><dd>{{ p.adapter }}</dd>
+    <dt>Model</dt><dd>{{ p.model }}</dd>
+    <dt>Tier/login</dt><dd>{{ p.tier }}</dd>
+    <dt>Limits</dt><dd>{{ p.limits }}</dd>
+    <dt>How to add</dt><dd>{{ p.how_to_add }}</dd>
+    <dt>Source</dt><dd><a href="{{ p.source_url }}">{{ p.source_url }}</a></dd>
+  </dl>
+  <a class="button" href="{{ proposal_url(p) }}">Add</a>
+</section>
+{% else %}<p>No proposals are available.</p>{% endfor %}
+{% else %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 <p class="muted">One TOML file per worker in <code>/srv/city/workers/</code>. Adding, editing or deleting a file, here or by hand, takes effect within seconds, with no restart.
@@ -21,4 +42,5 @@
   </div>
   <p class="muted small">Aider: the local model, or a free API tier. Codex: the Codex CLI signed in with a free ChatGPT account. Worker images are built with <code>docker compose --profile workers build</code>.</p>
 </section>
+{% endif %}
 {% endblock %}
