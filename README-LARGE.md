@@ -224,7 +224,9 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
 | `security_nightly_utc` | `"01:30"` | When the nightly starts (UTC): scan, backup, release check, patch run. A night missed by more than 3 hours (VM off) waits for the next one |
 | `security_auto_patch` | true | false: the nightly only scans, backs up and checks releases; patch from the Security page |
-| `security_keep_backups` | 14 | Dumps kept in `/srv/city/backups` (1 to 365) |
+| `security_keep_backups` | 3 | Daily dumps kept in `/srv/city/backups` (1 to 365) |
+| `security_keep_weekly_backups` | 2 | Weekly dumps kept (0 to 52) |
+| `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
@@ -379,7 +381,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
    - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
    - **waits for pip**: a library bundled in pip;
    - **patched**: gone since the last scan.
-2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`, the last `security_keep_backups` kept.
+2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`; keep the newest dump of each of the last `security_keep_backups` days, then `security_keep_weekly_backups` older ISO weeks and `security_keep_monthly_backups` older calendar months.
 3. **Release check.** The newest release of each pinned tool (Claude Code, Codex CLI, Aider, ttyd, Ollama, Trivy, Compose, Buildx, ZAP, Nuclei) and of the Docker daemon, and when its 7-day cool-down ends. This only notifies: the city never edits its own repo. Bump the pin in a Claude Code session, then build.
 4. **Patch run** (unless `security_auto_patch = false`):
    1. An image is rebuilt when its base image has a newer build (its layers no longer start with the base's), when it has an open finding with a fixed version, or when forced.

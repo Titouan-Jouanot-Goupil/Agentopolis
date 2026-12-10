@@ -134,8 +134,9 @@ class SecurityService:
         return result
 
     async def backup(self):
-        return await backups.backup(self.docker, self.records, keep=self.settings.security_keep_backups,
-                                    log=log.info)
+        return await backups.backup(self.docker, self.records, daily=self.settings.security_keep_backups,
+                                    weekly=self.settings.security_keep_weekly_backups,
+                                    monthly=self.settings.security_keep_monthly_backups, log=log.info)
 
     async def check_releases(self) -> list[dict]:
         images = await scan.city_images()

@@ -61,7 +61,9 @@ class Settings:
     # Phase 7: the security service's night (UTC), and what it may do alone.
     security_nightly_utc: str = "01:30"     # scan, backup, release check, then a patch run
     security_auto_patch: bool = True         # roll out rebuilt images at night
-    security_keep_backups: int = 14
+    security_keep_backups: int = 3
+    security_keep_weekly_backups: int = 2
+    security_keep_monthly_backups: int = 1
     security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
@@ -110,6 +112,10 @@ class Settings:
             raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")
         if not 1 <= int(self.security_keep_backups) <= 365:
             raise ConfigError(f"invalid security_keep_backups: {self.security_keep_backups}")
+        if not 0 <= int(self.security_keep_weekly_backups) <= 52:
+            raise ConfigError(f"invalid security_keep_weekly_backups: {self.security_keep_weekly_backups}")
+        if not 0 <= int(self.security_keep_monthly_backups) <= 24:
+            raise ConfigError(f"invalid security_keep_monthly_backups: {self.security_keep_monthly_backups}")
         for key in ("tester_passive_utc", "tester_attack_utc", "tester_drills_utc", "tester_restore_utc",
                     "tester_review_utc"):
             hh, _, mm = str(getattr(self, key)).partition(":")
