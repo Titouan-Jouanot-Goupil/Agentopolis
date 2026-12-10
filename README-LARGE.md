@@ -64,7 +64,7 @@ city/
   version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
+  dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
@@ -212,7 +212,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `session_idle_hours` | 12 | Sessions end after this long without activity |
 | `login_max_failures` | 5 | Wrong passwords before the account and the IP are locked |
 | `login_lock_minutes` | 15 | Lock duration |
-| `allow_paid_workers` | false | First lock of Paid workers: true **and** PAID typed on the Settings page; false also clears that confirmation |
+| `allow_paid_workers` | false | First lock of Paid workers: true **and** PAID typed on the Settings page; false also clears that confirmation. The dispatcher watches settings.toml for changes and highlights this key on Security |
 | `max_running` | 4 | Job containers running at once, all workers together (0 to 32) |
 | `job_memory_mb` | 1200 | Memory cap of each job container (no swap) |
 | `memory_reserve_mb` | 500 | A job starts only if `job_memory_mb + memory_reserve_mb` MB are available on the VM |
@@ -398,7 +398,8 @@ During a run the service probes the website every second and writes any outage i
 - the VM's kernel, unattended upgrades and pending reboot;
 - patch runs, each with its own page and log;
 - backups;
-- the releases of the pinned tools and their cool-down.
+- the releases of the pinned tools and their cool-down;
+- settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `api_key`, `apikey`, `provider` or `cost` show old and new values and are marked as alerts. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
 

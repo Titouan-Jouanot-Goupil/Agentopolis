@@ -8,6 +8,25 @@
 {% include "partials/security_live.html" %}
 </div>
 
+<section class="panel" id="settings-changes">
+  <h2>settings.toml changes</h2>
+  {% if v.settings_changes %}
+  <ol>
+    {% for change in v.settings_changes %}
+    <li{% if change.alert %} class="error"{% endif %}>
+      <time>{{ change.at }}</time>
+      {% if change.error %}<strong>{{ change.error }}</strong>{% endif %}
+      {% if change.changed_keys %}<span> · {{ change.changed_keys | join(", ") }}</span>{% endif %}
+      {% for key, values in (change.values or {}).items() %}
+      <div><code>{{ key }}</code>: <code>{{ values.old | tojson }}</code> → <code>{{ values.new | tojson }}</code></div>
+      {% endfor %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}<p class="muted">No settings.toml changes recorded.</p>{% endif %}
+  <p class="muted small">The dispatcher checks at startup and once a minute. Changes are reported here; settings take effect when the relevant service is recreated. Values are hidden except for paid, API key, provider and cost settings.</p>
+</section>
+
 {% include "partials/security_tests.html" %}
 
 <section class="panel">
