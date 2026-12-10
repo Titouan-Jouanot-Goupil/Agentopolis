@@ -81,7 +81,8 @@ Follow the city's rules (/etc/claude-code/CLAUDE.md) and the notes in /srv/city/
 
 For each issue, then stop:
 1. Is it already done? Look in the project's code and git log. If so, write "#N can be closed: <why>" under
-   "## For the admin" in /srv/city/projects/CLAUDE.md, and file nothing.
+   "## For the admin" in /srv/city/projects/CLAUDE.md (in the item that lists the issues to close), and file
+   nothing.
 2. Look at list_jobs for "{project}": jobs for issue N have titles that start with "#N ". Never file the same
    work twice. An edited issue may need one more job, or nothing.
 3. A small, clear issue: file its jobs with add_jobs in "{project}", in one batch, each title starting with "#N ".
@@ -99,6 +100,14 @@ yourself. Be brief: this run uses the admin's Pro limits.
 {issues}
 """
 MAX_ISSUE_BODY = 4000
+
+FOR_ADMIN = """\
+How to write "## For the admin" in /srv/city/projects/CLAUDE.md (the website shows it on the For admins page):
+only what the admin must do. One item per action: a bold line saying what to do, one sentence saying why, then
+numbered steps with the exact links, buttons, commands and values. Add to an existing item for the same thing
+(for example one "Close the issues that are done" item with every number) and remove items that are done. Never
+history, logs, summaries or notes there: they go in the project's section. Keep it the last section of the file.
+"""
 
 
 def say(text: str) -> None:
@@ -220,7 +229,7 @@ def review(argv: list[str]) -> int:
     minutes = int(args.get("--minutes", "40")) if args.get("--minutes", "40").isdigit() else 40
     if not jobs:
         return result("failed", error="no job to review")
-    prompt = PROMPT.format(jobs=", ".join(map(str, jobs)), new=", ".join(map(str, new)) or "none")
+    prompt = PROMPT.format(jobs=", ".join(map(str, jobs)), new=", ".join(map(str, new)) or "none") + "\n" + FOR_ADMIN
     return locked_run(rid, prompt, minutes, f"jobs {jobs}")
 
 
@@ -250,7 +259,7 @@ def issues(argv: list[str]) -> int:
     numbers, text = issues_text(os.environ.get("CITY_ISSUES_JSON", ""))
     if not numbers or not repo or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", project):
         return result("failed", error="no issue, repository or project to work on")
-    prompt = ISSUES_PROMPT.format(repo=repo, project=project, issues=text)
+    prompt = ISSUES_PROMPT.format(repo=repo, project=project, issues=text) + "\n" + FOR_ADMIN
     return locked_run(rid, prompt, minutes, f"issues {numbers} of {repo}")
 
 

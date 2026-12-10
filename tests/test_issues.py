@@ -114,3 +114,26 @@ def test_an_issues_run_streams_claude_with_the_issues_prompt(tmp_path, monkeypat
     monkeypatch.setattr(review, "paid_problems", lambda: ["ANTHROPIC_API_KEY is set"])
     assert review.issues(args) == 0
     assert "refused" in json.loads(capsys.readouterr().out.split("CITY-RESULT ", 1)[1])["error"]
+
+
+def test_both_automatic_runs_get_the_for_admin_rule(tmp_path, monkeypatch, capsys):
+    """The website shows "## For the admin" as the For admins page: every run is told to keep it to actions."""
+    prompts = []
+
+    def capture(prompt):
+        prompts.append(prompt)
+        return [sys.executable, "-c", "import json; print(json.dumps({'type': 'result', 'subtype': 'success',"
+                " 'is_error': False, 'result': 'ok', 'num_turns': 1}))"]
+
+    monkeypatch.setattr(review, "claude_command", capture)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    for name, value in (("PROJECTS", tmp_path), ("LOCK", tmp_path / "lock")):
+        monkeypatch.setattr(review, name, value)
+    monkeypatch.setattr(review, "session_activity", lambda: None)
+    monkeypatch.setattr(review, "paid_problems", lambda: [])
+    assert review.review(["--id", "1", "--jobs", "5"]) == 0
+    monkeypatch.setenv("CITY_ISSUES_JSON", json.dumps([{"number": 9, "title": "t", "body": "b"}]))
+    assert review.issues(["--id", "2", "--repo", "owner/repo", "--project", "agentopolis"]) == 0
+    assert len(prompts) == 2 and all(review.FOR_ADMIN in p for p in prompts)
+    assert "only what the admin must do" in review.FOR_ADMIN and "numbered steps" in review.FOR_ADMIN
