@@ -20,6 +20,15 @@ router = APIRouter()
 
 CAPABILITIES = ("code", "cheap", "research", "long_context", "hard")
 OUTPUT_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}")
+IDEA_FOCUSES = ("new", "improve", "both")
+
+
+def validate_idea_settings(time: str, focus: str) -> None:
+    """Reject non-UTC 24-hour HH:MM times and unsupported idea focuses."""
+    if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", time):
+        raise ValueError("time must be a valid HH:MM time (UTC)")
+    if focus not in IDEA_FOCUSES:
+        raise ValueError("focus must be new, improve, or both")
 
 
 def _records(request: Request):
@@ -198,6 +207,15 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         await records.project_set_pull_requests(project_id, allow)
         await records.event(None, None, "pull_requests", {"project": project["name"], "allowed": allow,
                                                           "by": session.admin_name})
+    elif action == "ideas":
+        enabled = str(form.get("enabled", "")) == "on"
+        idea_time = str(form.get("time", ""))
+        focus = str(form.get("focus", ""))
+        try:
+            validate_idea_settings(idea_time, focus)
+        except ValueError as exc:
+            return back(str(exc))
+        await records.project_set_ideas(project_id, enabled, idea_time, focus)
     elif action == "jobs":
         return await _job_create(request, session, form, project)
     elif action == "preview":

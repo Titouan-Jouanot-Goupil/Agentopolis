@@ -88,6 +88,11 @@ class Records:
         await self._exec("UPDATE projects SET allow_pull_requests = %s, updated_at = now() WHERE id = %s",
                          (allowed, project_id))
 
+    async def project_set_ideas(self, project_id: int, enabled: bool, time: str, focus: str) -> None:
+        await self._exec(
+            "UPDATE projects SET ideas_enabled = %s, ideas_time = %s, ideas_focus = %s, updated_at = now()"
+            " WHERE id = %s", (enabled, time, focus, project_id))
+
     async def credential_users(self) -> dict[str, list[str]]:
         """{credential name: [project names]}"""
         rows = await self._all("SELECT name, credential FROM projects WHERE credential IS NOT NULL ORDER BY name")
