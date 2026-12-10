@@ -63,7 +63,7 @@ def test_remove_job_files_and_only_merged_matching_branches(tmp_path):
     for folder in (root / "demo" / "logs" / "12", root / "demo" / "work" / "12"):
         folder.mkdir(parents=True)
         (folder / "data").write_text("x")
-    removed = remove_job_files(root, job(12, branch="job/12-merged"))
+    removed = remove_job_files(root, job(12, branch="job/12-merged", default_branch="main"))
     assert not (root / "demo" / "logs" / "12").exists()
     assert not (root / "demo" / "work" / "12").exists()
     branches = git(repo, "branch", "--list").stdout

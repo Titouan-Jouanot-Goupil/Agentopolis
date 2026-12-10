@@ -95,11 +95,18 @@ def remove_job_files(root: Path, job: dict) -> list[str]:
             removed.append(str(folder))
     repo = _under(root, project_root / "repo")
     if repo.is_dir() and (repo / ".git").exists():
+        default_branch = job.get("default_branch")
+        if not default_branch:
+            return removed
         names = subprocess.run(["git", "-C", str(repo), "branch", "--list", f"job/{job['id']}-*"],
                                check=True, capture_output=True, text=True).stdout.splitlines()
         for raw in names:
             branch = raw.strip().lstrip("* ")
-            if branch.startswith(f"job/{job['id']}-"):
+            if not branch.startswith(f"job/{job['id']}-"):
+                continue
+            merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", branch,
+                                     default_branch], capture_output=True)
+            if merged.returncode == 0:
                 proc = subprocess.run(["git", "-C", str(repo), "branch", "-d", branch],
                                       capture_output=True, text=True)
                 if proc.returncode == 0:

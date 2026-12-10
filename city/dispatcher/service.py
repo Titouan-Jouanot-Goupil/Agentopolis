@@ -964,6 +964,8 @@ class Dispatcher:
             if current.get("status") not in job_cleanup.DONE:
                 continue
             try:
+                project = await self.records.project_get(current["project_id"])
+                current["default_branch"] = (project or {}).get("default_branch")
                 await asyncio.to_thread(job_cleanup.append_archive, root, current)
                 files = await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
                 if await self.records.job_delete(current["id"]):
