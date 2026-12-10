@@ -126,6 +126,28 @@ def test_city_health_db_down(store):
     assert r.json()["db"] == "down"
 
 
+def test_city_health_records_down_is_503_not_500(store):
+    from fastapi.testclient import TestClient
+
+    from city.config import Settings
+    from city.web.app import create_app
+
+    from .conftest import SESSION_KEY
+
+    class DownRecords:
+        async def live_get(self):
+            raise ConnectionError("db down")
+
+        async def job_counts(self):
+            raise ConnectionError("db down")
+
+    app = create_app(Settings(), store, SESSION_KEY, records=DownRecords())
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+        r = c.get("/city/health/city")
+    assert r.status_code == 503
+    assert r.json()["db"] == "down" and r.json()["dispatcher"]["status"] == "missing"
+
+
 def test_security_headers_everywhere(client):
     for path in ["/city/", "/city/health", "/nope"]:
         h = client.get(path).headers
