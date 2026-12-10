@@ -190,6 +190,10 @@ services:
       XDG_RUNTIME_DIR: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}"
     volumes:
       - *settings-mount
+      # The security service archives worker configuration files.
+      - {type: bind, source: /srv/city/workers, target: /srv/city/workers, read_only: true, bind: {create_host_path: false}}
+      # Only /srv/city/projects/CLAUDE.md is read for the files archive.
+      - {type: bind, source: /srv/city/projects, target: /srv/city/projects, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
       - {type: bind, source: /srv/city/app, target: /srv/city/app, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/security, target: /srv/city/security, bind: {create_host_path: false}}
