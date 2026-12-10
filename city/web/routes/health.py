@@ -26,7 +26,11 @@ async def city_health(request: Request) -> JSONResponse:
         db_status = "down"
 
     records = request.app.state.records
-    snapshot = await records.live_get()
+    try:
+        snapshot = await records.live_get()
+        jobs = await records.job_counts()
+    except Exception:  # noqa: BLE001 - records live in the db: report it, never a 500
+        db_status, snapshot, jobs = "down", None, {}
     age = None
     dispatcher = "missing"
     if snapshot:
@@ -50,7 +54,7 @@ async def city_health(request: Request) -> JSONResponse:
         "db": db_status,
         "dispatcher": {"status": dispatcher, "age_s": age},
         "services": services,
-        "jobs": await records.job_counts(),
+        "jobs": jobs,
     }
     status_code = 200 if body["status"] == "ok" else 503
     return JSONResponse(body, status_code=status_code, headers={"cache-control": "no-store"})
