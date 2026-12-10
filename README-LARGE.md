@@ -21,6 +21,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.7 | The planner has full access to the city (its code, settings, workers and rootless Docker): it changes, tests, deploys (through the security service's patch run) and pushes the city, which stays isolated from the rest of the VM; automatic reviews run in a container of their own with the projects only | Built |
 | 9.8 | [CONTRIBUTING.md](CONTRIBUTING.md): how to understand, change and document the city; `tests/test_docs.py` fails when the docs miss a setting, a planner tool or a service, or a link between them breaks | Built |
 | 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
+| 9.10 | Usage page: worker token usage by day and period, planner automatic runs | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -63,7 +64,7 @@ city/
   records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
   version.py            the city's version: package version and the image's commit
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,security,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
