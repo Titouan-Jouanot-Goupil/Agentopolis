@@ -17,6 +17,11 @@ allow_paid_workers = false
 # Upper bound of job containers running at once.
 max_running = 4
 
+# Delete finished jobs after this many days (0 disables job cleanup).
+jobs_cleanup_days = 30
+# Keep job archive lines for this many days.
+jobs_archive_days = 90
+
 # Memory cap of each job container, and what must stay free after it: a job
 # starts only when the VM has job_memory_mb + memory_reserve_mb available.
 job_memory_mb = 1200

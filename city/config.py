@@ -50,6 +50,8 @@ class Settings:
     secrets_dir: str = DEFAULT_SECRETS_DIR
     # Phase 2: where projects and worker files live, and how job containers run.
     projects_dir: str = "/srv/city/projects"
+    jobs_cleanup_days: int = 30
+    jobs_archive_days: int = 90
     workers_dir: str = "/srv/city/workers"
     compose_project: str = "city"           # prefix of the Docker networks: city_egress, city_models
     git_image: str = "city-app:latest"      # image of the short-lived git containers
@@ -106,6 +108,9 @@ class Settings:
             raise ConfigError(f"invalid port: {self.port}")
         if not 0 <= int(self.max_running) <= 32:
             raise ConfigError(f"invalid max_running: {self.max_running}")
+        for key, low, high in (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650)):
+            if not low <= int(getattr(self, key)) <= high:
+                raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
         hh, _, mm = str(self.security_nightly_utc).partition(":")
         if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
