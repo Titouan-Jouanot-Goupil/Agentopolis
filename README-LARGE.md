@@ -629,6 +629,7 @@ docker compose exec web city admin delete <name> [--yes]
 ## Status reporter
 
 `ops/status.py` pushes reports to a private repo, one per city, readable only by its owner.
+Each service's log text is capped at 8,000 bytes and each report at 200,000 bytes; report files older than 90 days are pruned. Git history still retains old reports, so start a fresh status repo to reset that history.
 
 ```bash
 ./ops/status.py init <git-url>     # deploy key in /srv/city/secrets, clone in /srv/city/status
