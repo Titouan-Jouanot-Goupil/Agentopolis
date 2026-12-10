@@ -314,6 +314,7 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
   #help-btn-security { anchor-name: --help-security; } #help-security { position-anchor: --help-security; }
   #help-btn-status { anchor-name: --help-status; } #help-status { position-anchor: --help-status; }
   #help-btn-settings { anchor-name: --help-settings; } #help-settings { position-anchor: --help-settings; }
+  #help-btn-for-admins { anchor-name: --help-for-admins; } #help-for-admins { position-anchor: --help-for-admins; }
   #help-btn-paid { anchor-name: --help-paid; } #help-paid { position-anchor: --help-paid; }
   #help-btn-git-credentials { anchor-name: --help-git-credentials; } #help-git-credentials { position-anchor: --help-git-credentials; }
 }
