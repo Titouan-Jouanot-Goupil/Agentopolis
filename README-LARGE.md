@@ -74,7 +74,7 @@ city/
   issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
+  dispatcher/           service.py (the loop), ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
   workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
@@ -291,7 +291,7 @@ Projects page (`/city/projects`):
 - Every project starts **paused**: press **Start** when jobs may run. **Pause** stops new claims, **Archive** hides it, **Delete** (type its name) removes its rows and its folder.
 - From the command line: `docker compose exec web city project clone <url> [--name N] [--branch B]`, `city project new <name>`, `city project list`.
 
-- **Daily ideas:** on a project's page, enable suggestions, choose a UTC time (`HH:MM`) and focus (new feature, improve existing, or both). Off by default. A free worker's suggestion is a report for the admin; it never becomes work unless the admin accepts it. The next step adds the report and accept flow.
+- **Daily ideas:** on a project's page, enable suggestions, choose a UTC time (`HH:MM`) and focus (new feature, improve existing, or both). Off by default. At that time the dispatcher files one report-only idea job per UTC day for that project. It needs a `cheap` capable worker, lists the previous 30 idea titles and open job titles to avoid repeats, and asks the worker to make no file changes or commit. The suggestion is a report for the admin; it never becomes work unless the admin accepts it. The report and accept flow are not built yet.
 
 Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Accept** (a job in review met its done criteria: jobs that depend on it can start), **Retry** (with feedback) and **Cancel** are there. Cancel works on any job not accepted yet: it stops a running one and drops one in review or failed (a duplicate, an abandoned idea). Jobs are never deleted: a cancelled job keeps its history and stays under the `cancelled` filter, and Retry brings it back. Merging an accepted branch into the project is the planner's step, in `<project>/repo`.
 

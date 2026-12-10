@@ -75,6 +75,7 @@ from city.adapters.common import code_hash, strip_ansi
 from city.config import DEFAULT_SETTINGS_PATH, Settings
 from city.dispatcher import deps
 from city.dispatcher import cleanup as job_cleanup
+from city.dispatcher.ideas import idea_due, idea_job
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
 from city.dispatcher.previews import PreviewError, build_tree, remove_preview, run_preview
@@ -293,6 +294,7 @@ class Dispatcher:
         self.deps_in_use: dict[str, int] = {}            # "<project>/<key>" -> containers mounting it
         self._deps_pruned = 0.0
         self._jobs_pruned = 0.0
+        self._ideas_checked = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
         self._issues_checked: float | None = None        # monotonic time of the last GitHub check
@@ -531,8 +533,29 @@ class Dispatcher:
         await self.start_previews()
         await self.maybe_check_issues()
         await self.maybe_review()
+        await self.file_ideas()
         await self.prune_deps()
         await self.prune_jobs()
+
+    async def file_ideas(self) -> None:
+        """File each enabled project's daily report-only idea job when due."""
+        if time.monotonic() - self._ideas_checked < 60:
+            return
+        self._ideas_checked = time.monotonic()
+        now = datetime.now(UTC)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        for project in await self.records.project_list(include_archived=False):
+            if not project.get("ideas_enabled"):
+                continue
+            previous, open_jobs = await self.records.idea_context(project["id"])
+            created_today = await self.records.idea_exists_today(project["id"], day_start, day_end)
+            if not idea_due(project, now, created_today):
+                continue
+            fields = idea_job(project, now, previous, open_jobs)
+            job_id = await self.records.idea_create_once(project["id"], fields, day_start, day_end)
+            if job_id is not None:
+                log.info("project %s: daily idea job %s filed", project["name"], job_id)
 
     def busy(self) -> int:
         """Containers that count toward max_running: jobs and preview builds."""
