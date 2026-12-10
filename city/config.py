@@ -99,6 +99,11 @@ class Settings:
     # access to the city: the planner's home volume (its Claude login), the projects and the planner token only.
     planner_image: str = "city-planner:latest"
     planner_token_file: str = "/srv/city/secrets/planner_token"    # a host path: the daemon mounts it
+    # 0.9.13: automatic issue runs. The repo owner's open GitHub issues become planner runs that file jobs.
+    issues_repo: str = ""                    # owner/name on github.com; empty: off
+    issues_project: str = ""                 # the city project the jobs go to
+    issues_check_minutes: int = 60           # how often the dispatcher asks GitHub
+    issues_per_run: int = 5                  # at most this many issues in one planner run
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -142,9 +147,15 @@ class Settings:
             raise ConfigError(f"invalid incident_minutes: {self.incident_minutes}")
         for key, low, high in (("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440),
                                ("planner_reviews_per_day", 1, 200), ("planner_idle_minutes", 0, 240),
-                               ("planner_review_timeout_minutes", 5, 180)):
+                               ("planner_review_timeout_minutes", 5, 180), ("issues_check_minutes", 15, 1440),
+                               ("issues_per_run", 1, 20)):
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
+        self.issues_repo, self.issues_project = str(self.issues_repo).strip(), str(self.issues_project).strip()
+        if self.issues_repo:
+            from city.issues import valid_repo
+            if not valid_repo(self.issues_repo):
+                raise ConfigError(f"invalid issues_repo (owner/name on github.com): {self.issues_repo!r}")
         self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
 
     def secret(self, name: str) -> str:

@@ -29,6 +29,7 @@ from city.config import Settings
 from city.store import Store
 from city.version import version_text
 from city.web import pages
+from city.web.help import HELP
 
 log = logging.getLogger("city.web")
 HERE = Path(__file__).parent
@@ -98,6 +99,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
+    templates.env.globals["help_text"] = HELP.__getitem__        # an unknown key fails loudly
     templates.env.filters["dt"] = pages.fmt_dt
     templates.env.filters["ago"] = pages.fmt_ago
     templates.env.filters["plain"] = pages.plain

@@ -342,6 +342,8 @@ Rules that save the planner's quota:
 - Let a free worker check done criteria and run tests first, so Claude reviews only what passes.
 - Never script the interactive session to run unattended. Automated Claude work goes through `claude -p` and the Agent SDK credit only.
 
+**Changed 2026-12-10 (issue #27):** the admin can ask for work by opening a GitHub issue. Every hour the city reads the open issues of the city's repository opened by its owner, and nobody else's. A planner run files jobs for clear ones and asks the admin about vague ones. The work comes back as a pull request that the admin merges, then the planner deploys it.
+
 ## The city folder
 
 The city, the planner and every worker can reach `/srv/city` and nothing else. Docker's own data lives there too, because rootless Docker keeps it in the `city` user's home.

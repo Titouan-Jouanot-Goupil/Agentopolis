@@ -11,6 +11,8 @@ import pytest
 from city.planner import __main__ as planner
 
 REPO = Path(__file__).resolve().parent.parent
+if not (REPO / "compose.yaml").is_file():   # the city-app image holds city/ and tests/ only (patch run tests)
+    pytest.skip("checks the repository checkout: compose.yaml not present", allow_module_level=True)
 COMPOSE = re.sub(r"(^|\s)#.*$", "", (REPO / "compose.yaml").read_text(), flags=re.M)     # without comments
 SOCKET = "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock"
 

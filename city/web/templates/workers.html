@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Workers · Agentopolis{% endblock %}
 {% block content %}
-<h1>Workers</h1>
+{% from "partials/help.html" import help %}
+<h1>Workers {{ help("workers") }}</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 <p class="muted">One TOML file per worker in <code>/srv/city/workers/</code>. Adding, editing or deleting a file, here or by hand, takes effect within seconds, with no restart.
