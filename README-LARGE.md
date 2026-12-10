@@ -27,6 +27,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
 | 9.14 | The first work from issue runs, merged from GitHub (PR #33): status report caps and 90-day pruning (#2), `GET /city/health/city` (#12), the city's own share of CPU, memory and disk on the Status page (#14), a watch on `settings.toml` (#15), running deployments in the banner (#19), backup rotation (#23, #24), on-screen keys under the planner terminal (#29) | Built |
 | 9.15 | Work from the issue runs merged in the agentopolis project: the Usage page (#13), cleanup of old finished jobs (#6), Security page rows on phones (#22), the ideas settings (#25), a WSL2 guide (#30), the worker proposals tab (#32) | Built |
+| 9.16 | The signed-in For admins page: the planner's notes copied by the dispatcher from `CLAUDE.md` into the database | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -72,7 +73,7 @@ city/
   version.py            the city's version: package version and the image's commit
   issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,security,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
@@ -694,6 +695,10 @@ Each service's log text is capped at 8,000 bytes and each report at 200,000 byte
 - `./ops/status.py install-user-units` (as `city`, no root): the user unit `city-status-requests.path` runs `status.py serve` whenever the security service drops a request in `/srv/city/status/requests/` (pre-flight, result, incident, rollback, VM snapshot). It writes the report, pushes it, and leaves a `.result` file that the service reads. Requests are never committed.
 - `./ops/status.py vm-snapshot`: the VM's package list for the security scan. The boot report and the heartbeat also take one.
 
+## The For admins page
+
+The signed-in `/city/for-admins` page shows the planner's notes under `## For the admin` in `/srv/city/projects/CLAUDE.md`. The dispatcher reads that file and copies the section into `city_state`; the web container reads only the database and never reads or mounts the projects folder. The copy is refreshed when the section changes, with the dispatcher checking every minute.
+
 ## Testing
 
 ```bash
@@ -734,6 +739,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_city_access.py` (0.9.7): every mount stays inside `/srv/city`, nothing runs privileged and only `web` publishes a port, the planner gets the city and its Docker, its rules and settings follow, the Docker CLI pins match the security image, git and ssh are set up for the city.
 - `test_issues.py` and `test_issues_pg.py` (0.9.13): only the owner's issues, never pull requests; paging; repository names; the settings; the issues prompt; with PostgreSQL, issues saved, edited and closed, the check's hardened container, an issues run with at most `issues_per_run` issues, job reviews first, and only a finished run taking its issues.
 - `test_help.py` (0.9.10): every "?" a template shows has a text and every text is shown, the popover has no script and escapes its text, an unknown key fails, and each page shows its help.
+- `test_admin_notes.py` and `test_admin_notes_pg.py` (0.9.16): section extraction and safe formatting; with PostgreSQL, sign-in, escaped notes, links and navigation, plus the dispatcher copy.
 - `test_docs.py`: the docs keep up with the code: every setting in the Configuration table, only real keys in `settings.example.toml`, every planner tool in both tool lists, every compose service in this file, working links between the docs.
 - `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
 

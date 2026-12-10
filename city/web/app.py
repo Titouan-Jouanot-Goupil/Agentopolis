@@ -106,7 +106,7 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import api, city, health, jobs, login, planner, projects, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import admin_notes, api, city, health, jobs, login, planner, projects, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(health.router)
     inner.include_router(login.router)
@@ -118,6 +118,7 @@ def create_app(
         inner.include_router(planner.router)
         inner.include_router(status.router)
         inner.include_router(usage.router)
+        inner.include_router(admin_notes.router)
         inner.include_router(security.router)
         inner.include_router(api.router)
         inner.include_router(city.router)
