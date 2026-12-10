@@ -71,13 +71,14 @@ from pathlib import Path
 import httpx
 
 from city.adapters.common import code_hash, strip_ansi
-from city.config import Settings
+from city.config import DEFAULT_SETTINGS_PATH, Settings
 from city.dispatcher import deps
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
 from city.dispatcher.previews import PreviewError, build_tree, remove_preview, run_preview
 from city.dispatcher.quota import SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
+from city.dispatcher.settings_watch import settings_diff
 from city.projects import credentials
 from city.records import CHANNEL, Records
 from city.workers.files import cap_status, file_status, scan
@@ -91,6 +92,7 @@ TICK = 5.0
 MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900}
 REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
+SETTINGS_WATCH_SECONDS = 60                     # settings.toml is reported, never reloaded
 DEPS_PRUNE_SECONDS = 3600
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
@@ -288,6 +290,7 @@ class Dispatcher:
         self._deps_pruned = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
+        self.settings_path = os.environ.get("CITY_SETTINGS", DEFAULT_SETTINGS_PATH)
 
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
@@ -330,6 +333,7 @@ class Dispatcher:
     async def run(self, stop: asyncio.Event) -> None:
         self.projects_root.mkdir(mode=0o770, exist_ok=True)
         await self.recover()
+        settings_watcher = asyncio.create_task(self.watch_settings())
         listener = asyncio.create_task(self.listen()) if self.dsn else None
         sampler = asyncio.create_task(self.sample_stats()) if self.docker is not None else None
         live = asyncio.create_task(self.sample_live()) if self.docker is not None else None
@@ -353,7 +357,7 @@ class Dispatcher:
             # still open. A cancelled job stays claimed: recover() at the next start
             # returns it to ready. Docker gives the container 10 s before SIGKILL.
             self.stopping = True
-            for t in (listener, sampler, live):
+            for t in (listener, sampler, live, settings_watcher):
                 if t:
                     t.cancel()
             running = (list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
@@ -362,6 +366,35 @@ class Dispatcher:
                 t.cancel()
             if running:
                 await asyncio.wait(running, timeout=SHUTDOWN_SECONDS)
+
+    async def watch_settings(self) -> None:
+        """Record settings.toml changes for review; settings remain loaded at startup."""
+        while True:
+            try:
+                previous = await self.records.state_get("settings_watch")
+                previous = {k: v for k, v in (previous or {}).items() if k != "at"}
+                try:
+                    content = Path(self.settings_path).read_bytes()
+                except OSError:
+                    current = {**previous, "read_error": True}
+                    entry = None if previous.get("read_error") else {
+                        "at": datetime.now(UTC).isoformat(), "changed_keys": ["<read error>"], "alert": True,
+                        "error": "settings.toml could not be read"}
+                else:
+                    current, entry = settings_diff(previous or None, content)
+                if entry:
+                    entries = await self.records.state_get("settings_changes") or {}
+                    history = entries.get("entries", [])
+                    history = ([entry] + [e for e in history if isinstance(e, dict)])[:50]
+                    await self.records.state_set("settings_changes", {"entries": history})
+                    log.warning("settings.toml changed%s: %s", " (alert)" if entry.get("alert") else "",
+                                ", ".join(entry.get("changed_keys", [])))
+                await self.records.state_set("settings_watch", current)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - watching must not stop dispatch
+                log.warning("settings.toml watch failed: %s: %s", type(exc).__name__, exc)
+            await asyncio.sleep(SETTINGS_WATCH_SECONDS)
 
     async def sample_stats(self) -> None:
         """The Status page's numbers, every minute. Never stops the dispatcher."""
