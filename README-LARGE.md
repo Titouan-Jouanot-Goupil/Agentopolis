@@ -579,6 +579,7 @@ The planner is you working with Claude Code, in a tmux session in the `planner` 
 How the terminal reaches you:
 - ttyd listens on a unix socket in the `planner-run` volume. It has no TCP port, so no container on a Docker network can reach it.
 - The website mounts that volume and proxies ttyd's page and WebSocket (`/city/planner/tty/`) after the same checks as every page: an admin session, plus the same origin for the WebSocket. Signing out or an expired session ends the terminal within 30 seconds.
+- The ttyd page and token are not cached. If the planner restarts while the page is opening, the WebSocket proxy waits up to 15 seconds for ttyd to return; the iframe URL also changes on each page load so browsers fetch a fresh terminal page.
 - An open terminal nobody types in does not keep the session alive.
 - Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
 - Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.

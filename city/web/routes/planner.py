@@ -35,6 +35,7 @@ TTY_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'se
            " frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'")
 HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 SESSION_RECHECK_SECONDS = 30
+TTY_CONNECT_RETRY_SECONDS = 15
 
 
 def tty_headers(request: Request) -> dict:
@@ -79,6 +80,7 @@ async def planner_page(request: Request) -> Response:
     size = text_size(request)
     return render(request, "planner.html", session, up=planner_up(socket_path(request)),
                   text=size, sizes=list(TEXT_SIZES), font_size=TEXT_SIZES[size],
+                  cache_buster=int(asyncio.get_running_loop().time() * 1000),
                   reviews=await request.app.state.records.reviews_recent(10), s=request.app.state.settings)
 
 
@@ -119,6 +121,31 @@ def refusal(conn, has_session: bool) -> str:
     return "" if has_session else "no admin session (signed out or expired)"
 
 
+def browser_subprotocol(ws: WebSocket, upstream) -> str | None:
+    """Select only a subprotocol both the browser offered and ttyd accepted."""
+    offered = ws.scope.get("subprotocols") or []
+    return next((protocol for protocol in offered if protocol == upstream.subprotocol), None)
+
+
+async def connect_ttyd(path: str):
+    """Wait briefly for ttyd to recreate its socket after a container restart."""
+    from websockets.asyncio.client import unix_connect
+    from websockets.exceptions import WebSocketException
+
+    deadline = asyncio.get_running_loop().time() + TTY_CONNECT_RETRY_SECONDS
+    last_error = None
+    while True:
+        try:
+            return await unix_connect(path, "ws://ttyd/ws", subprotocols=["tty"], open_timeout=2,
+                                      max_size=1 << 22, compression=None)
+        except (OSError, WebSocketException, asyncio.TimeoutError) as exc:
+            last_error = exc
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise last_error
+            await asyncio.sleep(min(0.25, remaining))
+
+
 async def _session(ws: WebSocket):
     state = ws.app.state
     return await state.sessions.load(ws.cookies.get(COOKIE_NAME), state.clock())
@@ -126,8 +153,7 @@ async def _session(ws: WebSocket):
 
 @router.websocket("/planner/tty/ws")
 async def tty_ws(ws: WebSocket) -> None:
-    from websockets.asyncio.client import unix_connect
-    from websockets.exceptions import ConnectionClosed, WebSocketException
+    from websockets.exceptions import ConnectionClosed
 
     session = await _session(ws) if same_origin(ws) else None
     why = refusal(ws, session is not None)
@@ -136,15 +162,14 @@ async def tty_ws(ws: WebSocket) -> None:
         await ws.close(code=1008)          # refused before the handshake: the browser sees a 403
         return
     try:
-        upstream = await unix_connect(socket_path(ws), "ws://ttyd/ws", subprotocols=["tty"], open_timeout=10,
-                                      max_size=1 << 22, compression=None)
-    except (OSError, WebSocketException, asyncio.TimeoutError) as exc:
-        log.warning("planner terminal: ttyd unreachable on its socket (%s)", type(exc).__name__)
-        await ws.close(code=1011)
+        upstream = await connect_ttyd(socket_path(ws))
+    except Exception as exc:
+        log.warning("planner terminal closed: ttyd unavailable after %ss (%s: %s)",
+                    TTY_CONNECT_RETRY_SECONDS, type(exc).__name__, str(exc)[:200])
+        await ws.close(code=1011, reason="Planner terminal unavailable; ttyd did not start")
         return
     log.info("planner terminal opened for %s", session.admin_name)
-    wanted = ws.scope.get("subprotocols") or []
-    await ws.accept(subprotocol="tty" if "tty" in wanted else None)
+    await ws.accept(subprotocol=browser_subprotocol(ws, upstream))
 
     typed = asyncio.Event()
 
