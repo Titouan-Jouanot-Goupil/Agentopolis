@@ -353,6 +353,7 @@ def test_planner_terminal_text_size(city):
         assert '?text=small" aria-current="true"' in phone
         large = city.get("/city/planner?text=large").text
         assert 'src="/city/planner/tty/?fontSize=17"' in large
+        assert "&amp;t=" in large
         odd = city.get("/city/planner?text=%22%3E%3Cscript%3E").text
         assert "fontSize=14" in odd and "<script>" not in odd
         assert city.get("/city/planner/tty/?fontSize=11").status_code == 200   # the page ignores the query
@@ -421,6 +422,7 @@ def test_planner_terminal_relays_through_the_socket(city):
         assert '<iframe class="terminal"' in page.text and "extra usage" in page.text
         r = city.get("/city/planner/tty/")
         assert r.status_code == 200 and "ttyd()" in r.text
+        assert r.headers["cache-control"] == "no-store"
         csp = r.headers["content-security-policy"]
         assert "'unsafe-inline'" in csp and "frame-ancestors 'self'" in csp and r.headers["x-frame-options"] == "SAMEORIGIN"
         assert "connect-src 'self' wss://testserver;" in csp           # named: 'self' does not cover wss everywhere
@@ -429,7 +431,8 @@ def test_planner_terminal_relays_through_the_socket(city):
         odd = city.get("/city/planner/tty/", headers={"host": "x;script-src *"})
         assert "script-src *" not in odd.headers.get("content-security-policy", "")
         assert "'unsafe-inline'" not in page.headers["content-security-policy"]          # only the terminal
-        assert city.get("/city/planner/tty/token").json() == {"token": ""}
+        token = city.get("/city/planner/tty/token")
+        assert token.json() == {"token": ""} and token.headers["cache-control"] == "no-store"
         assert city.get("/city/planner/tty/other").status_code == 404
         with city.websocket_connect(WS, subprotocols=["tty"],
                                     headers={"origin": "https://testserver"}) as ws:

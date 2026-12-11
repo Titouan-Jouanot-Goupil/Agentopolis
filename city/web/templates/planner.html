@@ -3,7 +3,7 @@
 {% block content %}
 {% from "partials/help.html" import help %}
 {% if up %}
-{% set tty = base_path ~ "/planner/tty/?fontSize=" ~ font_size %}
+{% set tty = base_path ~ "/planner/tty/?fontSize=" ~ font_size ~ "&t=" ~ cache_buster %}
 <div class="pagehead">
   <h1>Planner {{ help("planner") }}</h1>
   <p class="row tight small termtools">
