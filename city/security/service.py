@@ -100,17 +100,18 @@ class SecurityService:
             for line in update_result.lines:
                 log.info("%s", line)
             await self.records.state_set("city_update_notice", {"message": update_result.notice} if update_result.notice else {})
+            if update_result.notice and not self.settings.security_auto_patch:
+                run_id = await self.records.patch_start("nightly city self-update check")
+                await self.records.patch_update(run_id, [], "\n".join(update_result.lines), "nothing")
         except Exception:
             log.exception("nightly city self-update failed")
         if self.settings.security_auto_patch or (update_result and update_result.applied):
             try:
-                await self.patch({}, "city release auto-update" if update_result and update_result.applied else "nightly",
+                await self.patch({"force": True} if update_result and update_result.applied else {},
+                                 "city release auto-update" if update_result and update_result.applied else "nightly",
                                  initial_log=update_result.lines if update_result else None)
             except Exception:
                 log.exception("nightly patch failed")
-        elif update_result and update_result.lines:
-            run_id = await self.records.patch_start("nightly city self-update check")
-            await self.records.patch_update(run_id, [], "\n".join(update_result.lines), "nothing")
         await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})
 
     async def do(self, task: dict) -> None:
