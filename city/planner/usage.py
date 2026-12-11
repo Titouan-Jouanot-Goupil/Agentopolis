@@ -21,6 +21,7 @@ def aggregate_lines(lines: Iterable[str], today: date | None = None) -> dict[str
     today = today or datetime.now(UTC).date()
     first_day = today - timedelta(days=29)
     totals: dict[str, dict[str, int]] = {}
+    seen: set[tuple[str, str]] = set()
     for line in lines:
         try:
             record = json.loads(line)
@@ -38,6 +39,13 @@ def aggregate_lines(lines: Iterable[str], today: date | None = None) -> dict[str
             usage = record.get("message", {}).get("usage")
             if not isinstance(usage, dict):
                 continue
+            message_id = record.get("message", {}).get("id")
+            if isinstance(message_id, str) and message_id:
+                request_id = record.get("requestId")
+                key = (str(request_id or ""), message_id)
+                if key in seen:
+                    continue
+                seen.add(key)
             row = totals.setdefault(day.isoformat(), {name: 0 for name in FIELDS.values()})
             for source, target in FIELDS.items():
                 value = usage.get(source, 0)
@@ -52,7 +60,7 @@ def aggregate_files(projects_dir: Path, today: date | None = None) -> dict[str, 
     """Read transcript lines and retain only their numeric usage fields and dates."""
     def lines():
         try:
-            files = projects_dir.glob("*/*.jsonl")
+            files = projects_dir.rglob("*.jsonl")
             for path in files:
                 try:
                     with path.open(encoding="utf-8") as source:

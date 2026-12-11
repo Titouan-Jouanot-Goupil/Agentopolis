@@ -20,8 +20,15 @@ def test_aggregate_lines_counts_only_recent_assistant_usage():
     }
 
 
+def test_repeated_content_blocks_count_message_once():
+    line = '{"type":"assistant","timestamp":"2026-12-11T00:30:00Z","requestId":"req-1","message":{"id":"msg-1","usage":{"input_tokens":10,"output_tokens":4}}}'
+    assert aggregate_lines([line, line, line], date(2026, 12, 11)) == {
+        "2026-12-11": {"input": 10, "output": 4, "cache_read": 0, "cache_write": 0},
+    }
+
+
 def test_update_writes_aggregate_without_transcript_text(tmp_path):
-    project = tmp_path / "projects" / "encoded-project"
+    project = tmp_path / "projects" / "encoded-project" / "subagents"
     project.mkdir(parents=True)
     (project / "session.jsonl").write_text(
         '{"type":"assistant","timestamp":"2026-12-11T00:00:00Z","message":{"usage":{"input_tokens":12},"content":[{"text":"secret words"}]}}\n'
