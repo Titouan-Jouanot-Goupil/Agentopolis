@@ -72,7 +72,7 @@ from pathlib import Path
 import httpx
 
 from city.adapters.common import code_hash, strip_ansi
-from city.config import DEFAULT_SETTINGS_PATH, Settings, apply_overrides, load_settings
+from city.config import DEFAULT_SETTINGS_PATH, Settings, apply_overrides
 from city.dispatcher import deps
 from city.dispatcher import cleanup as job_cleanup
 from city.dispatcher.ideas import idea_due, idea_job
@@ -175,9 +175,8 @@ def reported_cost(data: dict | None) -> float | None:
     return None
 
 
-async def reload_settings(settings_path: str, records) -> Settings:
-    """Reload settings.toml and database overrides, validating the editable values."""
-    base = load_settings(settings_path)
+async def reload_settings(base: Settings, records) -> Settings:
+    """Apply database overrides to startup settings, validating editable values."""
     return apply_overrides(base, await records.settings_overrides())
 
 
@@ -273,6 +272,7 @@ def clean_report(raw: bytes | None) -> dict | None:
 
 class Dispatcher:
     def __init__(self, settings: Settings, records: Records, docker: Docker, dsn: str | None = None):
+        self.base_settings = settings
         self.settings = settings
         self.records = records
         self.docker = docker
@@ -401,7 +401,12 @@ class Dispatcher:
         """Refresh editable overrides and record settings.toml changes for review."""
         while True:
             try:
-                self.settings = await reload_settings(self.settings_path, self.records)
+                try:
+                    self.settings = await reload_settings(self.base_settings, self.records)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - a bad override must not stop file watching
+                    log.warning("settings override reload failed: %s: %s", type(exc).__name__, exc)
                 previous = await self.records.state_get("settings_watch")
                 previous = {k: v for k, v in (previous or {}).items() if k != "at"}
                 try:

@@ -212,7 +212,8 @@ def run_web(settings: Settings) -> int:
         if applied:
             logging.getLogger("city").info("migrations applied: %s", ", ".join(applied))
         from city.config import apply_overrides
-        app.app.state.inner.state.settings = apply_overrides(settings, await records.settings_overrides())
+        app.app.state.inner.state.settings = apply_overrides(
+            app.app.state.inner.state.base_settings, await records.settings_overrides())
 
     app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)
     # 0.0.0.0 inside the container only: compose publishes it on 127.0.0.1 alone.

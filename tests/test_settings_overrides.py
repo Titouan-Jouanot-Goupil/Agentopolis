@@ -37,18 +37,20 @@ def test_override_revalidates_settings():
         apply_overrides(Settings(), [{"key": "max_running", "value": 33}])
 
 
-def test_dispatcher_reload_reads_file_and_database_overrides(tmp_path):
+def test_dispatcher_reload_applies_database_overrides_to_startup_settings(tmp_path):
     import asyncio
 
     from city.dispatcher.service import reload_settings
 
     path = tmp_path / "settings.toml"
-    path.write_text("max_running = 3\njob_memory_mb = 1000\n")
+    path.write_text("max_running = 3\njob_memory_mb = 1000\nallow_paid_workers = true\n")
+    base = Settings(max_running=4, job_memory_mb=1200, allow_paid_workers=False)
 
     class Records:
         async def settings_overrides(self):
             return [{"key": "max_running", "value": 6}]
 
-    loaded = asyncio.run(reload_settings(str(path), Records()))
+    loaded = asyncio.run(reload_settings(base, Records()))
     assert loaded.max_running == 6
-    assert loaded.job_memory_mb == 1000
+    assert loaded.job_memory_mb == 1200
+    assert loaded.allow_paid_workers is False
