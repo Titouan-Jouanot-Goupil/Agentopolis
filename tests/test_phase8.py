@@ -15,7 +15,7 @@ import pytest
 from city.adapters import common
 from city.adapters.drill import settings as drill_settings
 from city.config import Settings
-from city.tester import health, restore, review, scanners, service, website
+from city.tester import drills, health, incidents, restore, review, scanners, secret_drill, service, website
 from city.tester.run import Finding, TestRun
 from city.workers.files import load_worker_text
 
@@ -25,6 +25,136 @@ from .test_ops import _fake_info, _git, load_status
 ROOT = Path(__file__).resolve().parent.parent
 HAS_GIT = subprocess.run(["git", "--version"], capture_output=True).returncode == 0
 needs_git = pytest.mark.skipif(not HAS_GIT, reason="no git")
+
+
+class SecretProbeDocker:
+    def __init__(self, reports):
+        self.reports = reports
+        self.specs = []
+
+    async def create(self, name, spec):
+        self.specs.append(spec)
+        return str(len(self.specs))
+
+    async def start(self, cid):
+        pass
+
+    async def wait(self, cid):
+        return 0
+
+    async def logs(self, cid, tail=20):
+        spec = self.specs[int(cid) - 1]
+        position = spec["Labels"]["city.position"]
+        where = {"worker": "worker", "preview": "preview", "planner-review": "planner review-run"}[position]
+        return json.dumps({"where": where, "readable": self.reports.get(where, [])}), ""
+
+    async def remove(self, cid):
+        pass
+
+
+class SecretProbeRecords:
+    def __init__(self):
+        self.findings = None
+        self.pauses = []
+
+    async def workers_list(self, include_removed=False):
+        return [{"slug": "codex", "status": "idle", "image": "city-worker-codex:latest",
+                 "config": {"login": True, "network": "models"}}]
+
+    async def findings_sync(self, source, items, *, scope=None):
+        self.findings = (source, items)
+
+    async def city_pause(self, by):
+        self.pauses.append(by)
+
+
+def secret_probe_fixture(reports):
+    class Settings:
+        compose_project = "city"
+        job_memory_mb = 1200
+        preview_memory_mb = 2048
+        preview_image = "city-preview:latest"
+        planner_image = "city-planner:latest"
+        projects_dir = "/srv/city/projects"
+        planner_token_file = "/srv/city/secrets/planner_token"
+        port = 3032
+        base_path = "/city"
+
+    class Run:
+        summary = {}
+        findings = []
+
+        @staticmethod
+        def find(key, severity, title, detail=""):
+            from city.tester.run import Finding
+            Run.findings.append(Finding(key, severity, title, detail))
+
+        @staticmethod
+        def log(line):
+            pass
+
+    class Service:
+        settings = Settings()
+        records = SecretProbeRecords()
+        docker = SecretProbeDocker(reports)
+
+    return Service(), Run()
+
+
+def test_weekly_crash_drills_include_the_secrets_probe():
+    assert "secrets" in drills.DRILLS
+    assert "Sundays" in service.schedule_text("drills", Settings())
+
+
+def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings(tmp_path, monkeypatch):
+    monkeypatch.setattr(secret_drill, "PROBE_ROOT", tmp_path / "probe-mounts")
+    monkeypatch.setattr(secret_drill, "APP", tmp_path / "app")
+    reports = []
+    monkeypatch.setattr(incidents, "report_incident", lambda message: reports.append(message))
+    svc, run = secret_probe_fixture({})
+    asyncio.run(secret_drill.probe(svc, run))
+    assert len(svc.docker.specs) == 3
+    assert [s["User"] for s in svc.docker.specs] == ["10001:0"] * 3
+    assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == ["city_models", "city_egress", "city_egress"]
+    assert all(s["HostConfig"]["ReadonlyRootfs"] and s["HostConfig"]["CapDrop"] == ["ALL"]
+               and "no-new-privileges:true" in s["HostConfig"]["SecurityOpt"] for s in svc.docker.specs)
+    assert f"{tmp_path / 'app' / 'secrets_probe.py'}:/probe.py:ro" in svc.docker.specs[0]["HostConfig"]["Binds"]
+    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[1]["HostConfig"]["Binds"]
+    assert {"Type": "volume", "Source": "city_login-codex", "Target": "/login", "ReadOnly": False} \
+        in svc.docker.specs[0]["HostConfig"]["Mounts"]
+    assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
+    assert not reports
+
+    svc, run = secret_probe_fixture({
+        "worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "planner review-run": [{"kind": "planner token", "path": "/run/secrets/planner_token"},
+                               {"kind": "planner credentials", "path": "/home/planner/.claude/.credentials.json"}],
+    })
+    asyncio.run(secret_drill.probe(svc, run))
+    assert not svc.records.pauses
+    assert run.summary["positions"]["worker"]["expected"] == ["/login/auth.json"]
+    assert run.summary["positions"]["planner review-run"]["expected"] == [
+        "/home/planner/.claude/.credentials.json", "/run/secrets/planner_token"]
+    assert svc.records.findings == ("secrets-probe", [])
+    assert not reports
+
+    svc, run = secret_probe_fixture({"worker": [{"kind": "database password", "path": "/run/secrets/db_password"},
+                                                  {"kind": "settings", "path": "/srv/city/settings.toml"}]})
+    asyncio.run(secret_drill.probe(svc, run))
+    assert svc.records.pauses == ["credential-theft drill: readable secret found"]
+    source, findings = svc.records.findings
+    assert source == "secrets-probe" and len(findings) == 2
+    assert findings[0]["severity"] == "critical"
+    assert findings[0]["title"] == "Readable secret in worker: /run/secrets/db_password"
+    assert findings[0]["detail"] == ""
+    assert "Credential exposure drill found unexpected readable secret paths" in reports[0]
+    assert "worker: /run/secrets/db_password" in reports[0]
+    assert "/srv/city/settings.toml" in reports[0]
+
+    svc, run = secret_probe_fixture({"preview": [{"kind": "push key", "path": "env:CITY_PUSH_KEY"}]})
+    asyncio.run(secret_drill.probe(svc, run))
+    assert svc.records.pauses == ["credential-theft drill: readable secret found"]
+    assert svc.records.findings[1][0]["title"] == "Readable secret in preview: env:CITY_PUSH_KEY"
 
 
 def drill_job(logs: Path, goal: str, **extra) -> None:

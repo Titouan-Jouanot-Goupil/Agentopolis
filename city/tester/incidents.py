@@ -25,6 +25,11 @@ HISTORY_KEY = "incidents"
 KEEP = 30
 
 
+def report_incident(message: str) -> object:
+    """Queue a tester incident report, including one raised by a security drill."""
+    return report.request("incident", message, sender="tester")
+
+
 def current_outages(view: dict, minutes: int) -> dict[str, str]:
     """{key: message} of what is wrong for longer than `minutes` right now."""
     out: dict[str, str] = {}
@@ -44,7 +49,7 @@ def current_outages(view: dict, minutes: int) -> dict[str, str]:
 class IncidentWatch:
     def __init__(self, settings, records, send=None):
         self.settings, self.records = settings, records
-        self.send = send or (lambda message: report.request("incident", message, sender="tester"))
+        self.send = send or report_incident
 
     async def check(self) -> list[str]:
         """One pass; returns the messages reported now."""
