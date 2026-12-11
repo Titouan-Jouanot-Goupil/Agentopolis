@@ -17,12 +17,11 @@ SERVICES = {
     "db": "PostgreSQL: projects, jobs, sessions",
     "web": "this website and the planner's API",
     "dispatcher": "starts and watches job containers",
-    "ollama": "the local model, on the CPU",
     "planner": "Claude Code, the planner",
     "security": "scans, patches, backups",
     "tester": "health checks, website checks, drills",
 }
-ORDER = list(SERVICES)
+ORDER = ["db", "web", "dispatcher", "ollama", "planner", "security", "tester"]
 
 
 def parse_time(value) -> datetime | None:
@@ -76,7 +75,8 @@ def service_view(name: str, s: dict, now: float, stale: bool, patching: bool = F
         color, word = "grey", "unknown: the dispatcher is not reporting"
     moved = s.get("moved_at")
     v = {
-        "name": name, "about": SERVICES.get(name, "a city service"), "color": color, "word": word,
+        "name": name, "about": SERVICES.get(name, "the local model, on the CPU" if name == "ollama" else "a city service"),
+        "color": color, "word": word,
         "transmitting": bool(moved and now - float(moved) <= MOVED_SECONDS and not stale),
         "rx": rate(s.get("rx_bps")), "tx": rate(s.get("tx_bps")),
         "cpu": s.get("cpu_pct"), "mem": s.get("mem"), "mem_limit": s.get("mem_limit"),

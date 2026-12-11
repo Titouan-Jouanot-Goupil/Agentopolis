@@ -303,6 +303,21 @@ class Dispatcher:
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
 
+    async def local_model_available(self, worker: dict) -> bool:
+        """Keep local-model jobs unclaimed when the optional models network is absent."""
+        if (worker.get("config") or {}).get("network") != "models":
+            return True
+        available = await self.docker.network_exists(self.net("models"))
+        reason = "worker unavailable: local model service is not running"
+        if not available:
+            if worker["status"] != "error" or worker.get("last_error") != reason:
+                await self.records.worker_set_status(worker["id"], "error", reason)
+            return False
+        if worker["status"] == "error" and worker.get("last_error") == reason:
+            await self.records.worker_set_status(worker["id"], "idle")
+            worker["status"], worker["last_error"] = "idle", None
+        return True
+
     def login_volume(self, slug: str) -> str:
         return f"{self.settings.compose_project}_login-{slug}"
 
@@ -693,6 +708,8 @@ class Dispatcher:
             self._warned.discard("claims")
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
+            if not await self.local_model_available(w):
+                continue
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
                 problem = await self.image_problem(w["image"])
                 if problem:

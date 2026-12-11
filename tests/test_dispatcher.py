@@ -36,6 +36,41 @@ def test_parse_task_output():
     assert parse_task_output("")[0] is False
 
 
+def test_local_model_worker_is_unavailable_without_models_network():
+    class Docker:
+        async def network_exists(self, name):
+            assert name == "city_models"
+            return False
+
+    class Records:
+        changed = None
+
+        async def worker_set_status(self, worker_id, status, error=None):
+            self.changed = (worker_id, status, error)
+
+    records = Records()
+    d = Dispatcher(Settings(), records, Docker())
+    w = {"id": 7, "status": "idle", "config": {"network": "models"}}
+    assert asyncio.run(d.local_model_available(w)) is False
+    assert records.changed == (7, "error", "worker unavailable: local model service is not running")
+
+
+def test_local_model_worker_recovers_when_models_network_returns():
+    class Docker:
+        async def network_exists(self, name):
+            return True
+
+    class Records:
+        async def worker_set_status(self, worker_id, status, error=None):
+            assert (worker_id, status, error) == (7, "idle", None)
+
+    d = Dispatcher(Settings(), Records(), Docker())
+    w = {"id": 7, "status": "error", "last_error": "worker unavailable: local model service is not running",
+         "config": {"network": "models"}}
+    assert asyncio.run(d.local_model_available(w)) is True
+    assert w["status"] == "idle" and w["last_error"] is None
+
+
 def test_files_shared_with_jobs_never_follow_symlinks(tmp_path):
     secret = tmp_path / "secret"
     secret.write_text("db password")
