@@ -347,12 +347,12 @@ def test_planner_terminal_text_size(city):
     with FakeTtyd(city.settings.planner_socket):
         admin_session(city)
         desktop = city.get("/city/planner", headers={"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"}).text
-        assert 'src="/city/planner/tty/?fontSize=14"' in desktop
+        assert 'src="/city/planner/tty/?fontSize=14&amp;t=' in desktop
         phone = city.get("/city/planner", headers={"user-agent": "Mozilla/5.0 (Linux; Android 15) Mobile Safari/537.36"}).text
-        assert 'src="/city/planner/tty/?fontSize=11"' in phone
+        assert 'src="/city/planner/tty/?fontSize=11&amp;t=' in phone
         assert '?text=small" aria-current="true"' in phone
         large = city.get("/city/planner?text=large").text
-        assert 'src="/city/planner/tty/?fontSize=17"' in large
+        assert 'src="/city/planner/tty/?fontSize=17&amp;t=' in large
         assert "&amp;t=" in large
         odd = city.get("/city/planner?text=%22%3E%3Cscript%3E").text
         assert "fontSize=14" in odd and "<script>" not in odd
