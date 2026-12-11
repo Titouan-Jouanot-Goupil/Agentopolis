@@ -11,7 +11,7 @@
   <p class="muted small">Changes are saved in the database and applied immediately in the web app. The dispatcher picks them up within 60 seconds. “File value” is from <code>settings.toml</code>.</p>
   <table class="stack"><thead><tr><th>Setting</th><th>File value</th><th>Override</th><th>Applied value</th><th></th></tr></thead>
     <tbody>{% for item in editable %}
-      <tr><td class="lead"><code>{{ item.key }}</code></td><td data-label="File value"><code>{{ item.file }}</code></td>
+      <tr><td class="lead"><code>{{ item.key }}</code>{% if item.help %}<br><span class="muted small">{{ item.help }}</span>{% endif %}</td><td data-label="File value"><code>{{ item.file }}</code></td>
         <td data-label="Override">{% if item.has_override %}<code>{{ item.override }}</code>{% else %}<span class="muted">none</span>{% endif %}</td>
         <td data-label="Applied value"><form method="post" action="{{ base_path }}/settings/setting-save" class="inline">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ item.key }}">

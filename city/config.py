@@ -216,6 +216,28 @@ EDITABLE = frozenset({
     "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run",
 })
 
+SETTING_HELP: dict[str, str] = {
+    "max_running": "Job containers running at once, across all workers (0 to 32).",
+    "jobs_cleanup_days": "Finished jobs are kept this many days before cleanup (0 disables deletion; 0 to 3650).",
+    "jobs_archive_days": "Archive JSONL entries are kept this many days (1 to 3650).",
+    "previews_keep_days": "Built previews are kept this many days after accepted, cancelled, failed or split jobs (0 disables expiry; 0 to 3650).",
+    "job_memory_mb": "Memory cap for each job container, in MB.",
+    "memory_reserve_mb": "Free VM memory required after the job memory cap, in MB.",
+    "preview_memory_mb": "Memory cap of a preview build, in MB (512 to 8192); builds count toward max_running.",
+    "preview_minutes": "A preview build stops after this many minutes (1 to 120).",
+    "incident_minutes": "A service-down or worker-error incident is reported after this many minutes (1 to 60).",
+    "deps_keep": "Dependency installs kept per project (1 to 20).",
+    "build_on_review": "Build each job's commits when it reaches review as its build check.",
+    "planner_auto_review": "Start a headless planner run automatically when jobs reach review.",
+    "planner_review_minutes": "Minimum minutes between automatic reviews (5 to 1440).",
+    "planner_reviews_per_day": "Maximum automatic reviews in 24 hours (1 to 200).",
+    "planner_idle_minutes": "Minutes your planner session must be quiet before an automatic review (0 to 240).",
+    "planner_review_timeout_minutes": "An automatic review stops after this many minutes (5 to 180).",
+    "issues_project": "City project where issue runs file their jobs.",
+    "issues_check_minutes": "How often the dispatcher reads issues, in minutes (15 to 1440).",
+    "issues_per_run": "Maximum issues in one issue run (1 to 20).",
+}
+
 
 def apply_overrides(settings: Settings, rows) -> Settings:
     """Apply validated database values for explicitly web-editable settings."""
