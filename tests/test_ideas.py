@@ -37,6 +37,6 @@ def test_idea_job_includes_focus_and_existing_titles():
     assert job["title"] == "Idea: 2026-12-10"
     assert "focus: improve" in job["goal"]
     assert "Do not change any file and make no commit" in job["goal"]
-    assert job["capability"] == "cheap" and job["kind"] == "idea" and job["depends_on"] == []
+    assert job["capability"] == "research" and job["kind"] == "idea" and job["depends_on"] == []
     assert "Earlier idea" in job["context"]
     assert "Open task" in job["context"]
