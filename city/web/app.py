@@ -107,8 +107,9 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import admin_notes, api, city, health, jobs, login, planner, projects, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import admin_notes, api, city, guest, health, jobs, login, planner, projects, security, settings as settings_routes, status, usage, workers
 
+    inner.include_router(guest.router)
     inner.include_router(health.router)
     inner.include_router(login.router)
     if records is not None:
