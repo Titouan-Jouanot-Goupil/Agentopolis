@@ -53,6 +53,7 @@ class Settings:
     projects_dir: str = "/srv/city/projects"
     jobs_cleanup_days: int = 30
     jobs_archive_days: int = 90
+    previews_keep_days: int = 2
     workers_dir: str = "/srv/city/workers"
     compose_project: str = "city"           # prefix of the Docker networks: city_egress, city_models
     git_image: str = "city-app:latest"      # image of the short-lived git containers
@@ -116,7 +117,8 @@ class Settings:
             raise ConfigError(f"invalid port: {self.port}")
         if not 0 <= int(self.max_running) <= 32:
             raise ConfigError(f"invalid max_running: {self.max_running}")
-        for key, low, high in (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650)):
+        for key, low, high in (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650),
+                               ("previews_keep_days", 0, 3650)):
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]

@@ -240,6 +240,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
 | `jobs_cleanup_days` | 30 | Finished jobs retained before cleanup (0 disables job deletion; 0 to 3650) |
 | `jobs_archive_days` | 90 | Archive JSONL entries retained (1 to 3650 days) |
+| `previews_keep_days` | 2 | Built previews retained after accepted, cancelled, failed or split jobs (0 disables expiry; 0 to 3650 days) |
 | `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
 | `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
@@ -290,6 +291,9 @@ than `jobs_archive_days` are pruned on the same pass. Cleanup removes that job's
 `logs/<id>/` and `work/<id>/` folders and removes only its `job/<id>-*` branches
 that Git confirms are merged. Unmerged branches remain. Cleanup paths are kept
 inside `projects_dir`.
+The hourly cleanup also removes a finished job's built preview after
+`previews_keep_days`, even when the job record is retained for longer. A value
+of 0 keeps previews until their job is deleted.
 
 ## Projects and jobs
 
