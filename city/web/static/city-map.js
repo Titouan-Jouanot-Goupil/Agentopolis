@@ -20,5 +20,8 @@
     try { localStorage.setItem(key, String(off)); } catch (_) { /* storage may be disabled */ }
     setOff(off);
   });
+  const syncAfterSwap = () => setOff(readOff());
+  document.addEventListener("htmx:afterSwap", syncAfterSwap);
+  document.addEventListener("htmx:afterSettle", syncAfterSwap);
   reduced.addEventListener?.("change", () => setOff(readOff()));
 })();
