@@ -464,7 +464,7 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     assert r.status_code == 200 and r.text == "<h1>preview</h1>"
     assert r.headers["content-security-policy"].startswith("sandbox ")
     assert r.headers["referrer-policy"] == "no-referrer" and r.headers["x-frame-options"] == "DENY"
-    for asset, media_type in (("app.css", "text/css"), ("app.mjs", "javascript")):
+    for asset, media_type in (("app.css", "text/css"), ("app.mjs", "text/javascript")):
         asset_response = anon.get(url + asset)
         assert asset_response.headers["content-type"].startswith(media_type)
         assert asset_response.headers["cross-origin-resource-policy"] == "cross-origin"
