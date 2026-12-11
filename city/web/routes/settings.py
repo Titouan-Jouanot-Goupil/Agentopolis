@@ -15,7 +15,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from city.config import EDITABLE, ConfigError, apply_overrides
+from city.config import EDITABLE, SETTING_HELP, ConfigError, apply_overrides
 from city.projects import credentials
 from city.projects.credentials import CredentialError
 from city.web.pages import admin, checked_form, go, render
@@ -32,7 +32,8 @@ async def settings_page(request: Request) -> Response:
     file_settings = request.app.state.base_settings
     overrides = await request.app.state.records.settings_overrides()
     override_map = {row["key"]: row["value"] for row in overrides if row["key"] in EDITABLE}
-    editable = [{"key": key, "file": getattr(file_settings, key), "override": override_map.get(key),
+    editable = [{"key": key, "help": SETTING_HELP.get(key, ""),
+                 "file": getattr(file_settings, key), "override": override_map.get(key),
                  "has_override": key in override_map, "value": getattr(settings, key),
                  "kind": type(getattr(file_settings, key)).__name__}
                 for key in sorted(EDITABLE)]

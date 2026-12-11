@@ -302,7 +302,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
 The Settings page shows each key in the explicit `EDITABLE` allowlist in
-`city/config.py`, its value from the settings loaded at startup, and any
+`city/config.py` with a short explanation from `SETTING_HELP`, its value from the settings loaded at startup, and any
 PostgreSQL override. The web app applies a saved override immediately; the
 dispatcher applies it within 60 seconds. Editing `settings.toml` while the
 services run does not reload those settings: the dispatcher records the change

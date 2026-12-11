@@ -2,7 +2,12 @@ import re
 
 import pytest
 
-from city.config import EDITABLE, ConfigError, Settings, apply_overrides
+from city.config import EDITABLE, SETTING_HELP, ConfigError, Settings, apply_overrides
+
+
+def test_setting_help_covers_editable_settings():
+    assert set(SETTING_HELP) == set(EDITABLE)
+    assert all(isinstance(value, str) and value.strip() for value in SETTING_HELP.values())
 
 
 def test_editable_is_explicitly_safe():
