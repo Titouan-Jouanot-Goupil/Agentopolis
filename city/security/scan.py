@@ -77,6 +77,14 @@ async def scan(docker, records, trigger: str, log=print) -> dict:
         errors += 1
     for img in images:
         components.append(img.component)
+        scanner = "scanners" in img.profiles
+        if scanner and not await docker.image_inspect(img.tag):
+            code, out = await Compose(APP)("--profile", "scanners", "build", img.build_service, timeout=3600)
+            if code != 0:
+                errors += 1
+                summary[img.component] = {"error": "could not build scanner image: " + out[-300:]}
+                say(f"{img.name}: could not build scanner image: {out[-300:]}")
+                continue
         if not await docker.image_inspect(img.tag):
             summary[img.component] = {"error": "not built"}
             continue
@@ -90,6 +98,9 @@ async def scan(docker, records, trigger: str, log=print) -> dict:
             errors += 1
             summary[img.component] = {"error": str(exc)[:300]}
             say(f"{img.name}: {exc}")
+        finally:
+            if scanner:
+                await docker.image_remove(img.tag)
     if images:
         await records.vulns_forget(components)
     result = "ok" if not errors else ("partial" if len(summary) > errors else "failed")

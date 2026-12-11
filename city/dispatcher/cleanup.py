@@ -38,6 +38,24 @@ def select_jobs(jobs: list[dict], days: int, now: datetime | None = None) -> lis
     return result
 
 
+def old_preview_ids(jobs: list[dict], days: int, now: datetime | None = None) -> set[int]:
+    """Finished jobs whose previews have outlived their review window."""
+    if days == 0:
+        return set()
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=days)
+    result = set()
+    for job in jobs:
+        if job.get("status") not in DONE:
+            continue
+        finished = job.get("finished_at") or job.get("updated_at")
+        if finished and finished.tzinfo is None:
+            finished = finished.replace(tzinfo=UTC)
+        if finished and finished < cutoff:
+            result.add(int(job["id"]))
+    return result
+
+
 def _under(root: Path, path: Path) -> Path:
     root = root.resolve()
     resolved = path.resolve()

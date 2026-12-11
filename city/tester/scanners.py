@@ -11,14 +11,17 @@ from __future__ import annotations
 import json
 import secrets
 import shlex
+from contextlib import asynccontextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from city.security.compose import run as run_cmd
+from city.security.compose import Compose, APP, run as run_cmd
 from city.tester.run import TestRun
 
 TESTSSL = "city-scanner-testssl:latest"
 ZAP = "city-scanner-zap:latest"
 NUCLEI = "city-scanner-nuclei:latest"
+SCANNERS = {TESTSSL: "scanner-testssl", ZAP: "scanner-zap", NUCLEI: "scanner-nuclei"}
 UA = "agentopolis-tester"
 TESTSSL_SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 ZAP_RISK = {"3": "high", "2": "medium", "1": "low", "0": "info"}
@@ -27,6 +30,24 @@ NUCLEI_SEVERITY = {"critical": "critical", "high": "high", "medium": "medium", "
 # form would count failed sign-ins), marked by its user agent.
 ZAP_PASSIVE_OPTIONS = ("-config spider.postform=false -config spider.processform=false"
                        f" -config connection.defaultUserAgent={UA}/zap-baseline")
+
+
+@asynccontextmanager
+async def scanner_image(image: str):
+    """Make one scanner image available for its scan, then free its layers."""
+    code, _ = await run_cmd(["docker", "image", "inspect", image], timeout=30, keep=None)
+    if code != 0:
+        service = SCANNERS[image]
+        code, out = await Compose(Path(APP)).__call__("--profile", "scanners", "build", service,
+                                                     timeout=3600)
+        if code != 0:
+            raise RuntimeError(f"could not build {image}: {out[-500:]}")
+    try:
+        yield
+    finally:
+        code, out = await run_cmd(["docker", "image", "rm", image], timeout=120, keep=None)
+        if code != 0:
+            raise RuntimeError(f"could not remove {image}: {out[-300:]}")
 
 
 def hardened(image: str, *, network: str, memory: str, tmpfs: list[str] | None = None,
@@ -65,7 +86,8 @@ async def testssl(run: TestRun, url: str, network: str = "city_egress") -> dict:
     cmd = hardened(TESTSSL, network=network, memory="512m", entrypoint="sh") + [
         "-c", "testssl.sh --quiet --warnings off --color 0 --sneaky --jsonfile /tmp/out.json "
               f"{shlex.quote(target)} >/dev/null 2>&1; echo CITY-JSON; cat /tmp/out.json"]
-    code, out = await run_cmd(cmd, timeout=900, keep=None)
+    async with scanner_image(TESTSSL):
+        code, out = await run_cmd(cmd, timeout=900, keep=None)
     data = json_after(out, "CITY-JSON")
     if not isinstance(data, list):
         run.log(f"testssl.sh gave no report (exit {code}): {out[-400:]}")
@@ -129,7 +151,8 @@ async def zap_baseline(run: TestRun, url: str, network: str = "city_egress", min
         "-c", f"zap-baseline.py -t {shlex.quote(url)} -J report.json -I -m 3 -T {minutes} -z '{ZAP_PASSIVE_OPTIONS}'"
               " >/tmp/zap.log 2>&1; echo \"zap exit $?\"; tail -5 /tmp/zap.log; echo CITY-JSON;"
               " cat /zap/wrk/report.json"]
-    code, out = await run_cmd(cmd, timeout=(minutes + 10) * 60, keep=None)
+    async with scanner_image(ZAP):
+        code, out = await run_cmd(cmd, timeout=(minutes + 10) * 60, keep=None)
     report = json_after(out, "CITY-JSON")
     if not isinstance(report, dict):
         run.log(f"ZAP gave no report (exit {code}): {out[-600:]}")
