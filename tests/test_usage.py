@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -66,7 +67,8 @@ def test_usage_template_renders_quota_bar_and_unset_hint():
     env = Environment(loader=FileSystemLoader(template_dir))
     env.filters["dt"] = lambda value: str(value or "")
     html = env.get_template("usage.html").render(
-        admin="admin", csrf="token", window_workers=[
+        request=SimpleNamespace(url=SimpleNamespace(path="/city/usage")), base_path="/city",
+        city_version="0.9.29", admin="admin", csrf="token", window_workers=[
             {"name": "Ada", "limit": 500, "hours": 5, "used": 200, "left": 300,
              "percent": 40, "resets_at": None, "observed": None},
             {"name": "Lin", "limit": None, "hours": 24, "used": 12, "left": None,
