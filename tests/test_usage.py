@@ -1,4 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
 
 from city.web.routes.usage import aggregate_jobs, tokens_left, valid_quota, window_total
 
@@ -47,3 +50,18 @@ def test_invalid_quota_values_are_ignored():
     assert valid_quota({"quota": {"tokens": 500, "window_hours": 5}}) == (500, 5)
     assert tokens_left(500, 123) == 377
     assert tokens_left(500, 700) == 0
+
+
+def test_usage_template_renders_quota_bar_and_unset_hint():
+    template_dir = Path(__file__).resolve().parents[1] / "city" / "web" / "templates"
+    env = Environment(loader=FileSystemLoader(template_dir))
+    env.filters["dt"] = lambda value: str(value or "")
+    html = env.get_template("usage.html").render(
+        admin="admin", csrf="token", window_workers=[
+            {"name": "Ada", "limit": 500, "hours": 5, "used": 200, "left": 300,
+             "percent": 40, "resets_at": None, "observed": None},
+            {"name": "Lin", "limit": None, "hours": 24, "used": 12, "left": None,
+             "percent": 0, "resets_at": None, "observed": None},
+        ], workers={}, daily={}, days=[], planner={})
+    assert '<progress max="100" value="40"' in html
+    assert "limit not set" in html and "[quota] tokens" in html
