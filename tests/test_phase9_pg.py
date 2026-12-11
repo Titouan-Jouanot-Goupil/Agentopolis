@@ -453,6 +453,7 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     (site / "index.html").write_text("<h1>preview</h1>")
     (site / "about" / "index.html").write_text("<h1>about</h1>")
     (site / "app.css").write_text("h1{}")
+    (site / "app.mjs").write_text("export const ready = true;")
     (c.tmp / "previews" / "secret.txt").write_text("no")
     r = c.get(f"/city/preview/{job_id}/")
     assert r.status_code == 303
@@ -463,7 +464,11 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     assert r.status_code == 200 and r.text == "<h1>preview</h1>"
     assert r.headers["content-security-policy"].startswith("sandbox ")
     assert r.headers["referrer-policy"] == "no-referrer" and r.headers["x-frame-options"] == "DENY"
-    assert anon.get(url + "app.css").headers["content-type"].startswith("text/css")
+    for asset, media_type in (("app.css", "text/css"), ("app.mjs", "javascript")):
+        asset_response = anon.get(url + asset)
+        assert asset_response.headers["content-type"].startswith(media_type)
+        assert asset_response.headers["cross-origin-resource-policy"] == "cross-origin"
+        assert asset_response.headers["access-control-allow-origin"] == "*"
     assert anon.get(url + "about").status_code == 301
     assert anon.get(url + "about/").text == "<h1>about</h1>"
     assert anon.get(url + "missing.html").status_code == 404
