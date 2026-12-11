@@ -10,6 +10,13 @@ def test_defaults_without_file(tmp_path):
     assert s.allow_paid_workers is False
     assert s.city_update_repo == ""
     assert s.city_update_mode == "notify"
+    assert s.previews_keep_days == 2
+
+
+def test_preview_retention_setting_bounds():
+    assert Settings(previews_keep_days=0).previews_keep_days == 0
+    with pytest.raises(ConfigError, match="previews_keep_days"):
+        Settings(previews_keep_days=3651)
 
 
 def test_file_and_overrides(tmp_path):

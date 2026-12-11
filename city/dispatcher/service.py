@@ -303,6 +303,21 @@ class Dispatcher:
     def net(self, name: str) -> str:
         return "none" if name == "none" else f"{self.settings.compose_project}_{name}"
 
+    async def local_model_available(self, worker: dict) -> bool:
+        """Keep local-model jobs unclaimed when the optional models network is absent."""
+        if (worker.get("config") or {}).get("network") != "models":
+            return True
+        available = await self.docker.network_exists(self.net("models"))
+        reason = "worker unavailable: local model service is not running"
+        if not available:
+            if worker["status"] != "error" or worker.get("last_error") != reason:
+                await self.records.worker_set_status(worker["id"], "error", reason)
+            return False
+        if worker["status"] == "error" and worker.get("last_error") == reason:
+            await self.records.worker_set_status(worker["id"], "idle")
+            worker["status"], worker["last_error"] = "idle", None
+        return True
+
     def login_volume(self, slug: str) -> str:
         return f"{self.settings.compose_project}_login-{slug}"
 
@@ -693,6 +708,8 @@ class Dispatcher:
             self._warned.discard("claims")
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
+            if not await self.local_model_available(w):
+                continue
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
                 problem = await self.image_problem(w["image"])
                 if problem:
@@ -1597,16 +1614,19 @@ class Dispatcher:
             self.previews[p["job_id"]] = asyncio.create_task(self.run_preview(p))
 
     async def prune_previews(self) -> None:
-        """Remove the built previews of jobs that no longer exist (a deleted project)."""
+        """Remove previews of old terminal jobs and jobs that no longer exist."""
         root = Path(self.settings.previews_dir)
         if not root.is_dir():
             return
         keep = await self.records.preview_job_ids()
+        jobs = await self.records.job_list(limit=1_000_000)
+        expired = job_cleanup.old_preview_ids(jobs, self.settings.previews_keep_days)
         for entry in root.iterdir():
             base = entry.name.split(".")[0]
-            if base.isdigit() and int(base) not in keep and int(base) not in self.previews:
+            if base.isdigit() and (int(base) not in keep or int(base) in expired) and int(base) not in self.previews:
                 await asyncio.to_thread(remove_preview, root, int(base))
-                log.info("preview of job %s removed: the job is gone", base)
+                log.info("preview of job %s removed: %s", base,
+                         "the job is finished" if int(base) in expired else "the job is gone")
 
     async def run_preview(self, p: dict) -> None:
         job_id = p["job_id"]

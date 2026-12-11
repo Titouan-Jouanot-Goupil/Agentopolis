@@ -113,6 +113,7 @@ services:
   # The local model, CPU only. Job containers reach it on the `models` network,
   # which has no internet; it pulls models through `egress`.
   ollama:
+    profiles: [local-model]
     <<: *hardened
     build: ./images/ollama
     image: city-ollama:latest
@@ -228,6 +229,8 @@ services:
     environment:
       CITY_SETTINGS: /srv/city/settings.toml
       CITY_SECURITY_DIR: /srv/city/tester      # its clean clones and throwaway secrets
+      # compose.yaml is read again to build scanner images on demand.
+      XDG_RUNTIME_DIR: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}"
     volumes:
       - *settings-mount
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}

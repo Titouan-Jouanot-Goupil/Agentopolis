@@ -51,7 +51,7 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 | Web | FastAPI, Uvicorn, Jinja templates, htmx (vendored, 2.0.4) | Server-rendered pages, no build step |
 | Database | PostgreSQL 18 (the official image, rebuilt here as `city-db` with Debian's latest fixes), psycopg 3 async pool | The only channel between the website, the dispatcher and (through the website's API) the planner; `LISTEN/NOTIFY` wakes the dispatcher |
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
-| Local model | Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
+| Local model | Optional Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
 | Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, gcc and make, in `city-worker-codex`) | Coding with a free ChatGPT login |
 | Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), the Docker CLI with Compose and Buildx (the security image's pins), ssh, git, gcc and make, in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
@@ -69,7 +69,7 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 pyproject.toml          package "city"; console scripts `city`, `city-security`, `city-tester`
 Dockerfile              python:3.13-slim with git and ssh, non-root user 10001 (group 0): web, dispatcher, git containers;
                         a build stage reads the commit from .git into /app/build.json (only that file reaches the image)
-compose.yaml            db, web, dispatcher, ollama, planner, security, tester (+ worker, preview and scanner images: build only), all hardened
+compose.yaml            db, web, dispatcher, planner, security, tester (+ optional ollama, worker, preview and scanner images: build only), all hardened
 settings.example.toml   copied once to /srv/city/settings.toml
 city/
   cli.py                city web | dispatcher | health [--dispatcher] | migrate | admin ... | project list|clone|new
@@ -186,9 +186,26 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex) and city-preview
 docker compose --profile scanners build   # the tester's scanners (testssl.sh, ZAP, Nuclei: about 6 GB)
 docker compose up -d --build
-docker compose ps                      # db, web, dispatcher, ollama, planner, security, tester: running (healthy)
-docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB), once
+docker compose ps                      # db, web, dispatcher, planner, security, tester: running (healthy)
 ```
+
+Ollama and its local-model worker are optional. To enable the local worker, start Ollama with its profile and pull the model once:
+
+```bash
+docker compose --profile local-model up -d ollama
+docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB)
+```
+
+To turn the local model off and free its downloaded model space, stop Ollama, then remove its volume and image:
+
+```bash
+docker compose --profile local-model rm -sf ollama
+docker network rm city_models    # the dispatcher sees the local model as off only when this network is gone
+docker volume rm city_ollama
+docker image rm city-ollama:latest
+```
+
+The volume removal deletes Ollama's downloaded models. Leave the local-model worker file in place; the dispatcher reports it as unavailable while Ollama is off and makes it available again when the service starts.
 
 `make-secrets.sh` can be run again after an update; it keeps what exists, and creates secrets added since (phase 4: `planner_token`; 0.9.7: `city_push_key`, a copy of `~/.ssh/city_code` from PLAN.md, or empty when there is none, and then the planner cannot push). Besides the secrets and `settings.toml` (660: the planner may edit it), it creates `/srv/city/projects`, `/srv/city/workers`, `/srv/city/security`, `/srv/city/tester`, `/srv/city/backups`, `/srv/city/previews`, `/srv/city/cache/deps` and `/srv/city/secrets/git`, copies `ops/workers/*.toml` into an empty workers folder, and sets `"group": "0"` in `~/.config/docker/daemon.json`. That makes the rootless Docker socket belong to the `city` group, which is group 0 inside containers, so the dispatcher (user 10001, group 0) can use it. Without it, dockerd gives the socket the VM's `docker` group when the root Docker is also installed, and the dispatcher gets "permission denied".
 
@@ -240,6 +257,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `projects_dir`, `workers_dir` | `/srv/city/projects`, `/srv/city/workers` | Folders, the same path on the VM and in containers |
 | `jobs_cleanup_days` | 30 | Finished jobs retained before cleanup (0 disables job deletion; 0 to 3650) |
 | `jobs_archive_days` | 90 | Archive JSONL entries retained (1 to 3650 days) |
+| `previews_keep_days` | 2 | Built previews retained after accepted, cancelled, failed or split jobs (0 disables expiry; 0 to 3650 days) |
 | `compose_project` | `city` | The compose project: the prefix of the networks (`city_egress`) and volumes (`city_planner-home`) the dispatcher uses |
 | `git_image` | `city-app:latest` | Image of the short-lived git containers |
 | `planner_socket` | `/run/planner/ttyd.sock` | ttyd's socket in the volume shared by planner and web |
@@ -290,6 +308,9 @@ than `jobs_archive_days` are pruned on the same pass. Cleanup removes that job's
 `logs/<id>/` and `work/<id>/` folders and removes only its `job/<id>-*` branches
 that Git confirms are merged. Unmerged branches remain. Cleanup paths are kept
 inside `projects_dir`.
+The hourly cleanup also removes a finished job's built preview after
+`previews_keep_days`, even when the job record is retained for longer. A value
+of 0 keeps previews until their job is deleted.
 
 ## Projects and jobs
 

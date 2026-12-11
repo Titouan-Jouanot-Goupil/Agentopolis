@@ -3,7 +3,8 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from city.dispatcher.cleanup import append_archive, prune_archive, remove_job_files, select_jobs
+from city.dispatcher.cleanup import append_archive, old_preview_ids, prune_archive, remove_job_files, select_jobs
+from city.dispatcher.previews import remove_preview
 
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -24,6 +25,19 @@ def test_select_old_finished_and_guard_dependencies_and_parent():
             job(11, "accepted", finished_at=NOW - timedelta(days=40))]
     assert {r["id"] for r in select_jobs(rows, 30, NOW)} == {3, 4, 11}
     assert select_jobs(rows, 0, NOW) == []
+
+
+def test_old_previews_expire_after_review_window(tmp_path):
+    rows = [job(1), job(2, "in_review"), job(3, "accepted", finished_at=NOW - timedelta(days=1))]
+    assert old_preview_ids(rows, 2, NOW) == {1}
+    assert old_preview_ids(rows, 0, NOW) == set()
+    root = tmp_path / "previews"
+    for suffix in ("", ".new", ".old"):
+        path = root / f"1{suffix}"
+        path.mkdir(parents=True)
+        (path / "index.html").write_text("preview")
+    remove_preview(root, 1)
+    assert not list(root.iterdir())
 
 
 def test_archive_append_and_prune(tmp_path):

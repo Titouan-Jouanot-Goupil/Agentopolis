@@ -21,6 +21,8 @@ max_running = 4
 jobs_cleanup_days = 30
 # Keep job archive lines for this many days.
 jobs_archive_days = 90
+# Keep built previews this many days after a job is accepted, cancelled, failed or split (0 disables expiry).
+previews_keep_days = 2
 
 # Memory cap of each job container, and what must stay free after it: a job
 # starts only when the VM has job_memory_mb + memory_reserve_mb available.
