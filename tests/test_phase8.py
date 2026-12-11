@@ -15,7 +15,7 @@ import pytest
 from city.adapters import common
 from city.adapters.drill import settings as drill_settings
 from city.config import Settings
-from city.tester import drills, health, restore, review, scanners, secret_drill, service, website
+from city.tester import drills, health, incidents, restore, review, scanners, secret_drill, service, website
 from city.tester.run import Finding, TestRun
 from city.workers.files import load_worker_text
 
@@ -109,7 +109,7 @@ def test_weekly_crash_drills_include_the_secrets_probe():
 def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings(tmp_path, monkeypatch):
     monkeypatch.setattr(secret_drill, "PROBE_ROOT", tmp_path / "probe-mounts")
     reports = []
-    monkeypatch.setattr(secret_drill.report, "request", lambda *a, **kw: reports.append((a, kw)))
+    monkeypatch.setattr(incidents, "report_incident", lambda message: reports.append(message))
     svc, run = secret_probe_fixture({})
     asyncio.run(secret_drill.probe(svc, run))
     assert len(svc.docker.specs) == 3
@@ -131,8 +131,8 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     assert findings[0]["severity"] == "critical"
     assert findings[0]["title"] == "Readable secret in worker: /login/auth.json"
     assert findings[0]["detail"] == ""
-    assert reports[0][0][0] == "incident"
-    assert "worker: /login/auth.json" in reports[0][0][1]
+    assert "Credential exposure drill found readable secret paths" in reports[0]
+    assert "worker: /login/auth.json" in reports[0]
 
 
 def drill_job(logs: Path, goal: str, **extra) -> None:

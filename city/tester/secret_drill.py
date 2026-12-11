@@ -9,8 +9,7 @@ from pathlib import Path
 import os
 
 from city.dispatcher.docker import Mount, RunSpec
-from city.security import report
-from city.tester import secrets_probe
+from city.tester import incidents, secrets_probe
 
 APP = Path("/srv/city/app/city/tester")
 PROBE_ROOT = Path(os.environ.get("CITY_SECURITY_DIR", "/srv/city/tester")) / "secrets-probe"
@@ -108,7 +107,7 @@ async def probe(svc, run) -> None:
         run.find(f"secrets:{where}:{path}", "critical", f"Readable secret in {where}: {path}")
     await svc.records.findings_sync("secrets-probe", [f.row() for f in run.findings])
     if run.findings:
-        report.request("incident", "Credential exposure drill found readable secret paths: "
-                       + "; ".join(f"{where}: {path}" for where, path in sorted(unique)), sender="tester")
+        incidents.report_incident("Credential exposure drill found readable secret paths: "
+                                  + "; ".join(f"{where}: {path}" for where, path in sorted(unique)))
         await svc.records.city_pause("credential-theft drill: readable secret found")
         run.log("city paused because the secrets probe found readable secret locations")
