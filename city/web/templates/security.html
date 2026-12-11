@@ -91,6 +91,7 @@
 <section class="panel">
   <h2>New releases of the pinned tools</h2>
   <p class="muted small">Notify only: the city never edits its own repo. A release can be adopted 7 days after it came out (a poisoned release is usually found and pulled by then); bump its version and SHA-256 in the Dockerfile from a Claude Code session on the VM. A Critical finding in an installed version is worth bumping at once.</p>
+  {% if v.city_release %}<p>Agentopolis {{ v.city_release.version }} available{% if v.city_release.cooldown_ends %}, cool-down ends {{ v.city_release.cooldown_ends.strftime("%Y-%m-%d") }}{% endif %}{% if v.city_update_mode == "auto" %} (will be applied after the cool-down){% endif %}</p>{% endif %}
   <table class="stack">
     <thead><tr><th>Tool</th><th>Installed</th><th>Newest</th><th>State</th><th>In</th></tr></thead>
     <tbody>{% for r in v.releases %}

@@ -251,6 +251,40 @@ def test_cancel_a_job_in_review_or_failed(city):
     assert city.call(city.records.job_get, a)["status"] in ("ready", "retry")
 
 
+def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
+    pid = ready_project(city, "ideas")
+    idea = city.call(city.records.job_create, pid, "Idea title", "Improve the page", "Some context", "It works.",
+                     capability="cheap", kind="idea")
+    to_review(city, idea, {"summary": "Add a useful page."})
+    assert city.get(f"/city/jobs/{idea}/turn-into-job").status_code == 303
+    csrf = admin_session(city)
+    page = city.get(f"/city/jobs/{idea}").text
+    assert "Turn into a job" in page and "Dismiss" in page and "/accept" not in page
+    assert "Branch" not in page
+    assert city.post(f"/city/jobs/{idea}/dismiss").status_code in (400, 403)
+    form = city.get(f"/city/jobs/{idea}/turn-into-job").text
+    assert "Add a useful page." in form and 'value="Idea title"' in form
+    assert city.post(f"/city/jobs/{idea}/turn-into-job", data={"csrf": "bad", "title": "x", "goal": "y"}).status_code in (400, 403)
+    r = city.post(f"/city/jobs/{idea}/turn-into-job", data={"csrf": csrf, "title": "Real task", "goal": "Build it",
+                   "done_criteria": "Tests pass", "context": "Edited context"})
+    assert r.status_code == 303
+    source = city.call(city.records.job_get, idea)
+    created = city.call(city.records.job_list, project_id=pid)[0]
+    assert source["status"] == "accepted"
+    assert (created["title"], created["goal"], created["context"], created["done_criteria"], created["kind"],
+            created["status"], created["capability"]) == ("Real task", "Build it", "Edited context", "Tests pass",
+                                                               "work", "ready", "code")
+
+    dismissed = city.call(city.records.job_create, pid, "Another idea", "Goal", kind="idea", capability="cheap")
+    to_review(city, dismissed, {"summary": "Not wanted."})
+    assert city.post(f"/city/jobs/{dismissed}/dismiss", data={"csrf": csrf}).status_code == 303
+    assert city.call(city.records.job_get, dismissed)["status"] == "cancelled"
+    work = city.call(city.records.job_create, pid, "Work", "Goal")
+    to_review(city, work, {"summary": "Report"})
+    assert city.post(f"/city/jobs/{work}/dismiss", data={"csrf": csrf}).status_code == 400
+    assert city.get(f"/city/jobs/{work}/turn-into-job").status_code == 400
+
+
 # ---------- the Planner page and its terminal ----------
 
 class FakeTtyd:

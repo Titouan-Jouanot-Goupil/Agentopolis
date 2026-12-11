@@ -95,6 +95,9 @@ async def _view(request: Request, component: str | None) -> dict:
                 state = (f"{r['latest']} in cool-down until {ends:%Y-%m-%d}" if ends and ends > now
                          else f"{r['latest']} can be adopted: bump the pin")
         releases.append({**r, "state": state})
+    city_release = await records.state_get("city_release") or {}
+    city_release = ({**city_release, "cooldown_ends": _when(city_release.get("cooldown_ends"))}
+                    if settings.city_update_repo and city_release.get("version") else None)
     return {
         "totals": totals, "components": components, "component": component,
         "component_label": component_label(component) if component else None,
@@ -108,7 +111,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "task_names": TASKS,
         "backups": await records.backups_recent(14),
         "releases": releases,
-        "city_release": await records.state_get("city_release"),
+        "city_release": city_release, "city_update_mode": settings.city_update_mode,
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
         "settings_changes": masked_changes((await records.state_get("settings_changes") or {}).get("entries", [])[:50]),
         "paused": await records.claims_paused(),

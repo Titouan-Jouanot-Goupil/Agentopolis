@@ -34,6 +34,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.22 | Before writing "## For the admin", every planner run checks each item is still to do (issues still open, pull requests still unmerged, through GitHub's public API) and drops the rest. 9.20 and 9.21 are the agentopolis project's merge and its backup job | Built |
 | 9.20 | The agentopolis project's main brought level with the city: the issue-run jobs (9.15) and the city's 0.9.16-0.9.19 together | Built |
 | 9.23 | Fix: the Security page crashed (500) once a settings change carried values: Jinja resolved `change.values` to the dict's `values` method; it reads `change.get("values")` now | Built |
+| 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -249,7 +250,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
-| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` is accepted but does not apply updates yet |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` shows that the release will be applied after its cool-down |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
@@ -299,7 +300,7 @@ Projects page (`/city/projects`):
 - Every project starts **paused**: press **Start** when jobs may run. **Pause** stops new claims, **Archive** hides it, **Delete** (type its name) removes its rows and its folder.
 - From the command line: `docker compose exec web city project clone <url> [--name N] [--branch B]`, `city project new <name>`, `city project list`.
 
-- **Daily ideas:** on a project's page, enable suggestions, choose a UTC time (`HH:MM`) and focus (new feature, improve existing, or both). Off by default. At that time the dispatcher files one report-only idea job per UTC day for that project. It needs a `cheap` capable worker, lists the previous 30 idea titles and open job titles to avoid repeats, and asks the worker to make no file changes or commit. The suggestion is a report for the admin; it never becomes work unless the admin accepts it. The report and accept flow are not built yet.
+- **Daily ideas:** on a project's page, enable suggestions, choose a UTC time (`HH:MM`) and focus (new feature, improve existing, or both). Off by default. At that time the dispatcher files one report-only idea job per UTC day for that project. It needs a `cheap` capable worker, lists the previous 30 idea titles and open job titles to avoid repeats, and asks the worker to make no file changes or commit. The suggestion is a report for the admin; it never becomes work unless the admin chooses **Turn into a job** on its review page, edits the title, goal, done criteria and context, and submits the form. This creates a ready `code` job in the same project and accepts the idea. **Dismiss** cancels the idea. Ideas cannot be retried, accepted as work, or merged as branches.
 
 Jobs (on a project's page, then `/city/jobs`): a title, a goal, optional context and done criteria, a capability (`code`, `cheap`, `research`, `long_context`, `hard`), a priority and optional dependencies (job ids that must be accepted first). A job page shows its status, worker, branch, the live log while it runs, then the report: the files changed as checked by the city, and the worker's own summary. **Accept** (a job in review met its done criteria: jobs that depend on it can start), **Retry** (with feedback) and **Cancel** are there. Cancel works on any job not accepted yet: it stops a running one and drops one in review or failed (a duplicate, an abandoned idea). Jobs are never deleted: a cancelled job keeps its history and stays under the `cancelled` filter, and Retry brings it back. Merging an accepted branch into the project is the planner's step, in `<project>/repo`.
 
@@ -424,7 +425,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
    - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
    - **waits for pip**: a library bundled in pip;
    - **patched**: gone since the last scan.
-2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`; keep the newest dump of each of the last `security_keep_backups` days, then `security_keep_weekly_backups` older ISO weeks and `security_keep_monthly_backups` older calendar months.
+2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`. A matching `.files.tar.gz` archive holds `settings.toml`, each direct `workers/*.toml`, `/srv/city/projects/CLAUDE.md` as `planner-notes/CLAUDE.md`, and `/srv/city/app/TESTS_METIERS.md`. Secret-like values in TOML files are saved as `"(hidden)"`. Keep the newest dump of each of the last `security_keep_backups` days, then `security_keep_weekly_backups` older ISO weeks and `security_keep_monthly_backups` older calendar months; each removed dump's archive is removed too.
 3. **Release check.** The newest release of each pinned tool (Claude Code, Codex CLI, Aider, ttyd, Ollama, Trivy, Compose, Buildx, ZAP, Nuclei) and of the Docker daemon, and when its 7-day cool-down ends. This only notifies: the city never edits its own repo. Bump the pin in a Claude Code session, then build.
 4. **Patch run** (unless `security_auto_patch = false`):
    1. An image is rebuilt when its base image has a newer build (its layers no longer start with the base's), when it has an open finding with a fixed version, or when forced.
@@ -444,6 +445,7 @@ During a run the service probes the website every second and writes any outage i
 - patch runs, each with its own page and log;
 - backups;
 - the releases of the pinned tools and their cool-down;
+- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; `city_update_mode = "auto"` marks it for application after the cool-down;
 - settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `provider` or `cost` show old and new values and are marked as alerts. Secret-like keys (containing `api_key`, `apikey`, `token`, `secret`, `password`, `passwd`, `credential`, `private_key`, or ending in `key`) are alerts too, but their values are never stored or shown: only `(hidden)` when set, nothing when unset. The page also masks entries recorded before 0.9.19. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
@@ -462,7 +464,7 @@ docker compose exec security city-security releases      # checks now and prints
 
 **The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
 
-**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/<file>`, then `docker compose up -d`.
+**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/city-<stamp>.dump`. Extract the files with `tar -xzf /srv/city/backups/city-<stamp>.files.tar.gz -C /srv/city/restore`, then copy each file back by hand, re-enter the hidden values, and re-create the secrets with `ops/make-secrets.sh`. Start the services with `docker compose up -d`.
 
 ## The tester
 
@@ -721,6 +723,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_web.py`: base path and redirect, nothing served outside `/city`, cookie flags, CSRF, the 5-failure lock, idle expiry, logout, security headers.
 - `test_pg.py`: migrations and the PostgreSQL store, in a throwaway schema.
 - `test_urls.py`, `test_worker_files.py`: the git URL allowlist; worker files, cost classes (missing or unknown means paid) and the Paid locks.
+- `test_backup_files.py`: the files archive contents, secret masking, symlink exclusion and archive rotation.
 - `test_docker_spec.py`: every container spec is hardened (user, read-only, capabilities, memory, mounts, no socket); the Docker client.
 - `test_gittask.py`, `test_adapter.py`: the git operations and the adapter with real git and a fake Aider; a hook or `core.fsmonitor` planted in a workspace never runs.
 - `test_dispatcher.py`: files shared with jobs never follow symlinks; a whole run (empty project, claim, workspace, container, report, collect, retry, restart, delete) against PostgreSQL, with a fake Docker that runs the real git tasks and adapter.

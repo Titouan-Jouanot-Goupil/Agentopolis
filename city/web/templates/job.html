@@ -23,11 +23,11 @@
 
 {% include "partials/job_live.html" %}
 
-{% if project and project.output_dir is not none and job.branch %}
+{% if job.kind != "idea" and project and project.output_dir is not none and job.branch %}
 {% include "partials/preview.html" %}
 {% endif %}
 
-{% if diff %}
+{% if job.kind != "idea" and diff %}
 <section class="panel">
   <h2>Diff <span class="muted">({{ job.branch }}{% if diff.head %} at {{ diff.head[:10] }}{% endif %}, as the city collected it {{ diff.updated_at | ago }}{% if diff.truncated %}; cut at 400,000 characters{% endif %})</span></h2>
   {% if diff_lines %}
@@ -48,14 +48,20 @@
   </section>
   <section class="panel">
     <h2>Actions</h2>
-    {% if job.status == "in_review" %}
+    {% if job.status == "in_review" and job.kind == "idea" %}
+    <p><a href="{{ base_path }}/jobs/{{ job.id }}/turn-into-job">Turn into a job</a></p>
+    <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/dismiss">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="secondary">Dismiss</button>
+    </form>
+    {% elif job.status == "in_review" %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/accept">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit">Accept</button>
       <span class="muted small">It meets its done criteria. Jobs that depend on it can start. Merging the branch{% if job.branch %} <code>{{ job.branch }}</code>{% endif %} into the project is the planner's step, in <code>repo/</code>.</span>
     </form>
     {% endif %}
-    {% if job.status in ("in_review", "failed", "cancelled") %}
+    {% if job.kind != "idea" and job.status in ("in_review", "failed", "cancelled") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/retry">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="fb">Retry with feedback <span class="muted">(optional)</span></label>
@@ -63,7 +69,7 @@
       <button type="submit">Retry</button>
     </form>
     {% endif %}
-    {% if job.status in ("ready", "retry", "waiting_input", "claimed", "in_review", "failed") %}
+    {% if job.kind != "idea" and job.status in ("ready", "retry", "waiting_input", "claimed", "in_review", "failed") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" class="secondary">{{ "Stop and cancel" if job.status == "claimed" else "Cancel" }}</button>

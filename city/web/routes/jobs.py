@@ -81,6 +81,17 @@ async def job_live(request: Request, job_id: int) -> Response:
     return resp
 
 
+@router.get("/jobs/{job_id}/turn-into-job", response_class=HTMLResponse)
+async def turn_into_job_form(request: Request, job_id: int) -> Response:
+    session = await admin(request)
+    job = await _job(request, job_id)
+    if job is None:
+        return Response("Not found", status_code=404)
+    if job.get("kind") != "idea" or job["status"] != "in_review":
+        return Response("Only an idea in review can become a job", status_code=400)
+    return render(request, "idea_to_job.html", session, job=job)
+
+
 @router.post("/jobs/{job_id}/{action}")
 async def job_action(request: Request, job_id: int, action: str) -> Response:
     session = await admin(request)
@@ -89,6 +100,10 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
     job = await _job(request, job_id)
     if job is None:
         return Response("Not found", status_code=404)
+    if action in ("turn-into-job", "dismiss") and job.get("kind") != "idea":
+        return Response("Only idea jobs can use this action", status_code=400)
+    if action in ("turn-into-job", "dismiss") and job["status"] != "in_review":
+        return Response("Only ideas in review can use this action", status_code=400)
     if action == "answer":
         questions = job.get("questions") or []
         answers = [str(form.get(f"answer_{i}", "")).strip()[:10_000] for i in range(len(questions))]
@@ -112,6 +127,18 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
         await records.job_cancel(job_id)
     elif action == "accept":
         await records.job_accept(job_id, session.admin_name)
+    elif action == "dismiss":
+        await records.job_cancel(job_id)
+    elif action == "turn-into-job":
+        title = str(form.get("title", "")).strip()
+        goal = str(form.get("goal", "")).strip()
+        context = str(form.get("context", "")).strip()
+        done = str(form.get("done_criteria", "")).strip()
+        if not 1 <= len(title) <= 200 or not 1 <= len(goal) <= 20_000 or len(context) > 50_000 or len(done) > 10_000:
+            return Response("Title, goal, context or done criteria is too long or empty", status_code=400)
+        await records.job_create(job["project_id"], title, goal, context, done, capability="code")
+        if not await records.job_accept(job_id, session.admin_name):
+            return Response("Idea is no longer in review", status_code=400)
     else:
         return Response("Not found", status_code=404)
     return go(request, f"/jobs/{job_id}")
