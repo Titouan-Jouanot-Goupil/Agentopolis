@@ -35,9 +35,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -47,6 +49,7 @@ PUSH_KEY_SECRET = Path(os.environ.get("CITY_PUSH_KEY_FILE", "/run/secrets/city_p
 # GitHub's published ed25519 host key (the same pin as city/projects/gittask.py).
 GITHUB_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 SOCKET = os.environ.get("CITY_PLANNER_SOCKET", "/run/planner/ttyd.sock")
+USAGE_FILE = Path(os.environ.get("CITY_PLANNER_USAGE_FILE", "/run/planner/usage.json"))
 SESSION = "planner"
 HERE = Path(__file__).parent
 
@@ -196,8 +199,37 @@ def start() -> None:
     except FileNotFoundError:
         pass
     print(f"planner: ttyd on {SOCKET}; Claude Code starts when the Planner page opens", flush=True)
+    # Keep ttyd's exit status visible to Docker while refreshing the numbers-only file.
+    from city.planner.usage import update as update_usage
+    home_projects = home / ".claude" / "projects"
     cmd = ttyd_command()
-    os.execvp(cmd[0], cmd)
+
+    def refresh_usage() -> None:
+        try:
+            update_usage(home_projects, USAGE_FILE)
+        except OSError as exc:
+            print(f"planner: could not update token estimate: {exc}", flush=True)
+
+    def refresh_loop() -> None:
+        while True:
+            time.sleep(600)
+            refresh_usage()
+
+    refresh_usage()
+    threading.Thread(target=refresh_loop, name="planner-usage", daemon=True).start()
+    try:
+        process = subprocess.Popen(cmd)
+    except OSError as exc:
+        sys.exit(f"planner: ttyd does not start: {exc}")
+
+    def stop_ttyd(*_) -> None:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGTERM, stop_ttyd)
+    sys.exit(process.wait())
 
 
 BANNER = """\

@@ -1,6 +1,6 @@
 from datetime import date
 
-from city.web.routes.usage import aggregate_jobs
+from city.web.routes.usage import aggregate_jobs, read_planner_estimate
 
 
 def test_aggregate_jobs_by_worker_and_day_with_unknowns():
@@ -31,3 +31,12 @@ def test_iso_week_starts_monday():
         {"worker": "Ada", "day": date(2026, 12, 7), "tokens_used": 5},
     ], date(2026, 12, 10))
     assert result["workers"]["Ada"]["week"] == 5
+
+
+def test_planner_estimate_missing_and_daily_values(tmp_path):
+    path = tmp_path / "usage.json"
+    assert read_planner_estimate(path) is None
+    path.write_text('{"2026-12-10":{"input":5,"output":2,"cache_read":3,"cache_write":4}}')
+    assert read_planner_estimate(path) == {
+        date(2026, 12, 10): {"input": 5, "output": 2, "cache_read": 3, "cache_write": 4}
+    }
