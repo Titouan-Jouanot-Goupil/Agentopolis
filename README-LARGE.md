@@ -37,11 +37,14 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
 | 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
 | 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
+| 9.27 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
+
+**Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
