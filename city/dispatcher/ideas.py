@@ -28,10 +28,10 @@ def idea_job(project: dict, now: datetime, previous_ideas: list[str], open_jobs:
     context = "Do not repeat these:\n" + ("\n".join(f"- {title}" for title in titles) if titles else "- (none)")
     return {
         "title": f"Idea: {day}",
-        "goal": f"Propose ONE small, concrete improvement (focus: {focus}) for this project. Do not change any file and make no commit. Report: title, why it helps, files involved, done criteria, size (S/M).",
+        "goal": f"Propose ONE small, concrete improvement (focus: {focus}) for this project: read README and the main source files first. Do not change any file and make no commit. Report: title, why it helps, files involved, done criteria, size (S/M).",
         "context": context,
         "done_criteria": "Report one idea with title, why it helps, files involved, done criteria, and size (S/M).",
-        "capability": "cheap",
+        "capability": "research",          # the 3B local model answered without reading the repo
         "kind": "idea",
         "depends_on": [],
     }
