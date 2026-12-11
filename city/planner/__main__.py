@@ -47,6 +47,7 @@ PUSH_KEY_SECRET = Path(os.environ.get("CITY_PUSH_KEY_FILE", "/run/secrets/city_p
 # GitHub's published ed25519 host key (the same pin as city/projects/gittask.py).
 GITHUB_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 SOCKET = os.environ.get("CITY_PLANNER_SOCKET", "/run/planner/ttyd.sock")
+USAGE_FILE = Path(os.environ.get("CITY_PLANNER_USAGE_FILE", "/run/planner/usage.json"))
 SESSION = "planner"
 HERE = Path(__file__).parent
 
@@ -196,8 +197,32 @@ def start() -> None:
     except FileNotFoundError:
         pass
     print(f"planner: ttyd on {SOCKET}; Claude Code starts when the Planner page opens", flush=True)
+    # Keep ttyd in the foreground while refreshing the numbers-only usage file.
+    from city.planner.usage import update as update_usage
+    home_projects = home / ".claude" / "projects"
     cmd = ttyd_command()
-    os.execvp(cmd[0], cmd)
+    while True:
+        try:
+            update_usage(home_projects, USAGE_FILE)
+        except OSError as exc:
+            print(f"planner: could not update token estimate: {exc}", flush=True)
+        try:
+            process = subprocess.Popen(cmd)
+            while process.poll() is None:
+                try:
+                    process.wait(timeout=600)
+                except subprocess.TimeoutExpired:
+                    try:
+                        update_usage(home_projects, USAGE_FILE)
+                    except OSError as exc:
+                        print(f"planner: could not update token estimate: {exc}", flush=True)
+            return_code = process.returncode
+        except OSError as exc:
+            print(f"planner: ttyd does not start: {exc}", flush=True)
+            return_code = 1
+        if return_code == 0:
+            return
+        time.sleep(1)
 
 
 BANNER = """\

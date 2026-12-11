@@ -50,18 +50,18 @@ def aggregate_lines(lines: Iterable[str], today: date | None = None) -> dict[str
 
 def aggregate_files(projects_dir: Path, today: date | None = None) -> dict[str, dict[str, int]]:
     """Read transcript lines and retain only their numeric usage fields and dates."""
-    lines: list[str] = []
-    try:
-        files = projects_dir.glob("*/*.jsonl")
-        for path in files:
-            try:
-                with path.open(encoding="utf-8") as source:
-                    lines.extend(source)
-            except (OSError, UnicodeError):
-                continue
-    except OSError:
-        pass
-    return aggregate_lines(lines, today)
+    def lines():
+        try:
+            files = projects_dir.glob("*/*.jsonl")
+            for path in files:
+                try:
+                    with path.open(encoding="utf-8") as source:
+                        yield from source
+                except (OSError, UnicodeError):
+                    continue
+        except OSError:
+            return
+    return aggregate_lines(lines(), today)
 
 
 def write_aggregate(path: Path, data: dict[str, dict[str, int]]) -> None:
