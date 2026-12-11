@@ -249,7 +249,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
-| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` is accepted but does not apply updates yet |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` shows that the release will be applied after its cool-down |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
@@ -444,6 +444,7 @@ During a run the service probes the website every second and writes any outage i
 - patch runs, each with its own page and log;
 - backups;
 - the releases of the pinned tools and their cool-down;
+- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; `city_update_mode = "auto"` marks it for application after the cool-down;
 - settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `provider` or `cost` show old and new values and are marked as alerts. Secret-like keys (containing `api_key`, `apikey`, `token`, `secret`, `password`, `passwd`, `credential`, `private_key`, or ending in `key`) are alerts too, but their values are never stored or shown: only `(hidden)` when set, nothing when unset. The page also masks entries recorded before 0.9.19. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
