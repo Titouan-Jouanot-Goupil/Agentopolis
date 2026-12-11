@@ -56,13 +56,16 @@ def now() -> str:
 
 class PatchRun:
     def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
-                 drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False):
+                 drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False,
+                 initial_log: list[str] | None = None):
         self.docker, self.records = docker, records
         self.trigger, self.force, self.only = trigger, force, set(only or [])
         self.drill_break = drill_break
         self.require_report = require_report
         self.keep_canary = keep_canary
         self.lines: list[str] = []
+        for line in initial_log or []:
+            self.log(line)
         self.items: list[dict] = []
         self.run_id: int | None = None
         self._flushed = 0.0

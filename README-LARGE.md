@@ -37,12 +37,15 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
 | 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
 | 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
-| 9.26 | The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
+| 9.30 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
+| 9.31 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
+
+**Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
@@ -271,7 +274,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
-| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` shows that the release will be applied after its cool-down |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; auto fast-forwards a clean checkout after the 7-day cool-down only when the current HEAD is an ancestor of the release, then runs the normal nightly image patch |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
@@ -407,7 +410,7 @@ A passing Test from the Workers page wakes a sleeping worker early. A quota neve
 
 **The Status page** (`/city/status`): every minute the dispatcher saves one snapshot in `city_state` (`vm_stats`): the VM's CPU (from `/proc/stat`, which containers share with the host), memory and swap (`/proc/meminfo`), load and uptime, the disk that holds `/srv/city`, and each running container's CPU (a share of the whole VM) and memory (without the reclaimable file cache, as `docker stats`). The page also shows the city's combined CPU and memory use, plus the city's measured disk use, each as a share of the VM's total. Every 10 minutes it adds the disk the city uses: Docker's images, volumes, build cache and containers (`GET /system/df`) and `/srv/city/projects`. The website only reads the snapshot and refreshes the page every 30 seconds; it says so when the dispatcher stops reporting. A failed sample is logged once and never stops the dispatcher. The page also shows the version of the website and of the dispatcher (from its snapshot) and says when they differ, for example a dispatcher not restarted after a new image.
 
-**The Usage page** (`/city/usage`): shows known job tokens summed per worker for today, the current ISO week and the last 30 days, plus the per-day breakdown. Jobs whose reports do not include `tokens_used` are counted as unknown. It also shows planner automatic review runs and their total duration per UTC day. Providers do not expose remaining quota; the page links to Claude's usage settings.
+**The Usage page** (`/city/usage`): shows known job tokens summed per worker for today, the current ISO week and the last 30 days, plus the per-day breakdown. Jobs whose reports do not include `tokens_used` are counted as unknown. It also shows planner automatic review runs and their total duration per UTC day, and an estimate from Claude Code session files: input, output, cache read and cache write tokens per UTC day. The planner container reads the last 30 days from its private home, including nested subagent transcripts, counts each assistant message once, and writes only those numeric totals and dates to `/run/planner/usage.json`; that path is on the ttyd volume, mounted read-only in web. Providers do not expose remaining quota; the page links to Claude's usage settings.
 
 Git work (check, clone, init, prepare, collect, export, push) always runs in a short-lived container from the `city-app` image, never in the dispatcher: hooks are off (`core.hooksPath=/dev/null`), system and global git config are ignored, only the needed protocols are allowed, and only check, clone, the fetch before each job and push get network access.
 
@@ -419,7 +422,7 @@ A "?" next to the title of each signed-in page, and of its main sections (task g
 
 The home page (`/city/`) shows the whole city, refreshed every 2 seconds:
 
-- **The circle:** the planner in the centre, each worker around it, with its cost class. A spoke turns thick, with arrows, while the worker's job container moved data in the last 10 seconds.
+- **The city map:** each service is a linked building with its live health colour; the planner is the tallest tower in the centre, with lit windows during activity, and workers sit beside it with their cost class, current job and traffic activity. The map refreshes every 2 seconds. Moving workers and the active planner tower animate unless reduced motion is requested; **Animations off** saves your choice in the browser.
 - **Worker cards:** a dot and a word (green filled: working; green hollow: idle; amber: sleeping until its quota reset, or waiting for memory or for a paused city; red: error; grey: disabled or Paid and locked), the current job and its last log line, traffic, **quiet time** (since the job last wrote output: over 5 minutes shows in red), CPU and memory, and how long it has been in its state.
 - **Service cards:** db, web, dispatcher, ollama, planner, security, tester: up (green), starting (amber), or red when stopped, unhealthy, restarting or gone (its exit code, or "killed: out of memory"), with how long it has been down, traffic, CPU and memory against its cap, its last health check and restarts. A card opens the service's page: its live log (last lines, every 10 seconds), a 24-hour chart of its state and traffic, and **Restart**. The worker pages have the same chart.
 - **Job counts**, **questions waiting for you**, and **Pause the city** / **Resume the city**: while paused, no job and no preview build starts; running jobs finish. The tester skips its drills meanwhile.
@@ -483,7 +486,7 @@ During a run the service probes the website every second and writes any outage i
 - patch runs, each with its own page and log;
 - backups;
 - the releases of the pinned tools and their cool-down;
-- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; `city_update_mode = "auto"` marks it for application after the cool-down;
+- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; auto mode applies it only when the checkout is clean and has no commits outside the release history, then starts the normal image patch run;
 - settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `provider` or `cost` show old and new values and are marked as alerts. Secret-like keys (containing `api_key`, `apikey`, `token`, `secret`, `password`, `passwd`, `credential`, `private_key`, or ending in `key`) are alerts too, but their values are never stored or shown: only `(hidden)` when set, nothing when unset. The page also masks entries recorded before 0.9.19. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
@@ -580,6 +583,7 @@ The planner is you working with Claude Code, in a tmux session in the `planner` 
 How the terminal reaches you:
 - ttyd listens on a unix socket in the `planner-run` volume. It has no TCP port, so no container on a Docker network can reach it.
 - The website mounts that volume and proxies ttyd's page and WebSocket (`/city/planner/tty/`) after the same checks as every page: an admin session, plus the same origin for the WebSocket. Signing out or an expired session ends the terminal within 30 seconds.
+- The ttyd page and token are not cached. If the planner restarts while the page is opening, the WebSocket proxy waits up to 15 seconds for ttyd to return; the iframe URL also changes on each page load so browsers fetch a fresh terminal page.
 - An open terminal nobody types in does not keep the session alive.
 - Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
 - Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.

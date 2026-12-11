@@ -16,4 +16,10 @@
 <table><thead><tr><th>UTC day</th><th>Runs</th><th>Total minutes</th></tr></thead><tbody>
 {% for day in days|reverse %}{% set row = planner.get(day) %}<tr><td>{{ day }}</td><td>{{ row.runs if row else 0 }}</td><td>{{ "%.1f"|format(row.minutes|float) if row else "0.0" }}</td></tr>{% endfor %}
 </tbody></table>
+<h2>Planner token estimate</h2>
+<p>Estimate from Claude Code session files. Token counts are estimated from local session records.</p>
+{% if planner_estimate is none %}<p>no estimate yet</p>{% else %}
+<table><thead><tr><th>UTC day</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th></tr></thead><tbody>
+{% for day in days|reverse %}{% set row = planner_estimate.get(day) %}<tr><td>{{ day }}</td><td>{{ row.input if row else 0 }}</td><td>{{ row.output if row else 0 }}</td><td>{{ row.cache_read if row else 0 }}</td><td>{{ row.cache_write if row else 0 }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
 {% endblock %}

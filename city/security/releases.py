@@ -103,7 +103,7 @@ async def check_city_release(client: httpx.AsyncClient, repo: str, current_versi
         published = _when(data.get("published_at"))
         if published is None:
             return None
-        return {"name": "Agentopolis", "version": version, "published_at": published,
+        return {"name": "Agentopolis", "version": version, "tag": tag, "published_at": published,
                 "cooldown_ends": published + COOLDOWN}
     except Exception as exc:  # noqa: BLE001 - a GitHub outage must not fail the nightly run
         log(f"city release check failed for {repo}: {exc}")
