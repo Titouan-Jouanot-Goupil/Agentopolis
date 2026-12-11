@@ -18,6 +18,11 @@ note  = "Free ChatGPT plan, Codex limits; may be time-limited"
 reset       = "from_error"
 job_minutes = 60
 
+# Optional estimate for the Usage page; providers do not publish exact token quotas.
+# [quota]
+# tokens = 100000
+# window_hours = 5
+
 [codex]
 # container: the job container is the sandbox (the city's containers cannot
 # run Codex's own sandbox); a job can then read this worker's login, so use
