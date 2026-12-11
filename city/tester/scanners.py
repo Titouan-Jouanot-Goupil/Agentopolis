@@ -45,9 +45,8 @@ async def scanner_image(image: str):
     try:
         yield
     finally:
-        code, out = await run_cmd(["docker", "image", "rm", image], timeout=120, keep=None)
-        if code != 0:
-            raise RuntimeError(f"could not remove {image}: {out[-300:]}")
+        # Best effort: a failed removal must never hide the scan's result or error.
+        await run_cmd(["docker", "image", "rm", image], timeout=120, keep=None)
 
 
 def hardened(image: str, *, network: str, memory: str, tmpfs: list[str] | None = None,

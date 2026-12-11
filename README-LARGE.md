@@ -199,7 +199,8 @@ docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's m
 To turn the local model off and free its downloaded model space, stop Ollama, then remove its volume and image:
 
 ```bash
-docker compose --profile local-model stop ollama
+docker compose --profile local-model rm -sf ollama
+docker network rm city_models    # the dispatcher sees the local model as off only when this network is gone
 docker volume rm city_ollama
 docker image rm city-ollama:latest
 ```
