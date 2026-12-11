@@ -72,7 +72,7 @@ from pathlib import Path
 import httpx
 
 from city.adapters.common import code_hash, strip_ansi
-from city.config import DEFAULT_SETTINGS_PATH, Settings
+from city.config import DEFAULT_SETTINGS_PATH, Settings, apply_overrides
 from city.dispatcher import deps
 from city.dispatcher import cleanup as job_cleanup
 from city.dispatcher.ideas import idea_due, idea_job
@@ -96,7 +96,7 @@ TICK = 5.0
 MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900}
 REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
-SETTINGS_WATCH_SECONDS = 60                     # settings.toml is reported, never reloaded
+SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
 DEPS_PRUNE_SECONDS = 3600
 MAX_WORKER_TASKS = 2
@@ -173,6 +173,11 @@ def reported_cost(data: dict | None) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1_000_000:
         return float(value)
     return None
+
+
+async def reload_settings(base: Settings, records) -> Settings:
+    """Apply database overrides to startup settings, validating editable values."""
+    return apply_overrides(base, await records.settings_overrides())
 
 
 # ---------- files shared with job containers ----------
@@ -267,6 +272,7 @@ def clean_report(raw: bytes | None) -> dict | None:
 
 class Dispatcher:
     def __init__(self, settings: Settings, records: Records, docker: Docker, dsn: str | None = None):
+        self.base_settings = settings
         self.settings = settings
         self.records = records
         self.docker = docker
@@ -392,9 +398,15 @@ class Dispatcher:
                 await asyncio.wait(running, timeout=SHUTDOWN_SECONDS)
 
     async def watch_settings(self) -> None:
-        """Record settings.toml changes for review; settings remain loaded at startup."""
+        """Refresh editable overrides and record settings.toml changes for review."""
         while True:
             try:
+                try:
+                    self.settings = await reload_settings(self.base_settings, self.records)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - a bad override must not stop file watching
+                    log.warning("settings override reload failed: %s: %s", type(exc).__name__, exc)
                 previous = await self.records.state_get("settings_watch")
                 previous = {k: v for k, v in (previous or {}).items() if k != "at"}
                 try:

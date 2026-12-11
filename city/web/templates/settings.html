@@ -6,6 +6,26 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
+<section class="panel" id="editable-settings">
+  <h2>Editable settings</h2>
+  <p class="muted small">Changes are saved in the database and applied immediately in the web app. The dispatcher picks them up within 60 seconds. “File value” is from <code>settings.toml</code>.</p>
+  <table class="stack"><thead><tr><th>Setting</th><th>File value</th><th>Override</th><th>Applied value</th><th></th></tr></thead>
+    <tbody>{% for item in editable %}
+      <tr><td class="lead"><code>{{ item.key }}</code></td><td data-label="File value"><code>{{ item.file }}</code></td>
+        <td data-label="Override">{% if item.has_override %}<code>{{ item.override }}</code>{% else %}<span class="muted">none</span>{% endif %}</td>
+        <td data-label="Applied value"><form method="post" action="{{ base_path }}/settings/setting-save" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ item.key }}">
+          {% if item.kind == "bool" %}<select name="value"><option value="true"{% if item.value %} selected{% endif %}>true</option><option value="false"{% if not item.value %} selected{% endif %}>false</option></select>
+          {% elif item.kind == "int" %}<input name="value" type="number" value="{{ item.value }}" required>
+          {% else %}<input name="value" value="{{ item.value }}">{% endif %}
+          <button type="submit">Save</button></form></td>
+        <td>{% if item.has_override %}<form method="post" action="{{ base_path }}/settings/setting-reset" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ item.key }}">
+          <button type="submit" class="secondary">Reset to file</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+
 <section class="panel">
   <h2>Paid workers {{ help("paid") }}</h2>
   {% if not s.allow_paid_workers %}

@@ -300,13 +300,19 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `issues_per_run` | 5 | At most this many issues in one issue run (1 to 20) |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
 
-The web settings editor stores overrides in PostgreSQL and applies them over
-`settings.toml`. Only the explicit `EDITABLE` allowlist in `city/config.py` may
-be overridden. Security settings, login/session policy, self-update, issue
-source, git hosts, ports, and all tester settings (including tester attack
-scope), paid work, API keys and providers, credentials, `base_path`, and
-`public_url` remain file-only. These overrides are ordinary settings and are
-not listed on the Security page.
+The Settings page shows each key in the explicit `EDITABLE` allowlist in
+`city/config.py`, its value from the settings loaded at startup, and any
+PostgreSQL override. The web app applies a saved override immediately; the
+dispatcher applies it within 60 seconds. Editing `settings.toml` while the
+services run does not reload those settings: the dispatcher records the change
+for review, and a service restart loads the new file values.
+Administrators can save an override or reset it to the file value. The web app
+applies a save immediately; the dispatcher refreshes overrides within 60
+seconds. Security settings, login/session policy, self-update, issue source,
+git hosts, ports, all tester settings (including tester attack scope), paid
+work, API keys and providers, credentials, `base_path`, and `public_url`
+remain file-only. These overrides are ordinary settings and are not listed on
+the Security page.
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
 

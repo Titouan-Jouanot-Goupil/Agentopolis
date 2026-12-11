@@ -85,6 +85,7 @@ def create_app(
     base = settings.base_path
 
     inner = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    inner.state.base_settings = settings
     inner.state.settings = settings
     inner.state.store = store
     inner.state.records = records        # city.records.Records: projects, jobs, workers
