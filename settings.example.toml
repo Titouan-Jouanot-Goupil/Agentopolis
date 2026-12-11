@@ -1,5 +1,7 @@
 # Copy to /srv/city/settings.toml (ops/make-secrets.sh does it once) and edit there.
 # That file is instance-specific and never committed.
+# The web settings editor can override only its explicitly allowed operational keys;
+# security, tester attack scope, paid work, credentials, and deployment addresses stay here.
 
 # Every page, route, asset and cookie lives under this path.
 base_path = "/city"

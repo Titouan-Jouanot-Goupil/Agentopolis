@@ -9,8 +9,9 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
+from typing import get_args, get_origin, get_type_hints
 
 DEFAULT_SETTINGS_PATH = "/srv/city/settings.toml"
 DEFAULT_SECRETS_DIR = "/run/secrets"
@@ -201,6 +202,47 @@ def read_secret(name: str, secrets_dir: str = DEFAULT_SECRETS_DIR) -> str:
 
 
 _KNOWN = set(Settings.__dataclass_fields__)
+
+# Settings an administrator may change through the web UI. Keep this explicit:
+# security controls, tester attack scope, paid work, credentials, and deployment
+# addresses stay in settings.toml.
+EDITABLE = frozenset({
+    "session_idle_hours", "login_max_failures", "login_lock_minutes",
+    "max_running", "git_hosts", "expected_ports", "jobs_cleanup_days",
+    "jobs_archive_days", "previews_keep_days", "job_memory_mb", "memory_reserve_mb",
+    "city_update_repo", "city_update_mode", "tests_enabled", "tester_health_minutes",
+    "tester_website_hours", "tester_passive_utc", "tester_weekly_day", "tester_restore_utc",
+    "tester_review_utc", "preview_memory_mb", "preview_minutes",
+    "incident_minutes", "deps_keep", "build_on_review", "planner_auto_review",
+    "planner_review_minutes", "planner_reviews_per_day", "planner_idle_minutes",
+    "planner_review_timeout_minutes", "issues_repo", "issues_project", "issues_check_minutes",
+    "issues_per_run",
+})
+
+
+def apply_overrides(settings: Settings, rows) -> Settings:
+    """Apply validated database values for explicitly web-editable settings."""
+    hints = get_type_hints(Settings)
+    values = {}
+    for row in rows:
+        key, value = row["key"], row["value"]
+        if key not in EDITABLE:
+            continue
+        expected = hints[key]
+        if expected in (str, int, bool, float):
+            valid = type(value) is expected
+        elif get_origin(expected) is list:
+            item_type = get_args(expected)[0]
+            valid = isinstance(value, list) and all(type(item) is item_type for item in value)
+        else:
+            valid = isinstance(value, expected)
+        if not valid:
+            raise ConfigError(f"invalid type for setting override {key!r}")
+        values[key] = value
+    updated = Settings(**{**{f.name: getattr(settings, f.name) for f in fields(Settings)}, **values})
+    if hasattr(settings, "unknown_keys"):
+        updated.unknown_keys = settings.unknown_keys  # type: ignore[attr-defined]
+    return updated
 
 
 def load_settings(path: str | None = None, **overrides) -> Settings:
