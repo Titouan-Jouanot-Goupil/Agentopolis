@@ -24,7 +24,7 @@ def run(repo, tag="v0.9.12", current="0.9.11", status=200):
 def test_newer_city_release_has_cooldown():
     result, calls = run("owner/project")
     published = datetime(2026, 12, 1, 12, tzinfo=UTC)
-    assert result == {"name": "Agentopolis", "version": "0.9.12", "published_at": published,
+    assert result == {"name": "Agentopolis", "version": "0.9.12", "tag": "v0.9.12", "published_at": published,
                       "cooldown_ends": published + timedelta(days=7)}
     assert len(calls) == 1
     assert calls[0].url.path == "/repos/owner/project/releases/latest"
