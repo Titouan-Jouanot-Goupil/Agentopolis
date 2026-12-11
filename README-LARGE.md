@@ -35,6 +35,8 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.20 | The agentopolis project's main brought level with the city: the issue-run jobs (9.15) and the city's 0.9.16-0.9.19 together | Built |
 | 9.23 | Fix: the Security page crashed (500) once a settings change carried values: Jinja resolved `change.values` to the dict's `values` method; it reads `change.get("values")` now | Built |
 | 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
+| 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
+| 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
 | 9.26 | The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
 | 10 | First project | Not started |
 
@@ -298,6 +300,20 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `issues_check_minutes` | 60 | How often the dispatcher reads the issues (15 to 1440) |
 | `issues_per_run` | 5 | At most this many issues in one issue run (1 to 20) |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |
+
+The Settings page shows each key in the explicit `EDITABLE` allowlist in
+`city/config.py`, its value from the settings loaded at startup, and any
+PostgreSQL override. The web app applies a saved override immediately; the
+dispatcher applies it within 60 seconds. Editing `settings.toml` while the
+services run does not reload those settings: the dispatcher records the change
+for review, and a service restart loads the new file values.
+Administrators can save an override or reset it to the file value. The web app
+applies a save immediately; the dispatcher refreshes overrides within 60
+seconds. Security settings, login/session policy, self-update, issue source,
+git hosts, ports, all tester settings (including tester attack scope), paid
+work, API keys and providers, credentials, `base_path`, and `public_url`
+remain file-only. These overrides are ordinary settings and are not listed on
+the Security page.
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
 

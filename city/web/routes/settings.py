@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city.config import EDITABLE, ConfigError, apply_overrides
 from city.projects import credentials
 from city.projects.credentials import CredentialError
 from city.web.pages import admin, checked_form, go, render
@@ -28,6 +29,13 @@ CONFIRM_WORD = "PAID"
 async def settings_page(request: Request) -> Response:
     session = await admin(request)
     settings = request.app.state.settings
+    file_settings = request.app.state.base_settings
+    overrides = await request.app.state.records.settings_overrides()
+    override_map = {row["key"]: row["value"] for row in overrides if row["key"] in EDITABLE}
+    editable = [{"key": key, "file": getattr(file_settings, key), "override": override_map.get(key),
+                 "has_override": key in override_map, "value": getattr(settings, key),
+                 "kind": type(getattr(file_settings, key)).__name__}
+                for key in sorted(EDITABLE)]
     records = request.app.state.records
     workers = await records.workers_list(include_removed=False)
     spent = await records.spend_month()
@@ -38,7 +46,7 @@ async def settings_page(request: Request) -> Response:
     return render(request, "settings.html", session, s=settings, confirmation=confirmation,
                   paid_workers=paid_workers, error=request.query_params.get("error"),
                   note=request.query_params.get("note"), credentials=creds,
-                  shown=request.query_params.get("key"))
+                  shown=request.query_params.get("key"), editable=editable)
 
 
 @router.post("/settings/{action}")
@@ -52,6 +60,33 @@ async def settings_action(request: Request, action: str) -> Response:
         return go(request, f"/settings?{key}={quote(message)}{anchor}")
 
     root = settings.git_credentials_dir
+    if action in ("setting-save", "setting-reset"):
+        key = str(form.get("key", ""))
+        if key not in EDITABLE:
+            return Response("Forbidden setting", status_code=400)
+        if action == "setting-reset":
+            await records.settings_override_delete(key)
+            updated = apply_overrides(request.app.state.base_settings, await records.settings_overrides())
+            request.app.state.settings = updated
+            return back(f"{key} reset to its settings.toml value.", "note", "#editable-settings")
+        raw = str(form.get("value", ""))
+        base_settings = request.app.state.base_settings
+        current = getattr(base_settings, key)
+        try:
+            if isinstance(current, bool):
+                if raw.casefold() not in ("true", "false"):
+                    raise ValueError("choose true or false")
+                value = raw.casefold() == "true"
+            elif isinstance(current, int):
+                value = int(raw)
+            else:
+                value = raw
+            updated = apply_overrides(base_settings, [{"key": key, "value": value}])
+        except (ValueError, ConfigError) as exc:
+            return back(str(exc), anchor="#editable-settings")
+        await records.settings_override_set(key, getattr(updated, key))
+        request.app.state.settings = apply_overrides(base_settings, await records.settings_overrides())
+        return back(f"{key} saved and applied.", "note", "#editable-settings")
     if action in ("git-key", "git-token", "git-delete"):
         try:
             if action == "git-key":
