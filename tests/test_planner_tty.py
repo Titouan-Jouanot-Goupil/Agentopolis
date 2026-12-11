@@ -1,8 +1,20 @@
 """Focused tests for ttyd reconnects after its container restarts."""
 
 import asyncio
+from types import SimpleNamespace
 
 from city.web.routes import planner
+
+
+def test_ttyd_page_headers_disable_caching():
+    request = SimpleNamespace(headers={}, url=SimpleNamespace(scheme="https"))
+    assert planner.tty_headers(request)["cache-control"] == "no-store"
+
+
+def test_browser_gets_only_a_subprotocol_accepted_by_ttyd():
+    ws = SimpleNamespace(scope={"subprotocols": ["other", "tty"]})
+    assert planner.browser_subprotocol(ws, SimpleNamespace(subprotocol="tty")) == "tty"
+    assert planner.browser_subprotocol(ws, SimpleNamespace(subprotocol=None)) is None
 
 
 def test_ttyd_connect_retries_until_fake_upstream_is_ready(monkeypatch):

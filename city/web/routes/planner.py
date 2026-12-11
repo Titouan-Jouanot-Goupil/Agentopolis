@@ -121,6 +121,12 @@ def refusal(conn, has_session: bool) -> str:
     return "" if has_session else "no admin session (signed out or expired)"
 
 
+def browser_subprotocol(ws: WebSocket, upstream) -> str | None:
+    """Select only a subprotocol both the browser offered and ttyd accepted."""
+    offered = ws.scope.get("subprotocols") or []
+    return next((protocol for protocol in offered if protocol == upstream.subprotocol), None)
+
+
 async def connect_ttyd(path: str):
     """Wait briefly for ttyd to recreate its socket after a container restart."""
     from websockets.asyncio.client import unix_connect
@@ -163,8 +169,7 @@ async def tty_ws(ws: WebSocket) -> None:
         await ws.close(code=1011, reason="Planner terminal unavailable; ttyd did not start")
         return
     log.info("planner terminal opened for %s", session.admin_name)
-    wanted = ws.scope.get("subprotocols") or []
-    await ws.accept(subprotocol=next((protocol for protocol in wanted if protocol == upstream.subprotocol), None))
+    await ws.accept(subprotocol=browser_subprotocol(ws, upstream))
 
     typed = asyncio.Event()
 
