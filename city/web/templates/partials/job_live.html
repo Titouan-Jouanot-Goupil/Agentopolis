@@ -3,7 +3,7 @@
     <dt>Status</dt><dd><span class="badge {{ job.status }}">{{ job.status | replace("_", " ") }}</span>{% if job.pause_reason %} <span class="muted">paused: {{ job.pause_reason }}</span>{% endif %}
       {% if job.status in ("ready", "retry") %}<span class="muted"> · waiting for a free worker{% if job.depends_on %} and for jobs {{ job.depends_on | join(", ") }}{% endif %}</span>{% endif %}</dd>
     <dt>Worker</dt><dd>{% if job.worker_name %}<a href="{{ base_path }}/workers/{{ job.worker_slug }}">{{ job.worker_name }}</a> {% with w = {"cost_class": job.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% else %}none yet{% endif %}</dd>
-    <dt>Branch</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% if job.base_commit %} <span class="muted">from {{ job.base_commit[:10] }}</span>{% endif %}{% else %}<span class="muted">made when a worker claims it</span>{% endif %}</dd>
+    {% if job.kind != "idea" %}<dt>Branch</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% if job.base_commit %} <span class="muted">from {{ job.base_commit[:10] }}</span>{% endif %}{% else %}<span class="muted">made when a worker claims it</span>{% endif %}</dd>{% endif %}
     <dt>Attempts</dt><dd>{{ job.attempts }}{% if job.handoff_count %} · {{ job.handoff_count }} handoffs{% endif %}</dd>
     {% if job.started_at %}<dt>Started</dt><dd>{{ job.started_at | dt }}{% if job.finished_at %} · finished {{ job.finished_at | dt }}{% endif %}</dd>{% endif %}
   </dl>
