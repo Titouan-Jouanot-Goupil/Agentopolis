@@ -21,7 +21,7 @@ SERVICES = {
     "security": "scans, patches, backups",
     "tester": "health checks, website checks, drills",
 }
-ORDER = list(SERVICES)
+ORDER = ["db", "web", "dispatcher", "ollama", "planner", "security", "tester"]
 
 
 def parse_time(value) -> datetime | None:
