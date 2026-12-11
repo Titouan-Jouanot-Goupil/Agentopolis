@@ -106,7 +106,10 @@ def test_weekly_crash_drills_include_the_secrets_probe():
     assert "Sundays" in service.schedule_text("drills", Settings())
 
 
-def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings():
+def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings(tmp_path, monkeypatch):
+    monkeypatch.setattr(secret_drill, "PROBE_ROOT", tmp_path / "probe-mounts")
+    reports = []
+    monkeypatch.setattr(secret_drill.report, "request", lambda *a, **kw: reports.append((a, kw)))
     svc, run = secret_probe_fixture({})
     asyncio.run(secret_drill.probe(svc, run))
     assert len(svc.docker.specs) == 3
@@ -118,6 +121,7 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     assert {"Type": "volume", "Source": "city_login-codex", "Target": "/login", "ReadOnly": False} \
         in svc.docker.specs[0]["HostConfig"]["Mounts"]
     assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
+    assert not reports
 
     svc, run = secret_probe_fixture({"worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}]})
     asyncio.run(secret_drill.probe(svc, run))
@@ -127,6 +131,8 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     assert findings[0]["severity"] == "critical"
     assert findings[0]["title"] == "Readable secret in worker: /login/auth.json"
     assert findings[0]["detail"] == ""
+    assert reports[0][0][0] == "incident"
+    assert "worker: /login/auth.json" in reports[0][0][1]
 
 
 def drill_job(logs: Path, goal: str, **extra) -> None:
