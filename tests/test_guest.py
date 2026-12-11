@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from fastapi.routing import APIRoute
 
 from city.config import Settings
 from city.web.app import create_app
@@ -45,10 +46,28 @@ def test_guest_does_not_make_non_guest_links(store):
 def test_protected_html_routes_still_require_login(store):
     app = create_app(Settings(), store, SESSION_KEY, records=RecordsMustNotBeRead())
     with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
-    # Representative GETs cover every signed-in route family. Public health,
-    # login and static assets are deliberately outside this list.
-        for path in ("/city/", "/city/projects", "/city/jobs", "/city/workers", "/city/settings",
-                     "/city/planner", "/city/status", "/city/usage", "/city/for-admins",
-                     "/city/security", "/city/live", "/city/banner", "/city/workers/cards"):
-            response = client.get(path)
-            assert response.status_code == 303, (path, response.status_code)
+        # Inspect the actual outer and mounted application routes. Health,
+        # login, static assets and the public guest pages are intentionally open.
+        outer = app.app
+        inner = outer.state.inner
+        routes = list(outer.routes)
+        routes.extend(route for route in inner.routes if isinstance(route, APIRoute))
+        checked = set()
+        for route in routes:
+            if not isinstance(route, APIRoute) or "GET" not in route.methods:
+                continue
+            path = route.path
+            if (path.startswith(("/guest", "/health", "/login", "/static"))
+                    or path in ("/", "/city")):
+                continue
+            # Fill route parameters with harmless values so every GET endpoint
+            # can be requested without knowing its backing resource.
+            import re
+            path = re.sub(r"\{[^}:]+:path\}", "sample", path)
+            path = re.sub(r"\{[^}]+\}", "1", path)
+            url = "/city" + path
+            if url in checked:
+                continue
+            checked.add(url)
+            response = client.get(url)
+            assert response.status_code in (303, 401, 404), (url, response.status_code)

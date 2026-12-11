@@ -1,23 +1,22 @@
 """Public, read-only demo pages. These handlers use no live city services."""
 
+import os
 from pathlib import Path
-import re
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-import markdown
-
 from city.web.demo import DEMO_JOBS, DEMO_PROJECT, DEMO_WORKERS, demo_city
+from city.web.help import HELP
 
 router = APIRouter()
-README = Path(__file__).resolve().parents[3] / "README.md"
+REPO_README = Path(__file__).resolve().parents[3] / "README.md"
 
 
 def render(request: Request, template: str, **context) -> HTMLResponse:
     response = request.app.state.templates.TemplateResponse(
         request, template, context
     )
-    response.headers["cache-control"] = "public, max-age=300"
+    response.headers["cache-control"] = "no-store"
     return response
 
 
@@ -30,12 +29,15 @@ async def guest(request: Request) -> HTMLResponse:
 @router.get("/guest/readme", response_class=HTMLResponse)
 async def guest_readme(request: Request) -> HTMLResponse:
     # This is the sole filesystem read permitted in guest handlers.
-    body = markdown.markdown(README.read_text(encoding="utf-8"), extensions=["fenced_code", "tables"])
-    # README links can target pages outside the guest area; preserve their labels only.
-    body = re.sub(r"<a\b[^>]*>(.*?)</a>", r"\1", body, flags=re.IGNORECASE | re.DOTALL)
+    configured = Path(os.environ.get("CITY_README", "/app/README.md"))
+    readme = configured if configured.is_file() else REPO_README
+    try:
+        body = readme.read_text(encoding="utf-8") if readme.is_file() else ""
+    except OSError:
+        body = ""
     return render(request, "guest_readme.html", readme=body)
 
 
 @router.get("/guest/help", response_class=HTMLResponse)
 async def guest_help(request: Request) -> HTMLResponse:
-    return render(request, "guest_help.html")
+    return render(request, "guest_help.html", help_entries=HELP.values())
