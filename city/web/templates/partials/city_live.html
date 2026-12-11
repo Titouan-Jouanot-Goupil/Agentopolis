@@ -18,32 +18,31 @@
 {% endif %}
 
 {% if v %}
-<section class="map" aria-label="The circle: the planner in the centre, the workers around it">
-  {% set c = v.circle %}
-  <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-labelledby="map-title">
-    <title id="map-title">The planner in the centre and {{ v.workers | length }} worker{{ "s" if v.workers | length != 1 }} around it; {{ v.transmitting }} transmitting.</title>
-    <defs>
-      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
-    </defs>
-    {% for n in c.nodes %}
-    <line x1="{{ n.x1 }}" y1="{{ n.y1 }}" x2="{{ n.x2 }}" y2="{{ n.y2 }}" class="spoke{% if n.transmitting %} live{% endif %} {{ n.color }}"{% if n.transmitting %} marker-start="url(#arrow)" marker-end="url(#arrow)"{% endif %}/>
-    {% endfor %}
-    {% set p = v.planner %}
-    <a href="{{ base_path }}/planner">
-      <circle cx="{{ c.cx }}" cy="{{ c.cy }}" r="38" class="node planner {{ p.color if p else 'grey' }}"/>
-      <text x="{{ c.cx }}" y="{{ c.cy - 2 }}" class="label strong" text-anchor="middle">Planner</text>
-      <text x="{{ c.cx }}" y="{{ c.cy + 14 }}" class="label small" text-anchor="middle">{{ p.word if p else "unknown" }}</text>
-    </a>
-    {% for n in c.nodes %}
-    <a href="{{ base_path }}/workers/{{ n.slug }}">
-      <circle cx="{{ n.x }}" cy="{{ n.y }}" r="24" class="node {{ n.color }}"><title>{{ n.name }}: {{ n.word }}</title></circle>
-      <text x="{{ n.x }}" y="{{ n.y + 4 }}" class="label small" text-anchor="middle">{{ n.cost_class }}</text>
-      <text x="{{ n.x }}" y="{{ n.label_y }}" class="label strong" text-anchor="middle">{{ n.name[:22] }}</text>
-      <text x="{{ n.x }}" y="{{ n.label_y + 14 }}" class="label small" text-anchor="middle">{% if n.jobs %}#{{ n.jobs[0].id }}{% if n.transmitting %} · transmitting{% elif n.quiet %} · quiet {{ n.quiet }}{% endif %}{% else %}{{ n.word[:30] }}{% endif %}</text>
+<div class="map-tools"><span class="muted small">Live city map · refreshes every 2 seconds</span><button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></div>
+<section class="city-scene" aria-label="City map: services, planner and workers">
+  <div class="service-skyline" aria-label="Services">
+    {% for s in v.services %}
+    <a class="service-building {{ s.color }}" href="{{ base_path }}/services/{{ s.name }}" aria-label="{{ s.name }}: {{ s.word }}">
+      <span class="building-cap"></span><span class="building-windows" aria-hidden="true">{% for _ in range(12) %}<i></i>{% endfor %}</span>
+      <strong>{{ s.name }}</strong><small>{{ s.word }}</small>
     </a>
     {% endfor %}
-    {% if not c.nodes %}<text x="{{ c.cx }}" y="{{ c.cy + 70 }}" class="label small" text-anchor="middle">No worker yet: add one on the Workers page.</text>{% endif %}
-  </svg>
+  </div>
+  <div class="city-centre">
+    <div class="planner-block">
+      {% set p = v.planner %}
+      <a class="planner-tower {{ p.color if p else 'grey' }}{% if p and p.transmitting %} active-run{% endif %}" href="{{ base_path }}/planner" aria-label="Planner: {{ p.word if p else 'unknown' }}">
+        <span class="tower-spire"></span><span class="tower-windows" aria-hidden="true">{% for _ in range(24) %}<i></i>{% endfor %}</span>
+        <strong>Planner</strong><small>{{ p.word if p else "unknown" }}</small>
+      </a>
+    </div>
+    <div class="worker-row" aria-label="Workers">
+      {% for n in v.workers %}<a class="worker-marker {{ n.color }}{% if n.transmitting %} transmitting{% endif %}" href="{{ base_path }}/workers/{{ n.slug }}" title="{{ n.name }}: {{ n.word }}">
+        <span class="worker-dot">{{ n.cost_class }}</span><strong>{{ n.name[:22] }}</strong><small>{% if n.jobs %}#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}{% if n.transmitting %} · transmitting{% elif n.quiet %} · quiet {{ n.quiet }}{% endif %}{% else %}{{ n.word }}{% endif %}</small>
+      </a>{% endfor %}
+      {% if not v.workers %}<span class="muted">No worker yet: add one on the Workers page.</span>{% endif %}
+    </div>
+  </div>
 </section>
 
 <h2>Workers</h2>

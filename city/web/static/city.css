@@ -136,6 +136,54 @@ meter { display: block; width: 100%; height: .75rem; margin-top: .35rem; }
 td meter { max-width: 10rem; }
 
 /* ---- the city map (phase 9) ---- */
+.map-tools { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-top: 1.1rem; }
+.map-tools button { margin: 0; }
+.city-scene { --window: #7e8795; position: relative; overflow: hidden; margin-top: .5rem; padding: 1.2rem 1rem 1rem; border-radius: 12px; background: linear-gradient(180deg, #a9d8ef 0%, #d7ecf2 63%, #8bb98b 63%, #719a70 100%); }
+@media (prefers-color-scheme: dark) { .city-scene { background: linear-gradient(180deg, #172c48 0%, #33475b 63%, #405e49 63%, #304936 100%); } }
+.service-skyline { display: flex; align-items: end; justify-content: center; gap: clamp(.3rem, 1.4vw, 1rem); min-height: 10rem; padding: .5rem .3rem 0; }
+.service-building { --health: #858b96; position: relative; display: flex; flex-direction: column; justify-content: end; align-items: center; width: clamp(4rem, 10vw, 7rem); min-width: 0; height: clamp(7rem, 19vw, 11rem); padding: .5rem .25rem .4rem; overflow: hidden; border: 1px solid color-mix(in srgb, var(--health), #fff 20%); border-radius: 5px 5px 0 0; background: linear-gradient(90deg, rgb(20 30 43 / .9), rgb(55 69 83 / .94) 50%, rgb(20 30 43 / .92)); color: white; text-align: center; text-decoration: none; box-shadow: 0 5px 12px rgb(0 0 0 / .2); }
+.service-building:nth-child(2n) { height: clamp(8rem, 22vw, 13rem); }
+.service-building:nth-child(3n) { height: clamp(6.5rem, 17vw, 10rem); }
+.service-building.green, .service-building.hollow { --health: #32bd60; }
+.service-building.amber { --health: #ffba22; }
+.service-building.red { --health: #ff554a; }
+.service-building.grey { --health: #9da5b2; }
+.building-cap { position: absolute; top: 0; width: 100%; height: 7px; background: var(--health); box-shadow: 0 0 12px var(--health); }
+.building-windows { display: grid; grid-template-columns: repeat(3, 1fr); gap: .35rem; width: 78%; margin: .25rem auto auto; }
+.building-windows i { height: .45rem; border-radius: 1px; background: var(--health); box-shadow: 0 0 6px color-mix(in srgb, var(--health), transparent 25%); }
+.service-building strong { width: 100%; overflow-wrap: anywhere; font-size: .78rem; }
+.service-building small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
+.city-centre { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr); align-items: end; gap: 1rem; padding: 0 .4rem; border-bottom: 5px solid #536e59; }
+.planner-block { display: flex; justify-content: center; align-items: end; min-height: 23rem; }
+.planner-tower { --health: #9da5b2; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: end; width: clamp(8rem, 18vw, 12rem); height: 21rem; padding: .5rem .4rem; overflow: visible; border: 2px solid color-mix(in srgb, var(--health), white 22%); border-radius: 3rem 3rem .2rem .2rem; background: linear-gradient(90deg, #263044, #47546b 50%, #253044); color: white; text-decoration: none; box-shadow: 0 0 18px color-mix(in srgb, var(--health), transparent 50%); }
+.planner-tower.green, .planner-tower.hollow { --health: #42c76a; }
+.planner-tower.amber { --health: #ffc044; }
+.planner-tower.red { --health: #ff6257; }
+.planner-tower.grey { --health: #abb3c0; }
+.tower-spire { position: absolute; bottom: 100%; width: 2px; height: 2.4rem; background: var(--health); box-shadow: 0 0 8px var(--health); }
+.tower-windows { display: grid; grid-template-columns: repeat(4, 1fr); gap: .55rem .45rem; width: 75%; margin: auto auto .5rem; }
+.tower-windows i { height: .55rem; background: color-mix(in srgb, var(--health), #fff 10%); opacity: .7; box-shadow: 0 0 6px var(--health); }
+.planner-tower.active-run .tower-windows i { animation: tower-light 1.5s ease-in-out infinite alternate; }
+.planner-tower.active-run .tower-windows i:nth-child(3n) { animation-delay: .6s; }
+.planner-tower.active-run .tower-windows i:nth-child(3n + 1) { animation-delay: 1s; }
+@keyframes tower-light { from { opacity: .35; } to { opacity: 1; } }
+.planner-tower strong { font-size: 1rem; }
+.planner-tower small { font-size: .75rem; }
+.worker-row { display: flex; flex-wrap: wrap; align-content: end; justify-content: center; gap: .6rem; padding: 1rem .25rem; }
+.worker-marker { display: flex; flex-direction: column; align-items: center; max-width: 9rem; color: var(--fg); text-decoration: none; text-align: center; }
+.worker-dot { display: grid; place-items: center; width: 2.7rem; height: 2.7rem; border: 3px solid #2e8b47; border-radius: 50%; background: var(--card); font-size: .65rem; }
+.worker-marker.green .worker-dot, .worker-marker.working .worker-dot { color: white; background: #2e8b47; }
+.worker-marker.amber .worker-dot { border-color: #e6a000; background: #e6a000; }
+.worker-marker.red .worker-dot, .worker-marker.error .worker-dot { border-color: var(--err); background: var(--err); color: white; }
+.worker-marker.grey .worker-dot { border-color: #8a8f99; background: #8a8f99; color: white; }
+.worker-marker strong { max-width: 100%; font-size: .75rem; }
+.worker-marker small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
+.worker-marker.transmitting .worker-dot { animation: worker-pulse 1.4s ease-in-out infinite; }
+@keyframes worker-pulse { 50% { box-shadow: 0 0 0 5px rgb(46 139 71 / .25); } }
+html.animations-off *, html.animations-off *::before, html.animations-off *::after { animation: none !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
+@media (max-width: 40rem) { .service-skyline { gap: .25rem; overflow-x: auto; justify-content: start; }.service-building { flex: 0 0 4.25rem; }.city-centre { grid-template-columns: 1fr; }.planner-block { min-height: 19rem; }.planner-tower { height: 17rem; }.worker-row { padding-top: .2rem; } }
+.map-tools + .city-scene { margin-bottom: 1rem; }
 .dot.green { background: #2e8b47; }
 .dot.hollow { background: transparent; }
 .dot.red { border-color: var(--err); background: var(--err); }
