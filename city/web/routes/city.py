@@ -209,7 +209,8 @@ def preview_file_response(target: Path, status: int, plain_base: str, signed_bas
 def preview_headers() -> dict:
     return {"content-security-policy": PREVIEW_CSP, "referrer-policy": "no-referrer",
             "x-content-type-options": "nosniff", "cache-control": "private, no-store",
-            "cross-origin-resource-policy": "same-origin"}
+            "cross-origin-resource-policy": "cross-origin",
+            "access-control-allow-origin": "*"}
 
 
 @router.get("/preview/{job_id}/{token}/{path:path}")
