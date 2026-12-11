@@ -34,6 +34,27 @@ def aggregate_jobs(rows: list[dict], today: date) -> dict:
     return {"workers": workers, "daily": daily}
 
 
+def window_total(rows: list[dict], start: datetime) -> int:
+    return sum(int(row["tokens_used"]) for row in rows
+               if row.get("started_at") and row["started_at"] >= start and row.get("tokens_used") is not None)
+
+
+def valid_quota(config: dict) -> tuple[int | None, int]:
+    quota = config.get("quota") if isinstance(config, dict) else None
+    quota = quota if isinstance(quota, dict) else {}
+    limit = quota.get("tokens")
+    hours = quota.get("window_hours", 24)
+    if not isinstance(hours, int) or isinstance(hours, bool) or hours <= 0:
+        hours = 24
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        limit = None
+    return limit, hours
+
+
+def tokens_left(limit: int | None, used: int) -> int | None:
+    return max(limit - used, 0) if limit is not None else None
+
+
 @router.get("/usage", response_class=HTMLResponse)
 async def usage_page(request: Request) -> Response:
     session = await admin(request)
@@ -41,8 +62,30 @@ async def usage_page(request: Request) -> Response:
     since = now - timedelta(days=30)
     jobs = await request.app.state.records.usage_jobs(since)
     planner = await request.app.state.records.usage_planner(since)
+    worker_rows = await request.app.state.records.workers_list(include_removed=False)
+    observed_state = await request.app.state.records.state_get("observed_limits") or {}
+    observed = observed_state.get("workers", {})
+    window_workers = []
+    for worker in worker_rows:
+        limit, hours = valid_quota(worker.get("config") or {})
+        start = now - timedelta(hours=hours)
+        reset_at = worker.get("resets_at")
+        if reset_at and worker.get("status") == "sleeping":
+            try:
+                reset_at = reset_at if isinstance(reset_at, datetime) else datetime.fromisoformat(str(reset_at).replace("Z", "+00:00"))
+                reset_at = reset_at.astimezone(UTC)
+            except (ValueError, TypeError):
+                reset_at = None
+        runs = await request.app.state.records.usage_window_jobs(worker["id"], start)
+        used = window_total(runs, start)
+        window_workers.append({"name": worker["name"], "limit": limit, "hours": hours, "used": used,
+                               "left": tokens_left(limit, used),
+                               "percent": min(used * 100 // limit, 100) if limit else 0,
+                               "resets_at": reset_at if worker.get("status") == "sleeping" else None,
+                               "observed": observed.get(worker["slug"])})
     aggregate = aggregate_jobs(jobs, now.date())
     days = [now.date() - timedelta(days=i) for i in range(30)]
     planner_by_day = {r["day"]: r for r in planner}
     return render(request, "usage.html", session, workers=aggregate["workers"], daily=aggregate["daily"],
+                  window_workers=window_workers,
                   days=days, planner=planner_by_day)

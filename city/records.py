@@ -69,6 +69,11 @@ class Records:
             " j.report->>'tokens_used' AS tokens_used FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
             " WHERE COALESCE(j.finished_at, j.updated_at) >= %s ORDER BY day, worker", (since,))
 
+    async def usage_window_jobs(self, worker_id: int, since: datetime) -> list[dict]:
+        return await self._all(
+            "SELECT j.started_at, j.report->>'tokens_used' AS tokens_used FROM jobs j"
+            " WHERE j.worker_id = %s AND j.started_at >= %s ORDER BY j.started_at", (worker_id, since))
+
     async def usage_planner(self, since: datetime) -> list[dict]:
         return await self._all(
             "SELECT (started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"

@@ -1251,6 +1251,19 @@ class Dispatcher:
         """The worker sleeps until its quota resets; the job, its work committed by the
         adapter and its handoff written, goes back to ready for any other worker at once."""
         now = datetime.now(UTC)
+        quota = (worker.get("config") or {}).get("quota") or {}
+        hours = quota.get("window_hours", 24)
+        if not isinstance(hours, int) or isinstance(hours, bool) or hours <= 0:
+            hours = 24
+        window_start = now - timedelta(hours=hours)
+        usage_rows = await self.records.usage_window_jobs(worker["id"], window_start)
+        observed_tokens = sum(int(row["tokens_used"]) for row in usage_rows if row.get("tokens_used") is not None)
+        if report.get("tokens_used") is not None:
+            observed_tokens += int(report["tokens_used"])
+        state = await self.records.state_get("observed_limits") or {"workers": {}}
+        observations = state.get("workers") or {}
+        observations[worker["slug"]] = {"tokens": observed_tokens, "at": now.isoformat(timespec="seconds")}
+        await self.records.state_set("observed_limits", {"workers": observations})
         fresh = await self.records.worker_get(worker["id"]) or worker
         until, source = wake_time(report, (worker.get("config") or {}).get("limits") or {},
                                   fresh.get("quota_hits") or 0, now)

@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
-from city.web.routes.usage import aggregate_jobs
+from city.web.routes.usage import aggregate_jobs, tokens_left, valid_quota, window_total
 
 
 def test_aggregate_jobs_by_worker_and_day_with_unknowns():
@@ -31,3 +31,19 @@ def test_iso_week_starts_monday():
         {"worker": "Ada", "day": date(2026, 12, 7), "tokens_used": 5},
     ], date(2026, 12, 10))
     assert result["workers"]["Ada"]["week"] == 5
+
+
+def test_window_total_sums_runs_started_in_window_only():
+    start = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    assert window_total([
+        {"started_at": start - timedelta(seconds=1), "tokens_used": "90"},
+        {"started_at": start, "tokens_used": "120"},
+        {"started_at": start + timedelta(hours=1), "tokens_used": None},
+    ], start) == 120
+
+
+def test_invalid_quota_values_are_ignored():
+    assert valid_quota({"quota": {"tokens": -3, "window_hours": True}}) == (None, 24)
+    assert valid_quota({"quota": {"tokens": 500, "window_hours": 5}}) == (500, 5)
+    assert tokens_left(500, 123) == 377
+    assert tokens_left(500, 700) == 0

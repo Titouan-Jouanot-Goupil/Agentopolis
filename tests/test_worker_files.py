@@ -45,6 +45,14 @@ def test_free_worker(tmp_path):
     assert file_status(wf, False) == ("idle", None)
 
 
+def test_optional_quota_values_are_positive_integers(tmp_path):
+    text = LOCAL + "\n[quota]\ntokens = 5000\nwindow_hours = 5\n"
+    wf = load_worker_text("local", text)
+    assert wf.quota == {"tokens": 5000, "window_hours": 5}
+    invalid = load_worker_text("local", LOCAL + "\n[quota]\ntokens = true\nwindow_hours = -1\n")
+    assert invalid.quota == {}
+
+
 def test_disabled(tmp_path):
     wf = load_worker_file(write(tmp_path, LOCAL.replace("enabled = true", "enabled = false")))
     assert file_status(wf, False)[0] == "disabled"
