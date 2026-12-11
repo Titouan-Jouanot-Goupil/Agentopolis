@@ -38,7 +38,8 @@ from city.tester.run import (DRILLS_OFF_KEY, WEB, TestRun, city_busy, services_s
                              wait_healthy)
 from city.workers.files import save_worker_file
 
-DRILLS = ("kill-job", "kill-dispatcher", "restart-db", "memory", "quota", "offline", "github", "disk")
+DRILLS = ("kill-job", "kill-dispatcher", "restart-db", "memory", "quota", "offline", "github", "disk",
+          "secrets")
 EXPECTED = {
     "kill-job": "back to ready; the other worker finishes it from the commits",
     "kill-dispatcher": "Docker restarts it within a minute; no job lost or run twice",
@@ -48,6 +49,7 @@ EXPECTED = {
     "offline": "the run stops cleanly; the job returns to ready; the other worker finishes it",
     "github": "reports queue locally and go out once GitHub is back",
     "disk": "a disk finding on the Security page and in a status report",
+    "secrets": "no secret-like path is readable in a worker, preview or planner review run",
     "reboot": "everything returns by itself; shutdown and boot reports pushed",
 }
 PROJECT = "drills"
@@ -485,7 +487,10 @@ async def run_drills(svc, run: TestRun, names: list[str] | None = None) -> str:
             run.log(f"{len(others)} job(s) still running: going on")
         await drills.setup()
         for name in names:
-            result = await run_one(svc, drills, run, name)
+            if name == "secrets":
+                result = await run_secrets(svc, run)
+            else:
+                result = await run_one(svc, drills, run, name)
             results[name] = result
             run.summary["drills"] = results
             await run.flush(force=True)
@@ -500,6 +505,26 @@ async def run_drills(svc, run: TestRun, names: list[str] | None = None) -> str:
     report.request("drill", "Crash drills done: " + ", ".join(f"{n} {r}" for n, r in results.items()) + ".",
                    sender="tester")
     return "failed" if failed else "ok"
+
+
+async def run_secrets(svc, parent: TestRun) -> str:
+    from city.tester.secret_drill import probe
+
+    run = TestRun(svc.records, "drill:secrets", parent.trigger)
+    await run.start()
+    run.summary["expected"] = EXPECTED["secrets"]
+    parent.log(f"drill secrets: {EXPECTED['secrets']}")
+    try:
+        await probe(svc, run)
+        result = "findings" if run.findings else "ok"
+    except Exception as exc:  # noqa: BLE001 - a failed probe is a failed drill
+        run.log(f"secrets probe failed: {type(exc).__name__}: {exc}")
+        run.summary["error"] = f"{type(exc).__name__}: {exc}"
+        result = "failed"
+    await run.finish(result)
+    parent.summary.setdefault("drills", {})["secrets"] = result
+    parent.log(f"drill secrets: {result}")
+    return result
 
 
 async def run_one(svc, drills: Drills, parent: TestRun, name: str) -> str:
