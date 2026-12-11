@@ -79,9 +79,14 @@ def test_usage_template_renders_quota_bar_and_unset_hint():
         request=SimpleNamespace(url=SimpleNamespace(path="/city/usage")), base_path="/city",
         city_version="0.9.29", admin="admin", csrf="token", window_workers=[
             {"name": "Ada", "limit": 500, "hours": 5, "used": 200, "left": 300,
-             "percent": 40, "resets_at": None, "observed": None},
-            {"name": "Lin", "limit": None, "hours": 24, "used": 12, "left": None,
-             "percent": 0, "resets_at": None, "observed": None},
+             "percent": 40, "resets_at": None, "observed": None, "limit_observed": False},
+            {"name": "Lin", "limit": 900, "hours": 24, "used": 12, "left": 888,
+             "percent": 0, "resets_at": None,
+             "observed": {"tokens": 900, "at": "2026-12-10T12:00:00+00:00"}, "limit_observed": True},
+            {"name": "No limit", "limit": None, "hours": 24, "used": 12, "left": None,
+             "percent": 0, "resets_at": None, "observed": None, "limit_observed": False},
         ], workers={}, daily={}, days=[], planner={})
     assert '<progress max="100" value="40"' in html
+    assert '<progress max="100" value="0"' in html
+    assert "900 tokens / 24h" in html and "(observed max, 2026-12-10)" in html
     assert "limit not set" in html and "[quota] tokens" in html

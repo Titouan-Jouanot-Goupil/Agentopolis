@@ -1287,7 +1287,10 @@ class Dispatcher:
                 observed_tokens += int(report["tokens_used"])
             state = await self.records.state_get("observed_limits") or {"workers": {}}
             observations = state.get("workers") or {}
-            observations[worker["slug"]] = {"tokens": observed_tokens, "at": now.isoformat(timespec="seconds")}
+            previous = observations.get(worker["slug"])
+            if not isinstance(previous, dict) or observed_tokens > int(previous.get("tokens", 0)):
+                observations[worker["slug"]] = {
+                    "tokens": observed_tokens, "at": now.isoformat(timespec="seconds")}
             await self.records.state_set("observed_limits", {"workers": observations})
         except Exception:  # noqa: BLE001
             log.exception("could not record observed token limit for worker %s", worker["slug"])
