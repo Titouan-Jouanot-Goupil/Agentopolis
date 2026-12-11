@@ -284,6 +284,34 @@ def test_scanner_containers_are_hardened():
     assert "no-new-privileges" in cmd and cmd[-1] == scanners.ZAP
 
 
+def test_scanner_image_is_built_when_missing_then_removed(monkeypatch):
+    events = []
+
+    async def run_cmd(cmd, **kwargs):
+        events.append(("docker", cmd))
+        return (1, "") if cmd[:3] == ["docker", "image", "inspect"] else (0, "removed")
+
+    class FakeCompose:
+        def __init__(self, path):
+            events.append(("compose", str(path)))
+
+        async def __call__(self, *args, **kwargs):
+            events.append(("build", args))
+            return 0, "built"
+
+    monkeypatch.setattr(scanners, "run_cmd", run_cmd)
+    monkeypatch.setattr(scanners, "Compose", FakeCompose)
+
+    async def body():
+        async with scanners.scanner_image(scanners.ZAP):
+            events.append(("scan", None))
+
+    asyncio.run(body())
+    assert [event[0] for event in events] == ["docker", "compose", "build", "scan", "docker"]
+    assert events[2][1][-1] == "scanner-zap"
+    assert events[-1][1][-2:] == ["rm", scanners.ZAP]
+
+
 # ---------- the code review ----------
 
 def test_the_city_routes_pass_the_review():

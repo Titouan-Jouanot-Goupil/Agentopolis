@@ -86,8 +86,9 @@ async def attack(svc, run: TestRun) -> None:
         await run.flush(force=True)
 
         run.log(f"ZAP full scan of the throwaway copy (at most {ZAP_MINUTES} minutes)")
-        code, out = await stack("run", "--rm", "--pull", "never", "zap", timeout=(ZAP_MINUTES + 15) * 60,
-                                env=env)
+        async with scanners.scanner_image(scanners.ZAP):
+            code, out = await stack("run", "--rm", "--pull", "never", "zap", timeout=(ZAP_MINUTES + 15) * 60,
+                                    env=env)
         report = scanners.json_after(out, "CITY-JSON")
         if isinstance(report, dict):
             run.summary["zap"] = scanners.zap_alerts(run, report, "zap", "ZAP full scan of the throwaway copy")
@@ -98,7 +99,8 @@ async def attack(svc, run: TestRun) -> None:
         await run.flush(force=True)
 
         run.log("Nuclei on the throwaway copy")
-        code, out = await stack("run", "--rm", "--pull", "never", "nuclei", timeout=45 * 60, env=env)
+        async with scanners.scanner_image(scanners.NUCLEI):
+            code, out = await stack("run", "--rm", "--pull", "never", "nuclei", timeout=45 * 60, env=env)
         run.summary["nuclei"] = scanners.nuclei_results(run, out, "the throwaway copy")
         run.log(f"Nuclei: {run.summary['nuclei']} (exit {code})")
     finally:
