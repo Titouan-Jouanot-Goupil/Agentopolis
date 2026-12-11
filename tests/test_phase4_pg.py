@@ -248,6 +248,7 @@ def test_cancel_a_job_in_review_or_failed(city):
     assert city.post(f"/city/jobs/{b}/cancel", data={"csrf": csrf}).status_code == 303
     assert city.call(city.records.job_get, b)["status"] == "cancelled"
     assert city.post(f"/city/jobs/{a}/retry", data={"csrf": csrf}).status_code == 303     # and back
+    assert city.call(city.records.job_get, a)["status"] in ("ready", "retry")
 
 
 def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
@@ -282,7 +283,6 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     to_review(city, work, {"summary": "Report"})
     assert city.post(f"/city/jobs/{work}/dismiss", data={"csrf": csrf}).status_code == 400
     assert city.get(f"/city/jobs/{work}/turn-into-job").status_code == 400
-    assert city.call(city.records.job_get, a)["status"] in ("ready", "retry")
 
 
 # ---------- the Planner page and its terminal ----------
