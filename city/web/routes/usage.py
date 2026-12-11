@@ -95,6 +95,11 @@ async def usage_page(request: Request) -> Response:
     window_workers = []
     for worker in worker_rows:
         limit, hours = valid_quota(worker.get("config") or {})
+        observation = observed.get(worker["slug"])
+        observed_limit = observation.get("tokens") if isinstance(observation, dict) else None
+        limit_observed = limit is None and isinstance(observed_limit, int) and not isinstance(observed_limit, bool) and observed_limit > 0
+        if limit_observed:
+            limit = observed_limit
         start = now - timedelta(hours=hours)
         quota_reset = worker.get("last_quota_reset_at")
         if quota_reset:
@@ -118,7 +123,7 @@ async def usage_page(request: Request) -> Response:
                                "left": tokens_left(limit, used),
                                "percent": min(used * 100 // limit, 100) if limit else 0,
                                "resets_at": reset_at if worker.get("status") == "sleeping" else None,
-                               "observed": observed.get(worker["slug"])})
+                               "observed": observation, "limit_observed": limit_observed})
     aggregate = aggregate_jobs(jobs, now.date())
     days = [now.date() - timedelta(days=i) for i in range(30)]
     planner_by_day = {r["day"]: r for r in planner}
