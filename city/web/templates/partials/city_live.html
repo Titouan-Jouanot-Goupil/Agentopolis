@@ -18,7 +18,7 @@
 {% endif %}
 
 {% if v %}
-<div class="map-tools"><span class="muted small">Live city map · refreshes every 2 seconds</span><button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></div>
+<div class="map-tools"><span class="muted small">Live city map · {{ v.transmitting }} worker{{ "s" if v.transmitting != 1 }} transmitting · refreshes every 2 seconds</span><button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></div>
 <section class="city-scene" aria-label="City map: services, planner and workers">
   <div class="service-skyline" aria-label="Services">
     {% for s in v.services %}
