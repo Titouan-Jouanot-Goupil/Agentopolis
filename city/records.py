@@ -78,6 +78,19 @@ class Records:
     async def notify(self, what: str = "") -> None:
         await self._exec("SELECT pg_notify(%s, %s)", (CHANNEL, what))
 
+    async def settings_overrides(self) -> list[dict]:
+        return await self._all("SELECT key, value, updated_at FROM settings_overrides ORDER BY key")
+
+    async def settings_override_set(self, key: str, value: Any) -> None:
+        await self._exec(
+            "INSERT INTO settings_overrides (key, value, updated_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, Jsonb(value)),
+        )
+
+    async def settings_override_delete(self, key: str) -> None:
+        await self._exec("DELETE FROM settings_overrides WHERE key = %s", (key,))
+
     # ---------- projects ----------
 
     async def project_create(self, name: str, path: str, repo_url: str | None,
