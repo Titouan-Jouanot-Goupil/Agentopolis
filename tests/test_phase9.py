@@ -167,6 +167,11 @@ def test_services_get_a_colour_and_a_word():
     assert citymap.problems(v) == ["Service ollama is stopped (exit code 137) for 1 min."]
 
 
+def test_ollama_is_omitted_when_not_configured():
+    v = citymap.city_view(snapshot(db={"state": "running"}), [], {})
+    assert "ollama" not in {s["name"] for s in v["services"]}
+
+
 def test_a_stale_snapshot_turns_the_dispatcher_red_and_the_rest_grey():
     v = citymap.city_view(snapshot(age=7.0, db={"state": "running", "health": "healthy"}), [], {})
     by = {s["name"]: s for s in v["services"]}
