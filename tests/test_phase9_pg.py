@@ -528,6 +528,9 @@ def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, mon
         async def image_exists(self, image):
             return True
 
+        async def network_exists(self, name):
+            return True
+
         async def create(self, name, spec):
             assert spec["Cmd"] == ["version"]
             self.probes += 1

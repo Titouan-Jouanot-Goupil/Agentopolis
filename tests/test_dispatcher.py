@@ -119,6 +119,9 @@ class FakeDocker:
     async def image_id(self, image):
         return f"sha256:{image}"
 
+    async def network_exists(self, name):        # the optional models network is up
+        return True
+
     async def create(self, name, spec):
         self.created.append(spec)
         self.procs[name] = {"spec": spec, "out": "", "err": ""}
