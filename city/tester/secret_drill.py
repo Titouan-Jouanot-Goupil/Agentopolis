@@ -11,7 +11,7 @@ import os
 from city.dispatcher.docker import Mount, RunSpec
 from city.tester import incidents, secrets_probe
 
-APP = Path("/srv/city/app/city/tester")
+APP = Path(os.environ.get("CITY_APP_DIR", "/srv/city/app")) / "city" / "tester"
 PROBE_ROOT = Path(os.environ.get("CITY_SECURITY_DIR", "/srv/city/tester")) / "secrets-probe"
 EXPECTED_BY_POSITION = {
     "worker": {"/login/auth.json", "/login/config.toml"},

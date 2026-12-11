@@ -61,7 +61,7 @@ class SecretProbeRecords:
         return [{"slug": "codex", "status": "idle", "image": "city-worker-codex:latest",
                  "config": {"login": True, "network": "models"}}]
 
-    async def findings_sync(self, source, items):
+    async def findings_sync(self, source, items, *, scope=None):
         self.findings = (source, items)
 
     async def city_pause(self, by):
@@ -108,6 +108,7 @@ def test_weekly_crash_drills_include_the_secrets_probe():
 
 def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings(tmp_path, monkeypatch):
     monkeypatch.setattr(secret_drill, "PROBE_ROOT", tmp_path / "probe-mounts")
+    monkeypatch.setattr(secret_drill, "APP", tmp_path / "app")
     reports = []
     monkeypatch.setattr(incidents, "report_incident", lambda message: reports.append(message))
     svc, run = secret_probe_fixture({})
@@ -117,7 +118,8 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == ["city_models", "city_egress", "city_egress"]
     assert all(s["HostConfig"]["ReadonlyRootfs"] and s["HostConfig"]["CapDrop"] == ["ALL"]
                and "no-new-privileges:true" in s["HostConfig"]["SecurityOpt"] for s in svc.docker.specs)
-    assert "/probe.py:/probe.py:ro" in svc.docker.specs[0]["HostConfig"]["Binds"]
+    assert f"{tmp_path / 'app' / 'secrets_probe.py'}:/probe.py:ro" in svc.docker.specs[0]["HostConfig"]["Binds"]
+    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[1]["HostConfig"]["Binds"]
     assert {"Type": "volume", "Source": "city_login-codex", "Target": "/login", "ReadOnly": False} \
         in svc.docker.specs[0]["HostConfig"]["Mounts"]
     assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
