@@ -34,9 +34,11 @@ def aggregate_jobs(rows: list[dict], today: date) -> dict:
     return {"workers": workers, "daily": daily}
 
 
-def window_total(rows: list[dict], start: datetime) -> int:
+def window_total(rows: list[dict], start: datetime, exclude_job_id: int | None = None) -> int:
     return sum(int(row["tokens_used"]) for row in rows
-               if row.get("started_at") and row["started_at"] >= start and row.get("tokens_used") is not None)
+               if (exclude_job_id is None or row.get("id") != exclude_job_id)
+               and row.get("started_at") and row["started_at"] >= start
+               and row.get("tokens_used") is not None)
 
 
 def valid_quota(config: dict) -> tuple[int | None, int]:
@@ -69,6 +71,15 @@ async def usage_page(request: Request) -> Response:
     for worker in worker_rows:
         limit, hours = valid_quota(worker.get("config") or {})
         start = now - timedelta(hours=hours)
+        quota_reset = worker.get("last_quota_reset_at")
+        if quota_reset:
+            try:
+                quota_reset = quota_reset if isinstance(quota_reset, datetime) else datetime.fromisoformat(str(quota_reset).replace("Z", "+00:00"))
+                if quota_reset.tzinfo is None:
+                    quota_reset = quota_reset.replace(tzinfo=UTC)
+                start = max(start, quota_reset.astimezone(UTC))
+            except (ValueError, TypeError):
+                pass
         reset_at = worker.get("resets_at")
         if reset_at and worker.get("status") == "sleeping":
             try:

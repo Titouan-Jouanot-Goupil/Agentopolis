@@ -45,6 +45,15 @@ def test_window_total_sums_runs_started_in_window_only():
     ], start) == 120
 
 
+def test_window_total_can_exclude_current_job_before_adding_its_report():
+    start = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    rows = [
+        {"id": 10, "started_at": start, "tokens_used": "30"},
+        {"id": 11, "started_at": start, "tokens_used": "20"},
+    ]
+    assert window_total(rows, start, exclude_job_id=10) + 40 == 60
+
+
 def test_invalid_quota_values_are_ignored():
     assert valid_quota({"quota": {"tokens": -3, "window_hours": True}}) == (None, 24)
     assert valid_quota({"quota": {"tokens": 500, "window_hours": 5}}) == (500, 5)
