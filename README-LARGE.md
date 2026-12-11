@@ -39,6 +39,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
 | 9.30 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
 | 9.31 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
+| 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.

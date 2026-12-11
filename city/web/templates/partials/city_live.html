@@ -46,7 +46,7 @@
             {% endif %}<circle class="eye" cx="27" cy="19" r="1.5"/><circle class="eye" cx="37" cy="19" r="1.5"/>
           </svg>{% if n.status == 'sleeping' %}<span class="sleep-z" aria-hidden="true">z</span>{% endif %}
         </a><strong>{{ n.name[:22] }}</strong><small class="worker-state">{{ n.word }}</small>
-        {% if n.jobs %}<a class="worker-job" href="{{ base_path }}/jobs/{{ n.jobs[0].id }}">#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}</a>{% endif %}
+        {% if n.jobs %}<span class="worker-activity"><a class="worker-job" href="{{ base_path }}/jobs/{{ n.jobs[0].id }}">#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}</a>{% if n.transmitting %}<small class="worker-traffic">· transmitting</small>{% elif n.quiet %}<small class="worker-traffic">· quiet {{ n.quiet }}</small>{% endif %}</span>{% endif %}
       </div>{% endfor %}
       {% if not v.workers %}<span class="muted">No worker yet: add one on the Workers page.</span>{% endif %}
     </div>

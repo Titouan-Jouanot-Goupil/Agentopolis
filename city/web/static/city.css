@@ -179,6 +179,8 @@ td meter { max-width: 10rem; }
 .worker-marker strong { max-width: 100%; font-size: .75rem; }
 .worker-marker small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
 .worker-creature { position: relative; display: grid; place-items: center; width: 3.5rem; height: 3rem; }
+.worker-marker.transmitting .worker-creature::after { position: absolute; inset: .15rem .2rem; border: 2px solid #2e8b47; border-radius: 50%; content: ""; animation: worker-transmit 1.2s ease-out infinite; pointer-events: none; }
+@keyframes worker-transmit { from { opacity: .8; transform: scale(.75); } to { opacity: 0; transform: scale(1.25); } }
 .creature-svg { width: 3.5rem; height: 2.7rem; overflow: visible; }
 .creature-svg .body, .creature-svg .head { fill: #d98b45; stroke: #59351e; stroke-width: 2; }
 .creature-svg .tail, .creature-svg .ear { fill: #c97737; stroke: #59351e; stroke-width: 2; stroke-linejoin: round; }
@@ -194,6 +196,8 @@ td meter { max-width: 10rem; }
 .worker-marker.worker-is-working .creature-svg { animation: creature-work .65s ease-in-out infinite alternate; }
 @keyframes creature-work { to { transform: translateY(-4px) rotate(4deg); } }
 .worker-state, .worker-job { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
+.worker-activity { display: flex; flex-direction: column; align-items: center; max-width: 100%; }
+.worker-traffic { color: var(--muted); font-size: .6rem; }
 .worker-state { color: var(--muted); }
 .worker-job { color: var(--link); }
 html.animations-off *, html.animations-off *::before, html.animations-off *::after { animation: none !important; scroll-behavior: auto !important; }
