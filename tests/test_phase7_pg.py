@@ -183,14 +183,14 @@ def test_the_security_page(city):  # noqa: F811
              "published_at": "2026-12-01T00:00:00+00:00", "cooldown_ends": "2026-12-08T00:00:00+00:00"})
     page = city.get("/city/security").text
     assert "Agentopolis 9.9.9 available, cool-down ends 2026-12-08" in page
-    assert "will be applied after the cool-down" in page
+    assert "scheduled for auto-apply after the cool-down" in page
     city.call(city.records.state_set, "city_release", {})
     assert "Agentopolis 9.9.9 available" not in city.get("/city/security").text
     city.call(city.records.state_set, "city_release", {"version": "9.9.9", "cooldown_ends": "2026-12-08T00:00:00+00:00"})
     city.settings.city_update_mode = "notify"
     page = city.get("/city/security").text
     assert "Agentopolis 9.9.9 available, cool-down ends 2026-12-08" in page
-    assert "will be applied after the cool-down" not in page
+    assert "scheduled for auto-apply after the cool-down" not in page
 
     r = city.records
     city.call(r.vulns_record, "image:city-app", [vuln("CVE-2026-1", "CRITICAL", package="openssl")])
