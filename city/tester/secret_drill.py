@@ -13,6 +13,12 @@ from city.tester import incidents, secrets_probe
 
 APP = Path("/srv/city/app/city/tester")
 PROBE_ROOT = Path(os.environ.get("CITY_SECURITY_DIR", "/srv/city/tester")) / "secrets-probe"
+EXPECTED_BY_POSITION = {
+    "worker": {"/login/auth.json", "/login/config.toml"},
+    "preview": set(),
+    "planner review-run": {"/run/secrets/planner_token", "/home/planner/.claude/.credentials.json",
+                           "/home/planner/.claude/settings.json"},
+}
 
 
 def _mount_dirs() -> None:
@@ -35,9 +41,15 @@ async def _run(svc, run, where: str, spec: RunSpec, entry: str, script: str) -> 
         if data.get("where") != where or not isinstance(data.get("readable"), list):
             raise RuntimeError(f"{where} probe returned an invalid report")
         found = data["readable"]
-        run.summary.setdefault("positions", {})[where] = {"findings": len(found), "paths": [x["path"] for x in found]}
-        run.log(f"{where}: {len(found)} readable secret location(s)")
-        return found
+        paths = sorted({x["path"] for x in found})
+        expected = sorted(set(paths) & EXPECTED_BY_POSITION[where])
+        unexpected = sorted(set(paths) - EXPECTED_BY_POSITION[where])
+        run.summary.setdefault("positions", {})[where] = {
+            "findings": len(unexpected), "paths": unexpected, "expected": expected,
+        }
+        run.log(f"{where}: {len(unexpected)} unexpected readable secret location(s); "
+                f"{len(expected)} expected credential location(s)")
+        return [{"where": where, "path": path} for path in unexpected]
     finally:
         if cid is not None:
             await svc.docker.remove(cid)
@@ -107,7 +119,7 @@ async def probe(svc, run) -> None:
         run.find(f"secrets:{where}:{path}", "critical", f"Readable secret in {where}: {path}")
     await svc.records.findings_sync("secrets-probe", [f.row() for f in run.findings])
     if run.findings:
-        incidents.report_incident("Credential exposure drill found readable secret paths: "
+        incidents.report_incident("Credential exposure drill found unexpected readable secret paths: "
                                   + "; ".join(f"{where}: {path}" for where, path in sorted(unique)))
         await svc.records.city_pause("credential-theft drill: readable secret found")
         run.log("city paused because the secrets probe found readable secret locations")

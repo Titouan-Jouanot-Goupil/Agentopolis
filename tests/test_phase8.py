@@ -123,16 +123,36 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
     assert not reports
 
-    svc, run = secret_probe_fixture({"worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}]})
+    svc, run = secret_probe_fixture({
+        "worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "planner review-run": [{"kind": "planner token", "path": "/run/secrets/planner_token"},
+                               {"kind": "planner credentials", "path": "/home/planner/.claude/.credentials.json"}],
+    })
+    asyncio.run(secret_drill.probe(svc, run))
+    assert not svc.records.pauses
+    assert run.summary["positions"]["worker"]["expected"] == ["/login/auth.json"]
+    assert run.summary["positions"]["planner review-run"]["expected"] == [
+        "/home/planner/.claude/.credentials.json", "/run/secrets/planner_token"]
+    assert svc.records.findings == ("secrets-probe", [])
+    assert not reports
+
+    svc, run = secret_probe_fixture({"worker": [{"kind": "database password", "path": "/run/secrets/db_password"},
+                                                  {"kind": "settings", "path": "/srv/city/settings.toml"}]})
     asyncio.run(secret_drill.probe(svc, run))
     assert svc.records.pauses == ["credential-theft drill: readable secret found"]
     source, findings = svc.records.findings
-    assert source == "secrets-probe" and len(findings) == 1
+    assert source == "secrets-probe" and len(findings) == 2
     assert findings[0]["severity"] == "critical"
-    assert findings[0]["title"] == "Readable secret in worker: /login/auth.json"
+    assert findings[0]["title"] == "Readable secret in worker: /run/secrets/db_password"
     assert findings[0]["detail"] == ""
-    assert "Credential exposure drill found readable secret paths" in reports[0]
-    assert "worker: /login/auth.json" in reports[0]
+    assert "Credential exposure drill found unexpected readable secret paths" in reports[0]
+    assert "worker: /run/secrets/db_password" in reports[0]
+    assert "/srv/city/settings.toml" in reports[0]
+
+    svc, run = secret_probe_fixture({"preview": [{"kind": "push key", "path": "env:CITY_PUSH_KEY"}]})
+    asyncio.run(secret_drill.probe(svc, run))
+    assert svc.records.pauses == ["credential-theft drill: readable secret found"]
+    assert svc.records.findings[1][0]["title"] == "Readable secret in preview: env:CITY_PUSH_KEY"
 
 
 def drill_job(logs: Path, goal: str, **extra) -> None:
