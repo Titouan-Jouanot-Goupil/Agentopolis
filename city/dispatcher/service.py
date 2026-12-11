@@ -693,6 +693,16 @@ class Dispatcher:
             self._warned.discard("claims")
         now = datetime.now(UTC)
         for w in await self.records.workers_list():
+            if (w.get("config") or {}).get("network") == "models":
+                available = await self.docker.network_exists(self.net("models"))
+                reason = "worker unavailable: local model service is not running"
+                if not available:
+                    if w["status"] != "error" or w.get("last_error") != reason:
+                        await self.records.worker_set_status(w["id"], "error", reason)
+                    continue
+                if w["status"] == "error" and w.get("last_error") == reason:
+                    await self.records.worker_set_status(w["id"], "idle")
+                    w["status"], w["last_error"] = "idle", None
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
                 problem = await self.image_problem(w["image"])
                 if problem:
