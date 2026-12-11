@@ -34,8 +34,8 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.22 | Before writing "## For the admin", every planner run checks each item is still to do (issues still open, pull requests still unmerged, through GitHub's public API) and drops the rest. 9.20 and 9.21 are the agentopolis project's merge and its backup job | Built |
 | 9.20 | The agentopolis project's main brought level with the city: the issue-run jobs (9.15) and the city's 0.9.16-0.9.19 together | Built |
 | 9.23 | Fix: the Security page crashed (500) once a settings change carried values: Jinja resolved `change.values` to the dict's `values` method; it reads `change.get("values")` now | Built |
-| 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
 | 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
+| 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -301,9 +301,11 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 
 The web settings editor stores overrides in PostgreSQL and applies them over
 `settings.toml`. Only the explicit `EDITABLE` allowlist in `city/config.py` may
-be overridden. Security settings, tester attack scope, paid work, API keys and
-providers, credentials, `base_path`, and `public_url` remain file-only. These
-overrides are ordinary settings and are not listed on the Security page.
+be overridden. Security settings, login/session policy, self-update, issue
+source, git hosts, ports, and all tester settings (including tester attack
+scope), paid work, API keys and providers, credentials, `base_path`, and
+`public_url` remain file-only. These overrides are ordinary settings and are
+not listed on the Security page.
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
 

@@ -6,7 +6,11 @@ from city.config import EDITABLE, ConfigError, Settings, apply_overrides
 
 
 def test_editable_is_explicitly_safe():
-    forbidden = re.compile(r"paid|api.?key|provider|base_path|public_url|credential|security_|tester_attack|secret", re.I)
+    forbidden = re.compile(
+        r"paid|api.?key|provider|base_path|public_url|credential|security_|tester_attack|secret|"
+        r"city_update|issues_repo|git_hosts|expected_ports|login_|session_|tests_enabled|tester_",
+        re.I,
+    )
     assert EDITABLE
     assert all(not forbidden.search(key) for key in EDITABLE)
 

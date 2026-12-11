@@ -204,19 +204,16 @@ def read_secret(name: str, secrets_dir: str = DEFAULT_SECRETS_DIR) -> str:
 _KNOWN = set(Settings.__dataclass_fields__)
 
 # Settings an administrator may change through the web UI. Keep this explicit:
-# security controls, tester attack scope, paid work, credentials, and deployment
-# addresses stay in settings.toml.
+# security controls, login/session policy, self-update, issue source, git hosts,
+# ports, tester settings, paid work, credentials, and deployment addresses stay
+# in settings.toml.
 EDITABLE = frozenset({
-    "session_idle_hours", "login_max_failures", "login_lock_minutes",
-    "max_running", "git_hosts", "expected_ports", "jobs_cleanup_days",
+    "max_running", "jobs_cleanup_days",
     "jobs_archive_days", "previews_keep_days", "job_memory_mb", "memory_reserve_mb",
-    "city_update_repo", "city_update_mode", "tests_enabled", "tester_health_minutes",
-    "tester_website_hours", "tester_passive_utc", "tester_weekly_day", "tester_restore_utc",
-    "tester_review_utc", "preview_memory_mb", "preview_minutes",
+    "preview_memory_mb", "preview_minutes",
     "incident_minutes", "deps_keep", "build_on_review", "planner_auto_review",
     "planner_review_minutes", "planner_reviews_per_day", "planner_idle_minutes",
-    "planner_review_timeout_minutes", "issues_repo", "issues_project", "issues_check_minutes",
-    "issues_per_run",
+    "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run",
 })
 
 
