@@ -54,7 +54,8 @@ security_keep_monthly_backups = 1
 security_require_report = true
 # The public repository to check for city releases; empty disables the check.
 city_update_repo = ""
-# notify: show releases after their 7-day cool-down; auto is reserved for a later update mode.
+# notify: show releases; auto: after 7 days, fast-forward only if the repo is clean
+# and its HEAD is in the release history; local work requires a manual update.
 city_update_mode = "notify"
 
 # The tester. public_url is the city's address on the internet, checked from

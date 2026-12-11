@@ -37,6 +37,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25) | Built |
 | 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
 | 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
+| 9.28 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -270,7 +271,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `security_keep_monthly_backups` | 1 | Monthly dumps kept (0 to 24) |
 | `security_require_report` | true | Postpone a rollout whose pre-flight report could not be pushed to the status repo (a run carrying a Critical fix goes on anyway) |
 | `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
-| `city_update_mode` | `"notify"` | `notify` or `auto`; `auto` shows that the release will be applied after its cool-down |
+| `city_update_mode` | `"notify"` | `notify` or `auto`; auto fast-forwards a clean checkout after the 7-day cool-down only when the current HEAD is an ancestor of the release, then runs the normal nightly image patch |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
 | `tests_enabled` | true | false: no scheduled test; Run now still works |
@@ -482,7 +483,7 @@ During a run the service probes the website every second and writes any outage i
 - patch runs, each with its own page and log;
 - backups;
 - the releases of the pinned tools and their cool-down;
-- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; `city_update_mode = "auto"` marks it for application after the cool-down;
+- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; auto mode applies it only when the checkout is clean and has no commits outside the release history, then starts the normal image patch run;
 - settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `provider` or `cost` show old and new values and are marked as alerts. Secret-like keys (containing `api_key`, `apikey`, `token`, `secret`, `password`, `passwd`, `credential`, `private_key`, or ending in `key`) are alerts too, but their values are never stored or shown: only `(hidden)` when set, nothing when unset. The page also masks entries recorded before 0.9.19. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
 
 Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.

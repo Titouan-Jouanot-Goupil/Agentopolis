@@ -112,6 +112,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "backups": await records.backups_recent(14),
         "releases": releases,
         "city_release": city_release, "city_update_mode": settings.city_update_mode,
+        "city_update_notice": (await records.state_get("city_update_notice") or {}).get("message"),
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
         "settings_changes": masked_changes((await records.state_get("settings_changes") or {}).get("entries", [])[:50]),
         "paused": await records.claims_paused(),

@@ -18,7 +18,7 @@ import httpx
 
 from city.security import backup as backups
 from city.security import images as cat
-from city.security import patch, releases, scan
+from city.security import patch, releases, scan, selfupdate
 from city.security.compose import Compose, clean_clone
 
 log = logging.getLogger("city.security")
@@ -86,13 +86,31 @@ class SecurityService:
         steps = [("scan", lambda: scan.scan(self.docker, self.records, "nightly", log=log.info)),
                  ("backup", self.backup),
                  ("releases", self.check_releases)]
-        if self.settings.security_auto_patch:
-            steps.append(("patch", lambda: self.patch({}, "nightly")))
-        for name, step in steps:
+        update_result = None
+        try:
+            for name, step in steps:
+                try:
+                    await step()
+                except Exception:  # noqa: BLE001 - one step failing must not stop the others
+                    log.exception("nightly %s failed", name)
+            release = await self.records.state_get("city_release") or {}
+            update_result = await selfupdate.apply(
+                self.settings.city_update_repo, release, mode=self.settings.city_update_mode,
+                paused=bool(await self.records.city_paused()), patch_running=bool(await self.records.patch_running()))
+            for line in update_result.lines:
+                log.info("%s", line)
+            await self.records.state_set("city_update_notice", {"message": update_result.notice} if update_result.notice else {})
+        except Exception:
+            log.exception("nightly city self-update failed")
+        if self.settings.security_auto_patch or (update_result and update_result.applied):
             try:
-                await step()
-            except Exception:  # noqa: BLE001 - one step failing must not stop the others
-                log.exception("nightly %s failed", name)
+                await self.patch({}, "city release auto-update" if update_result and update_result.applied else "nightly",
+                                 initial_log=update_result.lines if update_result else None)
+            except Exception:
+                log.exception("nightly patch failed")
+        elif update_result and update_result.lines:
+            run_id = await self.records.patch_start("nightly city self-update check")
+            await self.records.patch_update(run_id, [], "\n".join(update_result.lines), "nothing")
         await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})
 
     async def do(self, task: dict) -> None:
@@ -119,11 +137,11 @@ class SecurityService:
             ok, err = False, f"{type(exc).__name__}: {exc}"
         await self.records.stask_finish(task["id"], ok, err)
 
-    async def patch(self, options: dict, trigger: str) -> str:
+    async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None) -> str:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
                              only=options.get("only") or None, drill_break=options.get("drill_break") or None,
                              require_report=self.settings.security_require_report,
-                             keep_canary=bool(options.get("keep_canary")))
+                             keep_canary=bool(options.get("keep_canary")), initial_log=initial_log)
         result = await run.run()
         log.info("patch run %s: %s", run.run_id, result)
         if run.self_updating:
