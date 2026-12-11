@@ -24,6 +24,17 @@ SERVICES = {
 ORDER = ["db", "web", "dispatcher", "ollama", "planner", "security", "tester"]
 
 
+def worker_species(adapter: str | None, model: str | None = None) -> str:
+    """Choose a small map creature from the adapter and, when useful, model name."""
+    adapter = (adapter or "").casefold()
+    model = (model or "").casefold()
+    if "codex" in adapter or "codex" in model:
+        return "fox"
+    if adapter in {"aider", "ollama", "local"} or any(x in model for x in ("ollama", "local")):
+        return "turtle"
+    return "cat"
+
+
 def parse_time(value) -> datetime | None:
     """Docker's times have nanoseconds; Python takes microseconds."""
     if not value or not isinstance(value, str) or value.startswith("0001-"):
@@ -96,6 +107,7 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
     mine = {jid: j for jid, j in jobs.items() if j.get("worker") == w["slug"]}
     color = worker_color(w["status"], w.get("running") or 0)
     status = w["status"]
+    working = status == "working" or (status == "idle" and bool(w.get("running")))
     if status in ("working", "idle") and w.get("running"):
         word = "working"
     elif status == "idle":
@@ -123,8 +135,13 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
         current.append({"id": w["running_job"], "title": title,
                         "step": "no container right now: preparing its workspace or collecting its branch"})
     since = w.get("status_since")
+    config = w.get("config") or {}
+    model_config = config.get("model") or {} if isinstance(config, dict) else {}
+    model_name = model_config.get("name", "") if isinstance(model_config, dict) else str(model_config)
     return {
         "slug": w["slug"], "name": w["name"], "cost_class": w["cost_class"], "status": status, "color": color,
+        "species": worker_species(w.get("adapter"), model_name),
+        "working": working,
         "word": word, "jobs": current, "transmitting": bool(moved and now - moved <= MOVED_SECONDS),
         "rx": rate(rx), "tx": rate(tx),
         "quiet": duration(now - output) if output and mine else "",

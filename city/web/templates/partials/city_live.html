@@ -37,9 +37,17 @@
       </a>
     </div>
     <div class="worker-row" aria-label="Workers">
-      {% for n in v.workers %}<a class="worker-marker {{ n.color }}{% if n.transmitting %} transmitting{% endif %}" href="{{ base_path }}/workers/{{ n.slug }}" title="{{ n.name }}: {{ n.word }}">
-        <span class="worker-dot">{{ n.cost_class }}</span><strong>{{ n.name[:22] }}</strong><small>{% if n.jobs %}#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}{% if n.transmitting %} · transmitting{% elif n.quiet %} · quiet {{ n.quiet }}{% endif %}{% else %}{{ n.word }}{% endif %}</small>
-      </a>{% endfor %}
+      {% for n in v.workers %}<div class="worker-marker {{ n.color }} worker-{{ n.status }}{% if n.working %} worker-is-working{% endif %}{% if n.transmitting %} transmitting{% endif %}" title="{{ n.name }}: {{ n.word }}">
+        <a class="worker-creature" href="{{ base_path }}/workers/{{ n.slug }}" aria-label="{{ n.name }} ({{ n.species }}): {{ n.word }}">
+          <svg class="creature-svg {{ n.species }}" viewBox="0 0 64 48" role="img" aria-hidden="true">
+            {% if n.species == 'fox' %}<path class="tail" d="M45 29 Q61 22 58 10 Q51 15 43 14"/><path class="ear" d="M19 18 17 4 28 13 M38 13 48 4 46 19"/><ellipse class="body" cx="32" cy="31" rx="17" ry="11"/><circle class="head" cx="32" cy="19" r="13"/><path class="muzzle" d="m22 22 10 8 10-8-10-4z"/>
+            {% elif n.species == 'turtle' %}<ellipse class="body shell" cx="32" cy="28" rx="19" ry="14"/><circle class="head" cx="51" cy="25" r="8"/><circle class="leg" cx="18" cy="39" r="4"/><circle class="leg" cx="42" cy="40" r="4"/><path class="shell-line" d="M18 28h28M32 14v28"/>
+            {% else %}<path class="ear" d="M20 17 17 4 29 12 M37 12 48 4 45 18"/><ellipse class="body" cx="32" cy="31" rx="17" ry="11"/><circle class="head" cx="32" cy="19" r="13"/><path class="muzzle" d="M25 25q7 7 14 0"/>
+            {% endif %}<circle class="eye" cx="27" cy="19" r="1.5"/><circle class="eye" cx="37" cy="19" r="1.5"/>
+          </svg>{% if n.status == 'sleeping' %}<span class="sleep-z" aria-hidden="true">z</span>{% endif %}
+        </a><strong>{{ n.name[:22] }}</strong><small class="worker-state">{{ n.word }}</small>
+        {% if n.jobs %}<span class="worker-activity"><a class="worker-job" href="{{ base_path }}/jobs/{{ n.jobs[0].id }}">#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}</a>{% if n.transmitting %}<small class="worker-traffic">· transmitting</small>{% elif n.quiet %}<small class="worker-traffic">· quiet {{ n.quiet }}</small>{% endif %}</span>{% endif %}
+      </div>{% endfor %}
       {% if not v.workers %}<span class="muted">No worker yet: add one on the Workers page.</span>{% endif %}
     </div>
   </div>
