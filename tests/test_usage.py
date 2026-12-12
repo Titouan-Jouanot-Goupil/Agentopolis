@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader
 
-from city.web.routes.usage import aggregate_jobs, read_planner_estimate, tokens_left, valid_quota, window_total
+from city.web.routes.usage import aggregate_jobs, evaluated_max, read_planner_estimate, tokens_left, valid_quota, window_total
 
 
 def test_aggregate_jobs_by_worker_and_day_with_unknowns():
@@ -62,6 +62,25 @@ def test_window_total_can_exclude_current_job_before_adding_its_report():
         {"id": 11, "started_at": start, "tokens_used": "20"},
     ]
     assert window_total(rows, start, exclude_job_id=10) + 40 == 60
+
+
+def test_evaluated_max_without_hits_is_none():
+    assert evaluated_max([], [], 24) is None
+
+
+def test_evaluated_max_uses_largest_hit_window_and_ignores_outside_runs():
+    hit1 = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    hit2 = datetime(2026, 12, 10, 18, tzinfo=UTC)
+    runs = [
+        {"started_at": hit1 - timedelta(hours=25), "tokens_used": "999"},
+        {"started_at": hit1 - timedelta(hours=2), "tokens_used": "100"},
+        {"started_at": hit1, "tokens_used": "50"},
+        {"started_at": hit2 - timedelta(hours=1), "tokens_used": "200"},
+        {"started_at": hit2, "tokens_used": None},
+    ]
+    assert evaluated_max([{"at": hit1}, {"at": hit2}], runs, 24) == {
+        "tokens": 300, "at": hit2.isoformat()
+    }
 
 
 def test_invalid_quota_values_are_ignored():
