@@ -831,6 +831,19 @@ class Records:
     async def state_delete(self, key: str) -> bool:
         return await self._exec("DELETE FROM city_state WHERE key = %s", (key,)) == 1
 
+    async def push_subscriptions(self) -> list[dict]:
+        return await self._all("SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY id")
+
+    async def push_subscription_add(self, endpoint: str, p256dh: str, auth: str) -> None:
+        await self._exec(
+            "INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES (%s, %s, %s)"
+            " ON CONFLICT (endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth",
+            (endpoint, p256dh, auth),
+        )
+
+    async def push_subscription_delete(self, endpoint: str) -> None:
+        await self._exec("DELETE FROM push_subscriptions WHERE endpoint = %s", (endpoint,))
+
     # ---------- the city map: live state, pause, previews ----------
 
     async def live_save(self, key: str, value: dict) -> None:
@@ -1284,6 +1297,11 @@ class Records:
             cur = await conn.execute(
                 f"UPDATE findings SET status = 'resolved', resolved_at = now() WHERE {where}", args)
             resolved = cur.rowcount
+        red = [row for row in new if str(row.get("severity", "")).lower() in ("critical", "high")]
+        if red:
+            from city.notify_push import push_all
+            await push_all(self, "Security alert", str(red[0].get("title") or "A high severity finding was raised"),
+                           "/city/security")
         return {"new": new, "resolved": resolved}
 
     async def findings_list(self, status: str = "open", limit: int = 200) -> list[dict]:
