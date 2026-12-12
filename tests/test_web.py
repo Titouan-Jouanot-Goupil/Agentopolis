@@ -155,6 +155,7 @@ def test_security_headers_everywhere(client):
         assert h["x-content-type-options"] == "nosniff"
         assert h["x-frame-options"] == "DENY"
         assert "max-age=" in h["strict-transport-security"]
+        assert h["permissions-policy"] == "camera=(), microphone=(self), geolocation=()"
         assert "server" not in h or "uvicorn" not in h["server"].lower()
 
 

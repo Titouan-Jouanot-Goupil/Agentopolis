@@ -124,7 +124,10 @@ iframe.terminal { display: block; width: 100%; height: 72vh; min-height: 24rem; 
 .termtools a { text-decoration: none; }
 .termtools a[aria-current] { font-weight: 700; color: var(--fg); }
 .termkeys { margin: -.5rem 0 1rem; }
-body.app .termkeys button { margin: 0; padding: .4rem .65rem; min-width: 2.5rem; }
+body.app .termkeys button { margin: 0; padding: .4rem .65rem; min-width: 2.5rem; min-height: 44px; }
+.planner-voice { margin: -.5rem 0 1rem; }
+.planner-voice textarea { display: block; width: 100%; max-width: 100%; margin: .25rem 0; }
+body.app .planner-voice button, body.app .planner-voice select { min-height: 44px; }
 td.url { overflow-wrap: anywhere; }
 .gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
 .gauge { background: var(--card); padding: .9rem 1.1rem 1rem; border-radius: 10px; box-shadow: 0 1px 6px rgb(0 0 0 / .05); }
