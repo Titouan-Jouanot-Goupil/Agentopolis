@@ -32,6 +32,12 @@ RESET_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$")
 MAX_FILE_BYTES = 64 * 1024
+WORKER_REBUILD_KEY = "worker_image_rebuilds"
+
+
+def image_repo_name(image: str) -> str:
+    """Image name without its tag, matching the security catalog's CityImage.name."""
+    return image.rsplit(":", 1)[0] if ":" in image.rsplit("/", 1)[-1] else image
 
 
 @dataclass(frozen=True)
