@@ -180,3 +180,13 @@ def test_example_worker_file_parses(tmp_path):
     assert wf.adapter == "antigravity" and wf.cost_class == "free" and wf.network == "egress"
     bad = load_worker_text("x", src.read_text().replace('network      = "egress"', 'network = "none"'), "x.toml")
     assert any("egress" in e for e in bad.errors)
+
+
+def test_worker_images_never_import_the_job_repo():
+    """A job's repo can hold its own city/ package (the city's own repo): the
+    entry point must not put the working directory first on sys.path."""
+    root = Path(__file__).resolve().parents[1] / "images"
+    if not root.exists():
+        pytest.skip("images/ is not in the app image")
+    for dockerfile in root.glob("worker-*/Dockerfile"):
+        assert 'ENTRYPOINT ["python", "-P", "-m", "city.adapters"]' in dockerfile.read_text(), dockerfile

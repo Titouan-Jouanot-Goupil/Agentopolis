@@ -42,4 +42,6 @@ RUN chmod -R go-w /opt/city
 ENV PYTHONPATH=/opt/city CITY_ANTIGRAVITY_BIN=/usr/local/bin/antigravity CITY_LOGIN_DIR=/login HOME=/tmp/home
 USER 10001:0
 WORKDIR /work
-ENTRYPOINT ["python", "-m", "city.adapters"]
+# -P: never put the working directory (/work, the job's repo) first on sys.path, or a
+# project that has its own city/ package (the city's own repo) would replace the adapters.
+ENTRYPOINT ["python", "-P", "-m", "city.adapters"]
