@@ -262,14 +262,14 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     rerun = city.call(city.records.job_get, rerun_id)
     assert rerun["parent_id"] == split_idea and rerun["kind"] == "idea"
     to_review(city, child["id"], {"summary": "A smaller idea."})
-    assert "Turn into a job" in city.get(f"/city/jobs/{child['id']}").text
-    assert "Dismiss" in city.get(f"/city/jobs/{child['id']}").text
 
     idea = city.call(city.records.job_create, pid, "Idea title", "Improve the page", "Some context", "It works.",
                      capability="cheap", kind="idea")
     to_review(city, idea, {"summary": "Add a useful page."})
     assert city.get(f"/city/jobs/{idea}/turn-into-job").status_code == 303
     csrf = admin_session(city)
+    assert "Turn into a job" in city.get(f"/city/jobs/{child['id']}").text
+    assert "Dismiss" in city.get(f"/city/jobs/{child['id']}").text
     page = city.get(f"/city/jobs/{idea}").text
     assert "Turn into a job" in page and "Dismiss" in page and "/accept" not in page
     assert "Branch" not in page
