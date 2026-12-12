@@ -258,6 +258,9 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     assert child_ids
     child = city.call(city.records.job_get, child_ids[0])
     assert child["parent_id"] == split_idea and child["kind"] == "idea"
+    rerun_id = city.call(city.records.jobs_create, pid, [{**JOB, "title": "Retried idea"}], parent_id=split_idea)[0]
+    rerun = city.call(city.records.job_get, rerun_id)
+    assert rerun["parent_id"] == split_idea and rerun["kind"] == "idea"
     to_review(city, child["id"], {"summary": "A smaller idea."})
     assert "Turn into a job" in city.get(f"/city/jobs/{child['id']}").text
     assert "Dismiss" in city.get(f"/city/jobs/{child['id']}").text

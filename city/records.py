@@ -490,9 +490,16 @@ class Records:
         capability, priority, token_budget, depends_on."""
         ids: list[int] = []
         async with self.pool.connection() as conn, conn.transaction():
+            parent_kind = None
+            if parent_id is not None:
+                cur = await conn.execute("SELECT kind FROM jobs WHERE id = %s AND project_id = %s", (parent_id, project_id))
+                parent = await cur.fetchone()
+                if parent:
+                    parent_kind = parent["kind"]
             for job in jobs:
                 deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
-                cur = await conn.execute(INSERT_JOB, job_values(project_id, parent_id, job, deps))
+                child = {**job, "kind": parent_kind or job.get("kind", "work")}
+                cur = await conn.execute(INSERT_JOB, job_values(project_id, parent_id, child, deps))
                 ids.append((await cur.fetchone())["id"])
                 await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', %s)",
                                    (ids[-1], Jsonb({"parent": parent_id} if parent_id else {})))
