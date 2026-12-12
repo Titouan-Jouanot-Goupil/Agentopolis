@@ -173,6 +173,8 @@ def test_example_worker_file_parses(tmp_path):
     from city.workers.files import load_worker_text
 
     src = Path(__file__).resolve().parents[1] / "ops" / "workers" / "antigravity-free.toml"
+    if not src.exists():
+        pytest.skip("ops/ is not in the app image (the deploy's throwaway stack)")
     wf = load_worker_text("antigravity-free", src.read_text(), str(src))
     assert not wf.errors, wf.errors
     assert wf.adapter == "antigravity" and wf.cost_class == "free" and wf.network == "egress"
