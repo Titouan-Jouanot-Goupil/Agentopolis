@@ -425,6 +425,10 @@ class Dispatcher:
                     await self.records.state_set("settings_changes", {"entries": history})
                     log.warning("settings.toml changed%s: %s", " (alert)" if entry.get("alert") else "",
                                 ", ".join(entry.get("changed_keys", [])))
+                    if entry.get("alert"):
+                        from city.notify_push import push_all
+                        await push_all(self.records, "Security alert", "A sensitive settings change was detected",
+                                       "/city/security")
                 await self.records.state_set("settings_watch", current)
             except asyncio.CancelledError:
                 raise
@@ -1268,6 +1272,11 @@ class Dispatcher:
             "until": until.isoformat(timespec="seconds"), "source": source,
             "message": report.get("quota_message") or "", "commits": (verified or {}).get("commits"),
         })
+        try:
+            from city.notify_push import push_all
+            await push_all(self.records, "Worker quota hit", f"Worker {worker['slug']} hit its quota", "/city/usage")
+        except Exception:  # noqa: BLE001 - notification delivery must never affect quota recovery
+            log.exception("could not notify about quota hit for worker %s", worker["slug"])
         log.info("job %s: %s hit its quota; it sleeps until %s (%s), the job is %s",
                  job_id, worker["slug"], until.isoformat(timespec="minutes"), source,
                  "back to ready" if status == "ready" else f"{status} (handed off too often)")
