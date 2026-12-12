@@ -571,6 +571,8 @@ The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scann
 
 The planner is you working with Claude Code, in a tmux session in the `planner` container, on your Claude Pro subscription. The **Planner** page shows that session as a terminal.
 
+The Planner page also has voice dictation. Choose English or French, dictate into the editable transcript, then use **Send to terminal** to type it into the terminal without submitting it; **Clear** empties the transcript. The browser's Web Speech recognition is required (Chrome, Edge or Safari). In Chrome and Edge, the browser sends audio to Google's or Microsoft's speech service for transcription. The city itself never receives or stores audio. Browsers without speech recognition show an explanation instead of the voice controls.
+
 - **Signing in:** open the Planner page. The first visit starts the session and Claude Code, which asks you to sign in with your claude.ai account (copy the link it shows, then paste the code back). The login stays in the `planner-home` volume. `/status` shows the login method.
 - **Never an API key:**
   - Claude Code's managed settings, baked read-only into the image at `/etc/claude-code/managed-settings.json`, set `forceLoginMethod = "claudeai"` and `allowedProviders = ["anthropic"]`, disable bypass mode, and turn off updates, telemetry and error reports.
