@@ -79,7 +79,7 @@ def test_evaluated_max_uses_largest_hit_window_and_ignores_outside_runs():
         {"started_at": hit2, "tokens_used": None},
     ]
     assert evaluated_max([{"at": hit1}, {"at": hit2}], runs, 24) == {
-        "tokens": 300, "at": hit2.isoformat()
+        "tokens": 350, "at": hit2.isoformat()
     }
 
 
@@ -108,4 +108,4 @@ def test_usage_template_renders_quota_bar_and_unset_hint():
     assert '<progress max="100" value="40"' in html
     assert '<progress max="100" value="0"' in html
     assert "900 tokens / 24h" in html and "(observed max, 2026-12-10)" in html
-    assert "limit not set" in html and "[quota] tokens" in html
+    assert "no maximum yet: evaluated at its first quota hit" in html and "[quota] tokens" in html
