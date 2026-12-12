@@ -57,7 +57,8 @@ def test_protected_html_routes_still_require_login(store):
             if not isinstance(route, APIRoute) or "GET" not in route.methods:
                 continue
             path = route.path
-            if (path.startswith(("/guest", "/health", "/login", "/static"))
+                if (path.startswith(("/guest", "/health", "/login", "/static"))
+                        or path == "/sw.js"
                     or path in ("/", "/city")):
                 continue
             # Fill route parameters with harmless values so every GET endpoint
