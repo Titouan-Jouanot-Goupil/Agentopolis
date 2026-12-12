@@ -1251,6 +1251,11 @@ class Dispatcher:
         """The worker sleeps until its quota resets; the job, its work committed by the
         adapter and its handoff written, goes back to ready for any other worker at once."""
         now = datetime.now(UTC)
+        quota = (worker.get("config") or {}).get("quota") or {}
+        hours = quota.get("window_hours", 24)
+        if not isinstance(hours, int) or isinstance(hours, bool) or hours <= 0:
+            hours = 24
+        window_start = now - timedelta(hours=hours)
         fresh = await self.records.worker_get(worker["id"]) or worker
         until, source = wake_time(report, (worker.get("config") or {}).get("limits") or {},
                                   fresh.get("quota_hits") or 0, now)
@@ -1266,6 +1271,29 @@ class Dispatcher:
         log.info("job %s: %s hit its quota; it sleeps until %s (%s), the job is %s",
                  job_id, worker["slug"], until.isoformat(timespec="minutes"), source,
                  "back to ready" if status == "ready" else f"{status} (handed off too often)")
+        # Observations are helpful for configuration, but must never prevent the
+        # worker sleeping or the quota job being returned to the queue.
+        try:
+            reset = worker.get("last_quota_reset_at")
+            if reset:
+                reset = reset if isinstance(reset, datetime) else datetime.fromisoformat(str(reset).replace("Z", "+00:00"))
+                if reset.tzinfo is None:
+                    reset = reset.replace(tzinfo=UTC)
+                window_start = max(window_start, reset.astimezone(UTC))
+            usage_rows = await self.records.usage_window_jobs(worker["id"], window_start, exclude_job_id=job_id)
+            observed_tokens = sum(int(row["tokens_used"]) for row in usage_rows
+                                  if row.get("tokens_used") is not None)
+            if report.get("tokens_used") is not None:
+                observed_tokens += int(report["tokens_used"])
+            state = await self.records.state_get("observed_limits") or {"workers": {}}
+            observations = state.get("workers") or {}
+            previous = observations.get(worker["slug"])
+            if not isinstance(previous, dict) or observed_tokens > int(previous.get("tokens", 0)):
+                observations[worker["slug"]] = {
+                    "tokens": observed_tokens, "at": now.isoformat(timespec="seconds")}
+            await self.records.state_set("observed_limits", {"workers": observations})
+        except Exception:  # noqa: BLE001
+            log.exception("could not record observed token limit for worker %s", worker["slug"])
 
     async def handed_off(self, job_id: int, worker: dict, report: dict, log_tail: str, verified: dict | None,
                          code: int) -> None:

@@ -315,7 +315,7 @@ def test_the_city_page_shows_the_live_state(city9):
     r = c.get("/city/")
     assert r.status_code == 200
     page = r.text
-    assert 'hx-get="/city/live"' in page and "<svg" in page and "Planner" in page
+    assert 'hx-get="/city/live"' in c.get("/city/live").text and "<svg" in page and "Planner" in page
     assert "stopped (exit code 137)" in page and "transmitting" in page and "Local" in page
     assert c.get("/city/live").text.count('id="city-live"') == 1
     b = c.get("/city/banner").text

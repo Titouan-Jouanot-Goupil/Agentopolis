@@ -5,6 +5,14 @@
 <p>Providers do not expose remaining quota. Totals include jobs with recorded token usage; unknown counts are shown separately.</p>
 <p><a href="https://claude.ai/settings/usage">Claude usage</a></p>
 <h2>Worker tokens</h2>
+<table><thead><tr><th>Worker</th><th>Quota window</th><th>Used</th><th>Left</th><th>Reset</th></tr></thead><tbody>
+{% for row in window_workers %}<tr><th>{{ row.name }}</th><td>{% if row.limit is not none %}{{ "{:,}".format(row.limit) }} tokens / {{ row.hours }}h{% if row.limit_observed %} <span class="muted">(observed max, {{ row.observed.at[:10] }})</span>{% endif %}{% else %}limit not set{% endif %}
+{% if row.observed %}<br><span class="muted">hit quota at ~{{ "{:,}".format(row.observed.tokens) }} tokens on {{ row.observed.at[:10] }}</span>{% endif %}
+{% if row.limit is none %}<br><span class="muted">Set [quota] tokens and window_hours in the worker file.</span>{% endif %}</td>
+<td>{{ "{:,}".format(row.used) }}<progress max="100" value="{{ row.percent }}" aria-label="{{ row.used }} tokens used"></progress></td>
+<td>{{ "{:,}".format(row.left) if row.left is not none else "—" }}</td><td>{{ row.resets_at|dt if row.resets_at else "—" }}</td></tr>
+{% else %}<tr><td colspan="5">No workers configured.</td>{% endfor %}</tbody></table>
+<h3>Historical totals</h3>
 <table><thead><tr><th>Worker</th><th>Today</th><th>This ISO week</th><th>Last 30 days</th></tr></thead><tbody>
 {% for name, row in workers|dictsort %}<tr><th>{{ name }}</th><td>{{ row.today }} ({{ row.today_unknown }} unknown)</td><td>{{ row.week }} ({{ row.week_unknown }} unknown)</td><td>{{ row.total }} ({{ row.total_unknown }} unknown)</td></tr>{% else %}<tr><td colspan="4">No jobs in this period.</td></tr>{% endfor %}
 </tbody></table>

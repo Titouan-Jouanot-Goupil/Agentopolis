@@ -79,6 +79,7 @@ class WorkerFile:
     model: dict = field(default_factory=dict)
     network: str = "models"
     limits: dict = field(default_factory=dict)
+    quota: dict = field(default_factory=dict)
     options: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -99,6 +100,7 @@ class WorkerFile:
             "model": self.model,
             "network": self.network,
             "limits": self.limits,
+            "quota": self.quota,
             "options": self.options,
             "login": self.login,
             "cost": {"class": self.cost_class, "note": self.cost_note,
@@ -237,6 +239,16 @@ def _fill(wf: WorkerFile, data: dict) -> None:
             err('[limits] reset_time must be "HH:MM" in UTC, for example "07:00"')
         else:
             wf.limits["reset_time"] = reset_time
+
+    quota = data.get("quota", {})
+    if not isinstance(quota, dict):
+        quota = {}
+    parsed_quota = {}
+    for key, default in (("tokens", None), ("window_hours", 24)):
+        value = quota.get(key, default)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            parsed_quota[key] = value
+    wf.quota = parsed_quota
 
     if wf.adapter == "codex":
         codex = data.get("codex", {})

@@ -170,7 +170,7 @@ td meter { max-width: 10rem; }
 .planner-tower strong { font-size: 1rem; }
 .planner-tower small { font-size: .75rem; }
 .worker-row { display: flex; flex-wrap: wrap; align-content: end; justify-content: center; gap: .6rem; padding: 1rem .25rem; }
-.worker-marker { display: flex; flex-direction: column; align-items: center; max-width: 9rem; color: var(--fg); text-decoration: none; text-align: center; }
+.worker-marker { position: relative; display: flex; flex-direction: column; align-items: center; max-width: 9rem; color: var(--fg); text-decoration: none; text-align: center; }
 .worker-dot { display: grid; place-items: center; width: 2.7rem; height: 2.7rem; border: 3px solid #2e8b47; border-radius: 50%; background: var(--card); font-size: .65rem; }
 .worker-marker.green .worker-dot, .worker-marker.working .worker-dot { color: white; background: #2e8b47; }
 .worker-marker.amber .worker-dot { border-color: #e6a000; background: #e6a000; }
@@ -178,8 +178,28 @@ td meter { max-width: 10rem; }
 .worker-marker.grey .worker-dot { border-color: #8a8f99; background: #8a8f99; color: white; }
 .worker-marker strong { max-width: 100%; font-size: .75rem; }
 .worker-marker small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
-.worker-marker.transmitting .worker-dot { animation: worker-pulse 1.4s ease-in-out infinite; }
-@keyframes worker-pulse { 50% { box-shadow: 0 0 0 5px rgb(46 139 71 / .25); } }
+.worker-creature { position: relative; display: grid; place-items: center; width: 3.5rem; height: 3rem; }
+.worker-marker.transmitting .worker-creature::after { position: absolute; inset: .15rem .2rem; border: 2px solid #2e8b47; border-radius: 50%; content: ""; animation: worker-transmit 1.2s ease-out infinite; pointer-events: none; }
+@keyframes worker-transmit { from { opacity: .8; transform: scale(.75); } to { opacity: 0; transform: scale(1.25); } }
+.creature-svg { width: 3.5rem; height: 2.7rem; overflow: visible; }
+.creature-svg .body, .creature-svg .head { fill: #d98b45; stroke: #59351e; stroke-width: 2; }
+.creature-svg .tail, .creature-svg .ear { fill: #c97737; stroke: #59351e; stroke-width: 2; stroke-linejoin: round; }
+.creature-svg .muzzle { fill: #f5dfbd; stroke: #59351e; stroke-width: 1.5; }
+.creature-svg .eye { fill: #201b17; }
+.creature-svg.turtle .body { fill: #65a66a; }
+.creature-svg.turtle .shell { fill: #8a6743; }
+.creature-svg.turtle .head, .creature-svg.turtle .leg { fill: #8cbd72; stroke: #355638; stroke-width: 2; }
+.creature-svg.turtle .shell-line { fill: none; stroke: #d6b77c; stroke-width: 1.5; }
+.worker-marker.worker-disabled .creature-svg, .worker-marker.grey .creature-svg { filter: grayscale(1); opacity: .48; }
+.worker-marker.worker-sleeping .creature-svg { transform: rotate(20deg) scale(.9); }
+.sleep-z { position: absolute; top: -2px; right: 1px; color: var(--fg); font-weight: 700; font-size: .85rem; }
+.worker-marker.worker-is-working .creature-svg { animation: creature-work .65s ease-in-out infinite alternate; }
+@keyframes creature-work { to { transform: translateY(-4px) rotate(4deg); } }
+.worker-state, .worker-job { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .65rem; }
+.worker-activity { display: flex; flex-direction: column; align-items: center; max-width: 100%; }
+.worker-traffic { color: var(--muted); font-size: .6rem; }
+.worker-state { color: var(--muted); }
+.worker-job { color: var(--link); }
 html.animations-off *, html.animations-off *::before, html.animations-off *::after { animation: none !important; scroll-behavior: auto !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
 @media (max-width: 40rem) { .service-skyline { gap: .25rem; overflow-x: auto; justify-content: start; }.service-building { flex: 0 0 4.25rem; }.city-centre { grid-template-columns: 1fr; }.planner-block { min-height: 19rem; }.planner-tower { height: 17rem; }.worker-row { padding-top: .2rem; } }

@@ -69,6 +69,12 @@ class Records:
             " j.report->>'tokens_used' AS tokens_used FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
             " WHERE COALESCE(j.finished_at, j.updated_at) >= %s ORDER BY day, worker", (since,))
 
+    async def usage_window_jobs(self, worker_id: int, since: datetime, exclude_job_id: int | None = None) -> list[dict]:
+        return await self._all(
+            "SELECT j.id, j.started_at, j.report->>'tokens_used' AS tokens_used FROM jobs j"
+            " WHERE j.worker_id = %s AND j.started_at >= %s AND (%s::bigint IS NULL OR j.id <> %s)"
+            " ORDER BY j.started_at", (worker_id, since, exclude_job_id, exclude_job_id))
+
     async def usage_planner(self, since: datetime) -> list[dict]:
         return await self._all(
             "SELECT (started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"
@@ -661,7 +667,7 @@ class Records:
         so the back-off starts again from its first step next time."""
         n = await self._exec(
             "UPDATE workers SET status = 'idle', last_error = NULL, available_at = LEAST(available_at, now()),"
-            " resets_at = NULL, wake_check = false,"
+            " last_quota_reset_at = now(), resets_at = NULL, wake_check = false,"
             " quota_hits = CASE WHEN %s THEN 0 ELSE quota_hits END, updated_at = now()"
             " WHERE id = %s AND status = 'sleeping'",
             (quota_ok, worker_id),
