@@ -22,8 +22,27 @@
   <button type="button" data-key="right">→</button>
   <button type="button" data-key="ctrlc">Ctrl-C</button>
   <button type="button" data-key="enter">Enter</button>
+  <button type="button" id="voice-start" hidden>🎙 Dictate</button>
 </p>
 <script src="{{ base_path }}/static/planner-keys.js" defer></script>
+<section class="planner-voice" aria-label="Voice input">
+  <p class="row tight small">
+    <label for="voice-language" class="small">Language</label>
+    <select id="voice-language" aria-label="Voice input language">
+      <option value="en-US">English</option>
+      <option value="fr-FR">French</option>
+    </select>
+  </p>
+  <p id="voice-unsupported" class="muted small" hidden>Voice input needs Chrome, Edge or Safari.</p>
+  <label for="voice-transcript" class="small">Transcript</label>
+  <textarea id="voice-transcript" rows="3" class="code" aria-label="Editable voice transcript"></textarea>
+  <p class="row tight">
+    <button type="button" id="voice-send">Send to terminal</button>
+    <button type="button" id="voice-clear">Clear</button>
+  </p>
+  <p class="muted small">In Chrome and Edge, speech is sent to Google or Microsoft speech services for transcription. The city never receives or stores audio.</p>
+</section>
+<script src="{{ base_path }}/static/planner-voice.js" defer></script>
 <p class="muted small">Claude Code in <code>/srv/city/projects</code>, in a tmux session that keeps running when you close this page. It starts the first time this page opens.</p>
 <details class="small">
   <summary>Signing in and costs</summary>

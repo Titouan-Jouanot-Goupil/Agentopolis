@@ -22,6 +22,11 @@ def test_planner_on_screen_keys_assets():
     assert 'class="row tight small termkeys"' in template
     assert 'src="{{ base_path }}/static/planner-keys.js" defer' in template
     assert script.is_file() and "\\x1b" in script.read_text()
+    for control in ('id="voice-start"', 'id="voice-language"', 'value="en-US"',
+                    'value="fr-FR"', 'id="voice-transcript"', 'id="voice-send"',
+                    'id="voice-clear"', 'Voice input needs Chrome, Edge or Safari.'):
+        assert control in template
+    assert 'src="{{ base_path }}/static/planner-voice.js" defer' in template
 
 
 class FakeApi:

@@ -46,7 +46,7 @@ Not built yet: saved API keys (Aider workers with a free API key need Settings, 
 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
 
-**Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching.
+**Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching. The sign-in page links to `/city/guest`.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
@@ -570,6 +570,8 @@ The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scann
 ## The planner
 
 The planner is you working with Claude Code, in a tmux session in the `planner` container, on your Claude Pro subscription. The **Planner** page shows that session as a terminal.
+
+The Planner page also has voice dictation. Choose English or French, dictate into the editable transcript, then use **Send to terminal** to type it into the terminal without submitting it; **Clear** empties the transcript. The browser's Web Speech recognition is required (Chrome, Edge or Safari). In Chrome and Edge, the browser sends audio to Google's or Microsoft's speech service for transcription. The city itself never receives or stores audio. Browsers without speech recognition show an explanation instead of the voice controls.
 
 - **Signing in:** open the Planner page. The first visit starts the session and Claude Code, which asks you to sign in with your claude.ai account (copy the link it shows, then paste the code back). The login stays in the `planner-home` volume. `/status` shows the login method.
 - **Never an API key:**
