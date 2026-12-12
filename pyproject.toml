@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "city"
-version = "0.9.34"
+version = "0.9.35"
 description = "Agentopolis: splits large projects into small jobs and runs them on many AI workers"
 readme = "README.md"
 license = "MIT"
