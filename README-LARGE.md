@@ -48,6 +48,10 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 
 **Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching. The sign-in page links to `/city/guest`.
 
+### Phone app
+
+The city website is an installable free web app on Android and iPhone. Open the same city address in your phone browser; on Android choose **Install app**, or in iPhone Safari choose **Share → Add to Home Screen**. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message.
+
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
 ## Technologies
