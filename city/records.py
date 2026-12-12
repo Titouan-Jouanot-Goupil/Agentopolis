@@ -31,8 +31,8 @@ JOB_FROM = ("FROM jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN worker
 # A job with questions (for you, the admin) waits for your answers instead of a worker.
 INSERT_JOB = (
     "INSERT INTO jobs (project_id, parent_id, title, goal, context, done_criteria, capability,"
-    " depends_on, priority, token_budget, questions, status)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id"
+    " depends_on, priority, token_budget, questions, status, kind)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id"
 )
 LIVE_KEEP_DAYS = 7
 
@@ -41,7 +41,7 @@ def job_values(project_id: int, parent_id: int | None, job: dict, deps: list[int
     questions = job.get("questions") or None
     return (project_id, parent_id, job["title"], job["goal"], job.get("context", ""), job.get("done_criteria", ""),
             job.get("capability", "code"), deps, job.get("priority", 0), job.get("token_budget"),
-            Jsonb(questions) if questions else None, "waiting_input" if questions else "ready")
+            Jsonb(questions) if questions else None, "waiting_input" if questions else "ready", job.get("kind", "work"))
 
 
 class Records:
@@ -506,14 +506,15 @@ class Records:
             cur = await conn.execute(
                 "UPDATE jobs SET status = 'split', lease_expires_at = NULL, updated_at = now() WHERE id = %s"
                 " AND status IN ('ready', 'retry', 'waiting_input', 'in_review', 'failed', 'cancelled')"
-                " RETURNING project_id", (job_id,))
+                " RETURNING project_id, kind", (job_id,))
             row = await cur.fetchone()
             if not row:
                 return None
             ids: list[int] = []
             for job in jobs:
                 deps = [ids[int(d[1:]) - 1] if isinstance(d, str) else int(d) for d in job.get("depends_on") or []]
-                cur = await conn.execute(INSERT_JOB, job_values(row["project_id"], job_id, job, deps))
+                child = {**job, "kind": row["kind"]}
+                cur = await conn.execute(INSERT_JOB, job_values(row["project_id"], job_id, child, deps))
                 ids.append((await cur.fetchone())["id"])
             await conn.execute(
                 "UPDATE jobs SET depends_on = array_remove(depends_on, %(old)s) || %(new)s::bigint[], updated_at = now()"

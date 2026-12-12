@@ -253,6 +253,15 @@ def test_cancel_a_job_in_review_or_failed(city):
 
 def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     pid = ready_project(city, "ideas")
+    split_idea = city.call(city.records.job_create, pid, "Split idea", "Break it down", kind="idea")
+    child_ids = city.call(city.records.job_split, split_idea, [{**JOB, "title": "Idea part"}], "planner")
+    assert child_ids
+    child = city.call(city.records.job_get, child_ids[0])
+    assert child["parent_id"] == split_idea and child["kind"] == "idea"
+    to_review(city, child["id"], {"summary": "A smaller idea."})
+    assert "Turn into a job" in city.get(f"/city/jobs/{child['id']}").text
+    assert "Dismiss" in city.get(f"/city/jobs/{child['id']}").text
+
     idea = city.call(city.records.job_create, pid, "Idea title", "Improve the page", "Some context", "It works.",
                      capability="cheap", kind="idea")
     to_review(city, idea, {"summary": "Add a useful page."})
