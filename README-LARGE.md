@@ -486,6 +486,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
 During a run the service probes the website every second and writes any outage in the run's log. Replacing `web` costs about 10 seconds (12 s on the first real run). Replacing `db` costs about half a minute while PostgreSQL stops, starts and passes its health check (28 s). A candidate that fails its tests never touches the live service, and a service that fails after its rollout goes back to `:previous` within a minute; neither costs the website anything unless the service is `web` or `db`.
 
 **The Security page** (`/city/security`):
+- **Phone notifications:** Enable on this page and send a test notification. The app sends only security alerts and worker quota hits. On iPhone, add the app to the Home Screen first; Web Push requires iOS 16.4 or later. Pushes use the browser's push service and do not require an app store.
 - open findings by severity for the VM and each image, with the Critical and High ones listed (a component's name lists all of its findings), and those patched in the last 7 days;
 - the VM's kernel, unattended upgrades and pending reboot;
 - patch runs, each with its own page and log;

@@ -51,6 +51,8 @@ The city website is an installable free web app on Android and iPhone. Open the 
 
 To update the city later, as city: `git pull && ./ops/make-secrets.sh && docker compose build && docker compose --profile workers build && docker compose up -d`. Worker images carry their own copy of the adapters: a worker whose image is older than the city takes no job until it is rebuilt.
 
+On the Security page, use **Phone notifications → Enable** to allow Web Push, then **Send test** to check it. Notifications are limited to security alerts and worker quota hits. On iPhone, add the app to the Home Screen first; Web Push requires iOS 16.4 or later.
+
 ### Dev
 
 ```bash
