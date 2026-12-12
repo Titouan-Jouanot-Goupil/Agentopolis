@@ -75,6 +75,11 @@ class Records:
             " WHERE j.worker_id = %s AND j.started_at >= %s AND (%s::bigint IS NULL OR j.id <> %s)"
             " ORDER BY j.started_at", (worker_id, since, exclude_job_id, exclude_job_id))
 
+    async def quota_hits_history(self, worker_id: int) -> list[dict]:
+        return await self._all(
+            "SELECT id, job_id, worker_id, at FROM events"
+            " WHERE kind = 'quota_hit' AND worker_id = %s ORDER BY at, id", (worker_id,))
+
     async def usage_planner(self, since: datetime) -> list[dict]:
         return await self._all(
             "SELECT (started_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,"

@@ -66,6 +66,38 @@ def window_total(rows: list[dict], start: datetime, exclude_job_id: int | None =
                and row.get("tokens_used") is not None)
 
 
+def evaluated_max(hits: list[dict], runs: list[dict], hours: int) -> dict | None:
+    """Return the largest known token total in the window ending at any quota hit."""
+    best: tuple[int, datetime] | None = None
+    for hit in hits:
+        at = hit.get("at")
+        try:
+            at = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=UTC)
+            at = at.astimezone(UTC)
+        except (ValueError, TypeError):
+            continue
+        start = at - timedelta(hours=hours)
+        total = 0
+        for run in runs:
+            started = run.get("started_at")
+            if not started or run.get("tokens_used") is None:
+                continue
+            try:
+                started = started if isinstance(started, datetime) else datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=UTC)
+                started = started.astimezone(UTC)
+                if start <= started <= at:
+                    total += int(run["tokens_used"])
+            except (ValueError, TypeError):
+                continue
+        if total > 0 and (best is None or total > best[0]):
+            best = (total, at)
+    return {"tokens": best[0], "at": best[1].isoformat()} if best else None
+
+
 def valid_quota(config: dict) -> tuple[int | None, int]:
     quota = config.get("quota") if isinstance(config, dict) else None
     quota = quota if isinstance(quota, dict) else {}
@@ -91,11 +123,30 @@ async def usage_page(request: Request) -> Response:
     planner = await request.app.state.records.usage_planner(since)
     worker_rows = await request.app.state.records.workers_list(include_removed=False)
     observed_state = await request.app.state.records.state_get("observed_limits") or {}
+    observed_state = observed_state if isinstance(observed_state, dict) else {}
     observed = observed_state.get("workers", {})
+    observed = observed if isinstance(observed, dict) else {}
+    missing_observations = False
     window_workers = []
     for worker in worker_rows:
         limit, hours = valid_quota(worker.get("config") or {})
         observation = observed.get(worker["slug"])
+        if limit is None and worker["slug"] not in observed:
+            try:
+                hits = await request.app.state.records.quota_hits_history(worker["id"])
+                if hits:
+                    hit_times = []
+                    for hit in hits:
+                        hit_at = hit["at"] if isinstance(hit["at"], datetime) else datetime.fromisoformat(str(hit["at"]).replace("Z", "+00:00"))
+                        hit_times.append((hit_at.replace(tzinfo=UTC) if hit_at.tzinfo is None else hit_at).astimezone(UTC))
+                    earliest = min(hit_times) - timedelta(hours=hours)
+                    runs = await request.app.state.records.usage_window_jobs(worker["id"], earliest.astimezone(UTC))
+                    observation = evaluated_max(hits, runs, hours)
+                    if observation:
+                        observed[worker["slug"]] = observation
+                        missing_observations = True
+            except Exception:
+                observation = None
         observed_limit = observation.get("tokens") if isinstance(observation, dict) else None
         limit_observed = limit is None and isinstance(observed_limit, int) and not isinstance(observed_limit, bool) and observed_limit > 0
         if limit_observed:
@@ -124,6 +175,12 @@ async def usage_page(request: Request) -> Response:
                                "percent": min(used * 100 // limit, 100) if limit else 0,
                                "resets_at": reset_at if worker.get("status") == "sleeping" else None,
                                "observed": observation, "limit_observed": limit_observed})
+    if missing_observations:
+        try:
+            observed_state["workers"] = observed
+            await request.app.state.records.state_set("observed_limits", observed_state)
+        except Exception:
+            pass
     aggregate = aggregate_jobs(jobs, now.date())
     days = [now.date() - timedelta(days=i) for i in range(30)]
     planner_by_day = {r["day"]: r for r in planner}
