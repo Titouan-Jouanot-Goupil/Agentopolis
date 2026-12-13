@@ -6,7 +6,7 @@ GitHub issues: none. Version: unchanged (0.9.55; no version bump for this change
 Maintain the admin-only `/city/workers/capabilities` page with per-worker capability controls, finished-job history and queue warnings. Show each worker-capability median and the capability-wide median, and combine accuracy and speed recommendations without changing files until the admin presses Save. Worker files also support `rank` (1-100, default 50) and `save_for` (a subset of capabilities); dispatch visits by ascending rank then slug, letting weaker available workers take ordinary jobs before stronger workers.
 
 ## Current state
-- Capability history, recommendations, worker rank and `save_for` parsing/forms, ranked dispatch, docs and focused tests are implemented. Final full suite: 572 passed, 109 skipped, 2 unrelated pre-existing failures. The feature commit is pending; it is not deployed or pushed.
+- Capability history, recommendations, worker rank and `save_for` parsing/forms, ranked dispatch, docs and focused tests are implemented. Final full suite: 572 passed, 109 skipped, 2 unrelated pre-existing failures. Feature commit: `d225cf0` (version remains 0.9.55). This is not deployed or pushed.
 - Admin decisions: 2026-12-13, capabilities are never changed automatically; the admin must press Save after applying recommendations.
 - Admin decisions: 2026-12-13, an ordinary job goes to a weaker worker when available, and stronger workers are mostly reserved for hard jobs.
 
