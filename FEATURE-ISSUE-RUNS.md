@@ -47,7 +47,7 @@ Settings: `issues_repo` (owner/name, empty = off), `issues_project`, `issues_che
 ## State
 
 - 0.9.13: original issue runs built and tested with PostgreSQL.
-- Current change: owner comments are fetched only after an issue's `updated_at` changes, stored as JSONB, included in prompts, and reopen closed issues only when newer than the last handling. The focused issue/migration/docs checks pass. The full suite reports 497 passed, 104 skipped, and two workspace/tooling failures described below. No deployment has been run.
+- Final: commit `c1db4bf` adds owner-comment follow-ups; version remains 0.9.39 as requested. Comments are fetched only after issue updates, stored and shown newest last. Closed issues return to pending only for owner comments newer than their last handling. Focused issue/migration/docs checks pass. The full suite reports 497 passed, 104 skipped, and two workspace/tooling failures described below. No deployment has been run.
 - Needed from the admin before it does anything: approve the clone of the public repo as a city project, set
   `issues_repo` and `issues_project` in settings.toml, and turn pull requests on for that project with a write
   credential.
