@@ -13,6 +13,15 @@
 </div>
 {% include "partials/city_live.html" %}
 
+{% if needs_you %}
+<section class="panel" id="needs-you">
+  <h2>Needs you</h2>
+  <ul>
+    {% for item in needs_you %}<li>{{ item.text }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <h2>Projects</h2>
 {% if projects %}
 <ul class="plain">

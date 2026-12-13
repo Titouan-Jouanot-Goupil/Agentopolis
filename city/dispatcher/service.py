@@ -99,6 +99,7 @@ REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks
 SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
 DEPS_PRUNE_SECONDS = 3600
+WATCHDOG_CLEANUP_KEY = "watchdog_cleanup_now"
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 CREDENTIAL_TARGET = "/run/city-git/credential.json"   # where a git container finds its credential
@@ -567,6 +568,7 @@ class Dispatcher:
                 await asyncio.sleep(5)
 
     async def tick(self) -> None:
+        await self.run_watchdog_cleanup()
         await self.sync_workers()
         for job_id in await self.records.jobs_requeue_expired():
             if job_id not in self.jobs:
@@ -1071,8 +1073,8 @@ class Dispatcher:
         if removed:
             log.info("dependency installs removed: %s", ", ".join(removed))
 
-    async def prune_jobs(self) -> None:
-        if time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
+    async def prune_jobs(self, *, force: bool = False) -> None:
+        if not force and time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
             return
         self._jobs_pruned = time.monotonic()
         root = Path(self.settings.projects_dir)
@@ -1107,6 +1109,16 @@ class Dispatcher:
         if deleted or removed_archive:
             log.info("finished jobs removed: %s; archive lines pruned: %s", ", ".join(deleted) or "none",
                      removed_archive)
+
+    async def run_watchdog_cleanup(self) -> None:
+        request = await self.records.state_get(WATCHDOG_CLEANUP_KEY)
+        if not request or not request.get("requested"):
+            return
+        log.info("running requested disk cleanup")
+        await self.prune_jobs(force=True)
+        await self.prune_previews()
+        await self.records.state_delete(WATCHDOG_CLEANUP_KEY)
+        log.info("requested disk cleanup finished")
 
     # ----- automatic reviews -----
 
@@ -1665,7 +1677,7 @@ class Dispatcher:
     async def start_restarts(self) -> None:
         if self.restarts:
             return
-        task = await self.records.stask_claim(("restart",))
+        task = await self.records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
         if task:
             t = asyncio.create_task(self.run_restart(task))
             self.restarts.add(t)

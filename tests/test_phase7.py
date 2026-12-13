@@ -674,7 +674,7 @@ def test_the_new_security_container_records_its_self_update_when_the_helper_is_d
         async def patch_update(self, rid, images, log, result=None):
             self.run.update(images=images, log=log, result=result or self.run["result"])
 
-        async def stask_claim(self, kinds):
+        async def stask_claim(self, kinds, *, exclude_requested_by=(), only_requested_by=()):
             return None
 
         async def state_get(self, key):

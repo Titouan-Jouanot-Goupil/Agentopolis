@@ -54,6 +54,12 @@ def test_the_planner_has_the_city_and_its_docker():
     assert "<<: *hardened" in block and "city_push_key" in block and "XDG_RUNTIME_DIR" in block
 
 
+def test_tester_does_not_mount_dispatcher_cleanup_paths():
+    block = service_block("tester")
+    assert "source: /srv/city/projects" not in block
+    assert "source: /srv/city/previews" not in block
+
+
 def test_the_planners_rules_and_settings_follow():
     settings = json.loads((REPO / "images/planner/managed-settings.json").read_text())
     assert settings["forceLoginMethod"] == "claudeai" and settings["allowedProviders"] == ["anthropic"]

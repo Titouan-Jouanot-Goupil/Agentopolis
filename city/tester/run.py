@@ -133,6 +133,8 @@ async def city_busy(records) -> str | None:
     for t in await records.stasks_open():
         if t["kind"] in ("patch", "rollback") and t["status"] == "running":
             return f"a {t['kind']} is running"
+        if t["kind"] == "backup" and t["status"] == "running":
+            return "a database backup is running"
     return None
 
 
