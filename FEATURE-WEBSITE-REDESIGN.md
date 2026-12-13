@@ -6,16 +6,17 @@ Version: 0.9.56 (unchanged).
 Establish a responsive website design system for light and dark themes, with accessible navigation, forms, tables and shared components. Preserve existing routes, form fields, htmx attributes, JavaScript hooks, and the City map drawing. Do not add external fonts, frameworks or CDNs.
 
 ## Current state
-- In progress: `city.css` now has shared light/dark tokens, responsive layout and component styles; both base templates render a checkbox-controlled phone drawer, and the Planner review table has a labelled horizontal scroller.
-- Added `docs/design/STYLE.md`, updated README-LARGE's style/status descriptions, and added a signed-in base-template test. The CSS parser reports zero syntax errors; calculated text contrast ratios exceed WCAG AA for the documented pairs.
-- Targeted website, PWA, help and docs tests pass after moving the navigation id to a wrapper, preserving the existing `<nav aria-label="Main">` markup. Isolated reruns confirm two unrelated full-suite failures remain: `ssh-keygen` is absent, and the bare-remote push test reports success but cannot resolve its expected ref.
+- Implementation and documentation are present in commit `bbbfe321e9`: `city.css` has shared light/dark tokens, responsive layout and component styles; both base templates render a checkbox-controlled phone drawer, and the Planner review table has a labelled horizontal scroller.
+- `docs/design/STYLE.md`, README-LARGE's style/status descriptions, and the signed-in base-template regression test are present. The CSS parser reports zero syntax errors; the documented text contrast pairs exceed WCAG AA.
+- Targeted website, help and docs tests pass. The full suite reports 573 passed, 2 failed and 109 skipped. The failures are unrelated environment issues: `ssh-keygen` is absent, and the bare-remote push test cannot resolve the pushed ref.
+- The requested nine-page checks at 360px, 768px and 1280px remain unverified: this checkout has no browser runtime or browser automation package. The handoff refers to a job `PROGRESS.md`, but that file is not present in this checkout.
 - Admin direction (2026-12-13): support desktop and phone layouts, avoid horizontal page scrolling at 360px, keep touch targets comfortable, document WCAG AA colors, and do not bump `pyproject.toml`.
 - The request covers the home page, Jobs, a job page, Workers, Security, Usage, Settings, Planner and sign-in at 360px, 768px and 1280px.
 
 ## Test setup
 - Full suite: `python -m pytest -q`.
 - Website rules: `python -m pytest -q tests/test_web.py tests/test_help.py`.
-- Visual check: inspect those nine pages at 360px, 768px and 1280px when a browser is available.
+- Visual check: inspect the home page, Jobs, a job page, Workers, Security, Usage, Settings, Planner and sign-in at 360px, 768px and 1280px in a browser.
 
 ## Key facts
 - `city.css` is the only stylesheet linked from the signed-in and guest base templates.
@@ -30,4 +31,4 @@ Establish a responsive website design system for light and dark themes, with acc
 - Not tried.
 
 ## Untested ideas
-- Browser-based screenshots at the requested widths, if a browser becomes available.
+- Browser-based viewport checks at the requested widths, when a browser becomes available.
