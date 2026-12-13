@@ -11,9 +11,20 @@
 {# Kept as is by htmx while the page polls, so a selection or an opened Output stays. #}
 <div id="signin-{{ t.id }}" hx-preserve="true">
 <div class="signin">
+{% if signin.kind == "google" %}
+  <p><strong>1.</strong> Open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the Google sign-in page</a> and sign in with the free Google account made for the city.</p>
+  <form method="post" action="{{ base_path }}/workers/{{ slug }}/signin-code">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}">
+    <label for="signin-code-{{ t.id }}"><strong>2.</strong> Paste the authorization code Google shows (or the whole address of the page it sends you to)</label>
+    <input id="signin-code-{{ t.id }}" name="code" required maxlength="2000" autocomplete="off" spellcheck="false">
+    <button type="submit">Send the code</button>
+  </form>
+  <p class="small muted">The code works only for this sign-in, for a few minutes. This page says “Log in: done” by itself once you are through.</p>
+{% else %}
   <p><strong>1.</strong> On any device, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> and sign in with the free ChatGPT account made for the city.</p>
   <p><strong>2.</strong> Enter this code: <code class="signin-code">{{ signin.code }}</code>{% if signin.expires %} <span class="muted">(expires in {{ signin.expires }})</span>{% endif %}</p>
   <p class="small muted">Device code sign-in must be allowed in that account's security settings. This page says “Log in: done” by itself once you are through.</p>
+{% endif %}
 </div>
 {% if t.output %}<details><summary class="small muted">Full output</summary><pre class="log short">{{ t.output | plain }}</pre></details>{% endif %}
 </div>

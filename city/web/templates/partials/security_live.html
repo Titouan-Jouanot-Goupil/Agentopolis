@@ -1,11 +1,11 @@
-<section class="panel">
+<section class="panel" id="security-live"{% if v.tasks_open or (v.runs and v.runs[0].result is none) %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
   <h2>Now</h2>
   {% if v.paused %}<p><span class="dot amber"></span> <strong>Job claims are paused</strong> ({{ v.paused.reason }}, by {{ v.paused.by }}, {{ v.paused.at | ago }}): running jobs hand off at their next step and resume after.</p>{% endif %}
+  {% if v.runs and v.runs[0].result is none %}<p><span class="dot amber"></span> Patch run #{{ v.runs[0].id }} is running. <a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">Follow patch run #{{ v.runs[0].id }}</a></p>{% endif %}
   {% for t in v.tasks_open %}
-  <p><span class="dot amber"></span> {{ v.task_names.get(t.kind, t.kind) }}: <strong>{{ t.status }}</strong>{% if t.started_at %} since {{ t.started_at | ago }}{% else %}, asked {{ t.created_at | ago }}{% endif %} by {{ t.requested_by }}.
-    {% if t.kind in ("patch", "rollback") and v.runs and v.runs[0].result is none %}<a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">Follow patch run #{{ v.runs[0].id }}</a>{% endif %}</p>
+  <p><span class="dot amber"></span> {{ v.task_names.get(t.kind, t.kind) }}: <strong>{{ t.status }}</strong>{% if t.started_at %} since {{ t.started_at | ago }}{% else %}, asked {{ t.created_at | ago }}{% endif %} by {{ t.requested_by }}.</p>
   {% else %}
-  <p class="muted">Nothing running. The next night starts at {{ v.nightly | dt }} ({{ v.nightly | ago }}): scan, backup, release check{% if v.auto_patch %}, then a patch run{% endif %}.</p>
+  {% if not v.runs or v.runs[0].result is not none %}<p class="muted">Nothing running. The next night starts at {{ v.nightly | dt }} ({{ v.nightly | ago }}): scan, backup, release check{% if v.auto_patch %}, then a patch run{% endif %}.</p>{% endif %}
   {% endfor %}
   <dl class="facts small">
     <dt>The VM</dt><dd>{% if v.vm %}kernel {{ v.vm.kernel }} · unattended upgrades {{ v.vm.unattended_upgrades }} ·

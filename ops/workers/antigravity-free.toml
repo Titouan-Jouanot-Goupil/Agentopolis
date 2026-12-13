@@ -1,0 +1,20 @@
+# The Antigravity worker: the Google Antigravity CLI signed in with a free Google
+# account, never an API key (the adapter refuses one). Copy it to
+# /srv/city/workers/ to use it; edit it there or on the Workers page.
+# Build its image: docker compose --profile workers build worker-antigravity
+# It needs a CPU with PCLMUL and AVX2 (VM CPU type "host").
+# Then on the Workers page: Log in (open the Google link, paste the code), Test, Enable.
+name         = "Antigravity (free Google)"
+adapter      = "antigravity"
+capabilities = ["code", "research"]
+max_running  = 1                   # one job at a time shares one login safely
+enabled      = false               # enable it after Log in and Test
+network      = "egress"            # reaches Google's servers
+
+[cost]
+class = "free"                     # free | included | paid (required; missing or unknown means paid)
+note  = "Free Google account, Antigravity weekly limit"
+
+[limits]
+reset       = "from_error"         # the adapter reads the weekly reset time from `antigravity usage`
+job_minutes = 60
