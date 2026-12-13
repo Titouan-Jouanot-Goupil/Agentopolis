@@ -292,6 +292,9 @@ def test_phone_push_routes(city, monkeypatch):  # noqa: F811
     from city.web.routes import security
 
     csrf = admin_session(city)
+    key_response = city.get("/city/push/key")
+    assert key_response.status_code == 200 and key_response.json()["publicKey"]
+    assert city.call(city.records.state_get, "webpush_vapid")["public"] == key_response.json()["publicKey"]
     endpoint = "https://push.invalid/subscription"
     assert city.post("/city/push/subscribe", data={"csrf": csrf,
         "subscription": '{"endpoint":"' + endpoint + '","keys":{"p256dh":"p","auth":"a"}}'}).status_code == 200
@@ -308,6 +311,7 @@ def test_phone_push_routes(city, monkeypatch):  # noqa: F811
     assert city.get("/city/push/key").status_code in (303, 401)
     assert city.post("/city/push/subscribe", data={"csrf": csrf,
         "subscription": '{"endpoint":"https://push.invalid/again","keys":{"p256dh":"p","auth":"a"}}'}).status_code in (303, 401)
+    assert city.post("/city/push/unsubscribe", data={"csrf": csrf, "endpoint": endpoint}).status_code in (303, 401)
 
 
 def test_every_route_refuses_a_stranger(city):  # noqa: F811
