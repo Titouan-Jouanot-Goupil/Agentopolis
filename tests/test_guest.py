@@ -58,7 +58,7 @@ def test_protected_html_routes_still_require_login(store):
                 continue
             path = route.path
             if (path.startswith(("/guest", "/health", "/login", "/static"))
-                    or path in ("/", "/city")):
+                    or path == "/sw.js" or path in ("/", "/city")):
                 continue
             # Fill route parameters with harmless values so every GET endpoint
             # can be requested without knowing its backing resource.

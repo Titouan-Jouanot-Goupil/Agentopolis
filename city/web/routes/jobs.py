@@ -3,6 +3,8 @@ answer a job's questions, accept, retry and cancel."""
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
@@ -13,6 +15,40 @@ router = APIRouter()
 
 STATUSES = ("ready", "waiting_input", "claimed", "in_review", "accepted", "retry", "split", "failed", "cancelled")
 LIVE = ("ready", "retry", "claimed")
+IDEA_REPORT_LABELS = {
+    "title": "title",
+    "why it helps": "why",
+    "files involved": "files",
+    "done criteria": "done",
+    "size": None,
+}
+
+
+def idea_conversion_fields(summary: str) -> dict[str, str]:
+    """Turn the structured idea report into editable work-job fields."""
+    parts: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in summary.splitlines():
+        match = re.match(r"^\s*(?:[-*]\s*)?\*\*(Title|Why it helps|Files involved|Done criteria|Size):\*\*\s*(.*)$",
+                         line, re.IGNORECASE)
+        if match:
+            current = IDEA_REPORT_LABELS[match.group(1).lower()]
+            if current:
+                parts[current] = [match.group(2).strip()] if match.group(2).strip() else []
+        elif current and line.strip():
+            parts[current].append(line.strip())
+
+    values = {key: "\n".join(lines).strip() for key, lines in parts.items()}
+    title = values.get("title", "")
+    why = values.get("why", "")
+    done = values.get("done", "")
+    complete_report = all(values.get(key) for key in ("title", "why", "files", "done"))
+    return {
+        "title": title,
+        "goal": f"{title}\n\n{why}" if complete_report else summary,
+        "context": values.get("files", ""),
+        "done_criteria": f"{done}\n\nRun the project's tests and report the counts." if done else "",
+    }
 
 
 @router.get("/jobs", response_class=HTMLResponse)
@@ -89,7 +125,8 @@ async def turn_into_job_form(request: Request, job_id: int) -> Response:
         return Response("Not found", status_code=404)
     if job.get("kind") != "idea" or job["status"] != "in_review":
         return Response("Only an idea in review can become a job", status_code=400)
-    return render(request, "idea_to_job.html", session, job=job)
+    summary = str((job.get("report") or {}).get("summary") or "")
+    return render(request, "idea_to_job.html", session, job=job, fields=idea_conversion_fields(summary))
 
 
 @router.post("/jobs/{job_id}/{action}")
@@ -136,7 +173,7 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
         done = str(form.get("done_criteria", "")).strip()
         if not 1 <= len(title) <= 200 or not 1 <= len(goal) <= 20_000 or len(context) > 50_000 or len(done) > 10_000:
             return Response("Title, goal, context or done criteria is too long or empty", status_code=400)
-        await records.job_create(job["project_id"], title, goal, context, done, capability="code")
+        await records.job_create(job["project_id"], title, goal, context, done, capability="research", kind="work")
         if not await records.job_accept(job_id, session.admin_name):
             return Response("Idea is no longer in review", status_code=400)
     else:
