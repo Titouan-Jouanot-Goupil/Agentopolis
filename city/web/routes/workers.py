@@ -30,6 +30,7 @@ RECOMMENDATION_LABELS = {
     "keep": "keep",
     "add": "add",
     "remove": "remove",
+    "remove_too_slow": "remove (too slow)",
     "watch": "watch",
 }
 
@@ -251,6 +252,10 @@ async def capability_page(request: Request, session, *, status: int = 200, error
     records = _records(request)
     history = {(row["worker_id"], row["capability"]): row
                for row in await records.worker_capability_records()}
+    capability_medians = {capability: None for capability in EDITABLE_CAPABILITIES}
+    for row in history.values():
+        if row.get("capability_median_minutes") is not None:
+            capability_medians[row["capability"]] = row["capability_median_minutes"]
     workers = [worker for worker in await records.workers_list(include_removed=False)
                if worker["adapter"] != "drill" and not worker["slug"].startswith("drill-")]
     rows = []
@@ -261,16 +266,23 @@ async def capability_page(request: Request, session, *, status: int = 200, error
         for capability in EDITABLE_CAPABILITIES:
             record = history.get((worker["id"], capability), {
                 "runs": 0, "accepted": 0, "first_try": 0, "came_back": 0, "failed": 0, "average_attempts": None,
+                "median_minutes": None, "timed_runs": 0, "capability_median_minutes": None,
+                "workers_with_data": 0,
             })
-            badge = recommendation(record["runs"], record["accepted"], record["first_try"], record["failed"],
-                                   capability in current)
+            badge, slow = recommendation(
+                record["runs"], record["accepted"], record["first_try"], record["failed"], capability in current,
+                median_minutes=record["median_minutes"],
+                capability_median_minutes=record["capability_median_minutes"],
+                timed_runs=record["timed_runs"], workers_with_data=record["workers_with_data"],
+                job_minutes=record.get("job_minutes", 60),
+            )
             if apply_slug == worker["slug"]:
                 if badge in ("keep", "add"):
                     checked.add(capability)
-                elif badge == "remove":
+                elif badge in ("remove", "remove_too_slow"):
                     checked.discard(capability)
             cells.append({"name": capability, "checked": capability in checked, "record": record, "badge": badge,
-                          "label": RECOMMENDATION_LABELS.get(badge)})
+                          "label": RECOMMENDATION_LABELS.get(badge), "slow": slow})
         rows.append({"worker": worker, "cells": cells})
 
     gaps_by_capability: dict[str, list[int]] = {}
@@ -280,7 +292,8 @@ async def capability_page(request: Request, session, *, status: int = 200, error
     gaps = [{"capability": capability, "job_ids": ids, "count": len(ids)}
             for capability, ids in gaps_by_capability.items()]
     return render(request, "worker_capabilities.html", session, status=status, error=error, note=note,
-                  capabilities=EDITABLE_CAPABILITIES, workers=rows, gaps=gaps)
+                  capabilities=EDITABLE_CAPABILITIES, capability_medians=capability_medians,
+                  workers=rows, gaps=gaps)
 
 
 @router.get("/workers/capabilities", response_class=HTMLResponse)
