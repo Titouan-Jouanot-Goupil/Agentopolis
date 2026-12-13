@@ -98,6 +98,7 @@ def test_topic_rotation_across_days_and_with_more_ideas_than_topics(pg_dsn):
             topics = ["Design", "Accessibility"]
             await records.project_set_ideas(project_id, True, "09:00", "both", topics, 1)
             day = datetime(2026, 12, 1, tzinfo=UTC)
+            today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
             observed = []
             for offset in range(4):
                 now = day + timedelta(days=offset, hours=9)
@@ -108,11 +109,14 @@ def test_topic_rotation_across_days_and_with_more_ideas_than_topics(pg_dsn):
                     if topic == "Design" and offset == 2:
                         assert "Idea: 2026-12-01: Design" in previous
                     fields.append(idea_job(project, now, previous, opened, topic))
-                start = now.replace(hour=0)
+                # The database stamps created_at with the real time: count in today's real window,
+                # then age the rows by a day so the next simulated day starts empty.
                 job_id = await records.idea_create_once(
-                    project_id, fields, start, start + timedelta(days=1), rotate_topics=True
+                    project_id, fields, today, today + timedelta(days=1), rotate_topics=True
                 )
                 observed.append((await records.job_get(job_id))["title"])
+                await records._exec("UPDATE jobs SET created_at = created_at - interval '1 day'"
+                                    " WHERE project_id = %s", (project_id,))
             assert observed == [
                 "Idea: 2026-12-01: Design",
                 "Idea: 2026-12-02: Accessibility",
@@ -133,7 +137,7 @@ def test_topic_rotation_across_days_and_with_more_ideas_than_topics(pg_dsn):
                 for topic in topics:
                     previous, opened = await records.idea_context(project_id, topic)
                     fields.append(idea_job(project, now, previous, opened, topic))
-                start = now.replace(hour=0)
+                start = today
                 job_id = await records.idea_create_once(
                     project_id, fields, start, start + timedelta(days=1), rotate_topics=True
                 )
@@ -168,7 +172,7 @@ def test_multiple_untargeted_ideas_keep_the_existing_focus_and_count_is_race_saf
             project_id = await records.project_create("ideas-untargeted", "/tmp/ideas-untargeted", None)
             await records.project_set_ideas(project_id, True, "09:00", "improve", [], 3)
             now = datetime(2026, 12, 8, 9, tzinfo=UTC)
-            start = now.replace(hour=0)
+            start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)   # created_at is real time
             fields = [idea_job(await records.project_get(project_id), now, [], [])]
             results = await asyncio.gather(*(
                 records.idea_create_once(project_id, fields, start, start + timedelta(days=1))
