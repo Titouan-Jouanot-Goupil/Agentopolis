@@ -1132,14 +1132,24 @@ class Records:
         )
         return row["id"] if row else None
 
-    async def stask_claim(self, kinds: tuple[str, ...] | list[str]) -> dict | None:
+    async def stask_claim(self, kinds: tuple[str, ...] | list[str], *,
+                          exclude_requested_by: tuple[str, ...] | list[str] = (),
+                          only_requested_by: tuple[str, ...] | list[str] = ()) -> dict | None:
         """The oldest pending task of these kinds (the security service and the
         tester share the queue, each with its own kinds)."""
+        filters = ""
+        params: list = [list(kinds)]
+        if only_requested_by:
+            filters += " AND requested_by = ANY(%s)"
+            params.append(list(only_requested_by))
+        if exclude_requested_by:
+            filters += " AND requested_by <> ALL(%s)"
+            params.append(list(exclude_requested_by))
         return await self._one(
             "UPDATE security_tasks SET status = 'running', started_at = now() WHERE id = ("
             " SELECT id FROM security_tasks WHERE status = 'pending' AND kind = ANY(%s)"
-            " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-            " RETURNING *", (list(kinds),))
+            + filters + " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            " RETURNING *", tuple(params))
 
     async def stask_finish(self, task_id: int, ok: bool, error: str | None = None) -> None:
         await self._exec(
