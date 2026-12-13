@@ -9,6 +9,7 @@
   <dt>Ended</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}running{% endif %}</dd>
   <dt>Result</dt><dd>{{ results.get(run.result, run.result) }}</dd>
 </dl>
+<div id="patch-run-live"{% if not run.finished_at %} hx-get="{{ base_path }}/security/runs/{{ run.id }}" hx-select="#patch-run-live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% if run.images %}
 <section class="panel">
   <h2>Images</h2>
@@ -25,6 +26,7 @@
 {% endif %}
 <section class="panel">
   <h2>Log</h2>
-  <pre class="log"{% if not run.finished_at %} hx-get="{{ base_path }}/security/runs/{{ run.id }}" hx-select="pre.log" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>{{ run.log | plain }}</pre>
+  <pre class="log">{{ run.log | plain }}</pre>
 </section>
+</div>
 {% endblock %}
