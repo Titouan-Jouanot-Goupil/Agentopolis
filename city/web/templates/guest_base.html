@@ -1,3 +1,33 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#2f6fde"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="Agentopolis"><meta name="robots" content="noindex, nofollow"><title>{{ title or "Demo city" }} · Agentopolis</title><link rel="apple-touch-icon" href="{{ base_path }}/static/apple-touch-icon.png"><link rel="manifest" href="{{ base_path }}/static/manifest.webmanifest"><link rel="stylesheet" href="{{ base_path }}/static/city.css"><script src="{{ base_path }}/static/pwa.js" defer></script></head>
-<body><header class="top"><a class="brand" href="{{ base_path }}/guest">Agentopolis demo</a><nav aria-label="Guest pages"><a href="{{ base_path }}/guest">City</a><a href="{{ base_path }}/guest/readme">README</a><a href="{{ base_path }}/guest/help">Help</a></nav></header><main>{% block content %}{% endblock %}</main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2f6fde">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Agentopolis">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{{ title or "Demo city" }} · Agentopolis</title>
+  <link rel="apple-touch-icon" href="{{ base_path }}/static/apple-touch-icon.png">
+  <link rel="manifest" href="{{ base_path }}/static/manifest.webmanifest">
+  <link rel="stylesheet" href="{{ base_path }}/static/city.css">
+  <script src="{{ base_path }}/static/pwa.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="{{ base_path }}/guest">Agentopolis demo</a>
+    <input class="nav-toggle" type="checkbox" id="guest-nav-toggle" aria-label="Show navigation" aria-controls="guest-nav">
+    <label class="nav-toggle-label" for="guest-nav-toggle" aria-hidden="true"><span></span></label>
+    {% set here = request.url.path[base_path | length:] %}
+    <div class="nav-container" id="guest-nav">
+      <nav aria-label="Guest pages">
+        <a href="{{ base_path }}/guest"{% if here in ("/guest", "/guest/") %} aria-current="page"{% endif %}>City</a>
+        <a href="{{ base_path }}/guest/readme"{% if here == "/guest/readme" %} aria-current="page"{% endif %}>README</a>
+        <a href="{{ base_path }}/guest/help"{% if here == "/guest/help" %} aria-current="page"{% endif %}>Help</a>
+      </nav>
+    </div>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

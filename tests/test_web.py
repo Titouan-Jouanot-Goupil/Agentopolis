@@ -37,6 +37,19 @@ def test_city_slash_shows_login_page(client):
     assert 'href="/city/static/city.css"' in r.text
 
 
+def test_signed_in_base_links_stylesheet_and_renders_phone_menu(client, store):
+    add_admin(store)
+    assert login(client).status_code == 303
+    page = client.get("/city/")
+    assert page.status_code == 200
+    assert 'href="/city/static/city.css"' in page.text
+    assert 'id="main-nav-toggle" aria-label="Show navigation" aria-controls="main-nav"' in page.text
+    assert 'for="main-nav-toggle" aria-hidden="true"' in page.text
+    assert '<div class="nav-container" id="main-nav">' in page.text
+    assert '<nav aria-label="Main">' in page.text
+    assert 'href="/city/" class="home" aria-current="page"' in page.text
+
+
 @pytest.mark.parametrize("path", ["/", "/login", "/health", "/static/city.css", "/cityx", "/docs", "/city/docs",
                                   "/city/openapi.json"])
 def test_nothing_outside_base_path(client, path):
