@@ -76,6 +76,7 @@
   <p class="muted small">Issue runs are off: set <code>issues_repo</code> and <code>issues_project</code> in settings.toml.</p>
   {% endif %}
   {% if reviews %}
+  <div class="table-scroll" role="region" aria-label="Automatic review history" tabindex="0">
   <table class="small">
     <thead><tr><th>Started</th><th>Jobs or issues</th><th>Result</th><th>Summary</th></tr></thead>
     <tbody>
@@ -89,6 +90,7 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
   {% else %}
   <p class="muted small">No automatic review yet.</p>
   {% endif %}
