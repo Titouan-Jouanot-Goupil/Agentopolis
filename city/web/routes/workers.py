@@ -246,6 +246,8 @@ async def worker_create(request: Request) -> Response:
 # The sign-in link and one-time code in a running login's output, shown in a box.
 # Only links to the sign-in sites the city knows become clickable.
 SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
+# Copilot: "To authenticate, visit https://github.com/login/device and enter code BD8E-74A3"
+GITHUB_DEVICE_RE = re.compile(r"(https://github\.com/login/device)\b[^\n]*?code ([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 SIGNIN_CODE_RE = re.compile(r"one-time code[^\n]*\n\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b")
 SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
 
@@ -261,6 +263,10 @@ def signin_prompt(output: str | None) -> dict | None:
     google = GOOGLE_URL_RE.search(text)
     if google and "Code received" not in text:
         return {"kind": "google", "url": google.group(0)}
+    if gh := GITHUB_DEVICE_RE.search(text):
+        if "Signed in successfully" not in text:
+            return {"kind": "github", "url": gh.group(1), "code": gh.group(2), "expires": None}
+        return None
     url, code = SIGNIN_URL_RE.search(text), SIGNIN_CODE_RE.search(text)
     if not (url and code):
         return None
