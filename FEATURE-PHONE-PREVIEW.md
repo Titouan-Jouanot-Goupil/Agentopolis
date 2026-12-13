@@ -8,7 +8,7 @@ the strict session cookie remains in its first-party context. Keep the preview
 sandboxed and allow it to be framed only by the city itself.
 
 ## Current state
-- The admin-only job preview page, standalone navigation, self-only preview framing headers, sandboxed iframe and documentation are implemented.
+- The admin-only job preview page, standalone navigation, self-only preview framing headers, sandboxed iframe and documentation are implemented in `b8a9c18`; version unchanged.
 - The focused run passed 13 tests; the PostgreSQL preview integration test was skipped because PostgreSQL is unavailable.
 - Full suite: 574 passed, 109 skipped, 2 failed. The failures are the existing clean-copy Git push ref assertion and the GitHub-block test, which cannot run `ssh-keygen` in this environment.
 - No live phone check has been run. Version remains unchanged; no root commands are needed.
