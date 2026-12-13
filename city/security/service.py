@@ -20,6 +20,7 @@ from city.security import backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
 from city.security.compose import Compose, clean_clone
+from city.workers.files import WORKER_REBUILD_KEY
 
 log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
@@ -77,6 +78,7 @@ class SecurityService:
             log.warning("job claims were paused by an interrupted patch run: resumed")
         if n:
             log.warning("closed %d task(s) or run(s) interrupted by a restart", n)
+            await self._fail_interrupted_worker_rebuilds()
         await patch.finish_self_update(self.records, log=log.info)
 
     async def nightly(self) -> None:
@@ -123,7 +125,7 @@ class SecurityService:
                 summary = await scan.scan(self.docker, self.records, f"asked by {who}", log=log.info)
                 ok, err = "error" not in summary, summary.get("error")
             elif kind == "patch":
-                result = await self.patch(options, f"asked by {who}")
+                result = await self.patch(options, f"asked by {who}", task_id=task["id"])
                 ok, err = result in ("ok", "nothing", "refused", "rolled_back"), None if result != "failed" else "failed"
             elif kind == "rollback":
                 result = await self.rollback_last(who)
@@ -136,15 +138,19 @@ class SecurityService:
         except Exception as exc:  # noqa: BLE001
             log.exception("task %s failed", task["id"])
             ok, err = False, f"{type(exc).__name__}: {exc}"
+            if kind == "patch":
+                await self._fail_worker_rebuild_task(task["id"], err)
         await self.records.stask_finish(task["id"], ok, err)
 
-    async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None) -> str:
+    async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None,
+                    *, task_id: int | None = None) -> str:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
                              only=options.get("only") or None, drill_break=options.get("drill_break") or None,
                              require_report=self.settings.security_require_report,
                              keep_canary=bool(options.get("keep_canary")), initial_log=initial_log)
         result = await run.run()
         log.info("patch run %s: %s", run.run_id, result)
+        await self._record_worker_rebuilds(run, result, task_id=task_id)
         if run.self_updating:
             log.info("a helper replaces this container now: the next scan is the next night's")
         elif result in ("ok", "rolled_back"):
@@ -153,6 +159,69 @@ class SecurityService:
             except Exception:  # noqa: BLE001
                 log.exception("scan after the patch run failed")
         return result
+
+    async def _record_worker_rebuilds(self, run: patch.PatchRun, result: str, *, task_id: int | None = None) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        if not images:
+            return
+        by_image = {item.get("image"): item for item in run.items if item.get("image")}
+        changed = False
+        for img_name, entry in list(images.items()):
+            if not isinstance(entry, dict):
+                continue
+            item = by_image.get(img_name)
+            if item is None and not (task_id is not None and entry.get("task_id") == task_id):
+                continue
+            updated = dict(entry)
+            if run.run_id is not None:
+                updated["run_id"] = run.run_id
+            if item and item.get("result") == "rolled_out":
+                updated["status"] = "done"
+                updated.pop("error", None)
+            else:
+                why = ((item or {}).get("why")
+                       or f"patch run #{run.run_id} ended {(item or {}).get('result') or result}")
+                updated["status"] = "failed"
+                updated["error"] = str(why)[:500]
+            if updated != entry:
+                images[img_name] = updated
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+
+    async def _fail_worker_rebuild_task(self, task_id: int, error: str) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        changed = False
+        for img_name, entry in list(images.items()):
+            if isinstance(entry, dict) and entry.get("task_id") == task_id:
+                images[img_name] = {**entry, "status": "failed", "error": str(error)[:500]}
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+
+    async def _fail_interrupted_worker_rebuilds(self) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        changed = False
+        for img_name, entry in list(images.items()):
+            if not isinstance(entry, dict) or entry.get("status") != "requested":
+                continue
+            tid = entry.get("task_id")
+            task = await self.records.stask_get(int(tid)) if tid and hasattr(self.records, "stask_get") else None
+            if task and task["status"] in ("failed", "cancelled"):
+                images[img_name] = {**entry, "status": "failed",
+                                    "error": str(task.get("error") or "interrupted by a restart")[:500]}
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
 
     async def backup(self):
         return await backups.backup(self.docker, self.records, daily=self.settings.security_keep_backups,

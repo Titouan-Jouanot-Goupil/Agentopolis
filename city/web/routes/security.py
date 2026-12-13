@@ -159,7 +159,7 @@ async def security_page(request: Request, component: str | None = None, note: st
 
 @router.get("/security/live", response_class=HTMLResponse)
 async def security_live(request: Request) -> Response:
-    """What runs now, polled while a task is open."""
+    """What runs now, polled while a task or patch run is open."""
     session = await admin(request)
     return render(request, "partials/security_live.html", session, v=await _view(request, None))
 

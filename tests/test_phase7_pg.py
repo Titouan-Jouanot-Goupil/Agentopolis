@@ -221,6 +221,26 @@ def test_the_security_page(city):  # noqa: F811
     assert "smoke tests failed" in run_page and "12:00:00 hello" in run_page
     assert city.get("/city/security/runs/999").status_code == 404
 
+    running_id = city.call(r.patch_start, "nightly")
+    city.call(r.patch_update, running_id, [{"image": "city-app", "services": ["web"],
+                                            "reasons": ["newer base image"], "result": "building"}],
+              "12:01:00 building city-app")
+    security = city.get("/city/security").text
+    assert f'hx-get="/city/security/live"' in security and 'hx-trigger="every 5s"' in security
+    assert f'href="/city/security/runs/{running_id}">Follow patch run #{running_id}</a>' in security
+    live_security = city.get("/city/security/live").text
+    assert 'id="security-live"' in live_security and 'hx-get="/city/security/live"' in live_security
+    assert f'href="/city/security/runs/{running_id}">Follow patch run #{running_id}</a>' in live_security
+    live_run_page = city.get(f"/city/security/runs/{running_id}").text
+    assert f'hx-get="/city/security/runs/{running_id}"' in live_run_page
+    assert 'hx-select="#patch-run-live"' in live_run_page and 'hx-trigger="every 5s"' in live_run_page
+    assert "building city-app" in live_run_page and "city-app" in live_run_page and "building" in live_run_page
+    city.call(r.patch_update, running_id, [{"image": "city-app", "services": ["web"],
+                                            "reasons": ["newer base image"], "result": "testing"}],
+              "12:01:00 building city-app\n12:01:05 candidate passed")
+    refreshed = city.get(f"/city/security/runs/{running_id}").text
+    assert "candidate passed" in refreshed and "testing" in refreshed
+
     # Scan now queues a task; a second one while it waits says so
     resp = city.post("/city/security/task", data={"csrf": csrf, "kind": "scan"})
     assert resp.status_code == 303 and resp.headers["location"].endswith("note=queued")

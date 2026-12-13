@@ -140,6 +140,14 @@ def create_app(
         return Response("Invalid CSRF token. Reload the page and try again.", status_code=403)
     inner.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 
+    @inner.get("/sw.js", include_in_schema=False)
+    async def service_worker() -> Response:
+        return Response(
+            (HERE / "static" / "sw.js").read_bytes(),
+            media_type="text/javascript",
+            headers={"Service-Worker-Allowed": base + "/"},
+        )
+
     async def to_base(request: Request) -> RedirectResponse:
         target = base + "/"
         if request.url.query:
