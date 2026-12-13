@@ -271,9 +271,14 @@ def test_restart_tasks_are_run_by_the_dispatcher(pg_dsn, tmp_path):
             await asyncio.gather(*d.restarts)
             row = await records._one("SELECT status, error FROM security_tasks WHERE id = %s", (t2,))
             assert row["status"] == "failed" and "no container" in row["error"]
-            # the security service and the tester never take a restart
-            await records.stask_create("restart", "alice", {"service": "ollama"})
-            assert await records.stask_claim(("scan", "patch", "health", "drills")) is None
+            t_admin = await records.stask_create("restart", "alice", {"service": "ollama"})
+            t_watchdog = await records.stask_create("restart", "watchdog", {"service": "web"})
+            claimed = await records.stask_claim(("restart",), only_requested_by=("watchdog",))
+            assert claimed["id"] == t_watchdog
+            assert (await records._one("SELECT status FROM security_tasks WHERE id = %s", (t_admin,)))["status"] == "pending"
+            await records.stask_finish(t_watchdog, True)
+            admin_restart = await records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
+            assert admin_restart["id"] == t_admin
         finally:
             await pool.close()
 

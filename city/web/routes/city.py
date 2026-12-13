@@ -20,6 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from city.web import citymap
+from city.web.needs import needs_you
 from city.web.pages import admin, checked_form, fmt_ago, go, render
 
 router = APIRouter()
@@ -44,7 +45,8 @@ async def home_context(request: Request) -> dict:
     return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city,
             "projects": await records.project_list(include_archived=False),
             "questions": await records.job_list(status="waiting_input", limit=50),
-            "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"]}
+            "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"],
+            "needs_you": await needs_you(records)}
 
 
 @router.get("/live", response_class=HTMLResponse)
