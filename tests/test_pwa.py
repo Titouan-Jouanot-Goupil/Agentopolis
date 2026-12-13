@@ -53,3 +53,12 @@ def test_install_button_hides_when_installed_and_keeps_prompt_until_appinstalled
     assert "await installPrompt.userChoice;" in click_handler
     assert "installPrompt = null" not in click_handler
 
+
+def test_preview_link_opens_in_app_when_standalone():
+    source = (STATIC / "pwa.js").read_text()
+    click_handler = source.split("document.addEventListener('click'", 1)[1]
+    assert "a[data-preview-standalone]" in click_handler
+    assert "previewLink && isInstalled()" in click_handler
+    assert "previewLink.removeAttribute('target')" in click_handler
+    assert "window.location.assign(previewLink.dataset.previewStandalone)" in click_handler
+

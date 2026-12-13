@@ -28,7 +28,7 @@ router = APIRouter()
 PREVIEW_HOURS = 12           # a preview link works this long (its files load without the session cookie)
 PREVIEW_CSP = ("sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; "
                "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; "
-               "frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'")
+               "frame-ancestors 'self'; base-uri 'self'; form-action 'none'; object-src 'none'")
 
 
 async def home_context(request: Request) -> dict:
@@ -175,7 +175,7 @@ async def preview_start(request: Request, job_id: int) -> Response:
     """Signed in: off to a link that works for PREVIEW_HOURS. Its pages are sandboxed
     (an origin of their own), so their files load without the session cookie."""
     await admin(request)
-    return RedirectResponse(preview_url(request, job_id), status_code=303)
+    return RedirectResponse(preview_url(request, job_id), status_code=303, headers=preview_headers())
 
 
 # A framework built with $CITY_PREVIEW_BASE (/city/preview/<job>/) links its files there,
@@ -211,6 +211,7 @@ def preview_file_response(target: Path, status: int, plain_base: str, signed_bas
 def preview_headers() -> dict:
     return {"content-security-policy": PREVIEW_CSP, "referrer-policy": "no-referrer",
             "x-content-type-options": "nosniff", "cache-control": "private, no-store",
+            "x-frame-options": "SAMEORIGIN",
             "cross-origin-resource-policy": "cross-origin",
             "access-control-allow-origin": "*"}
 
@@ -219,14 +220,14 @@ def preview_headers() -> dict:
 async def preview_file(request: Request, job_id: int, token: str, path: str) -> Response:
     if not preview_token_ok(request.app.state.preview_key, job_id, token):
         return Response("This preview link expired or is not valid: open the preview again from the job's page.",
-                        status_code=403, media_type="text/plain")
+                        status_code=403, media_type="text/plain", headers=preview_headers())
     root = (Path(request.app.state.settings.previews_dir) / str(job_id)).resolve()
     target = (root / path).resolve()
     if root not in (target, *target.parents) or not root.is_dir():
         return Response("Not found", status_code=404, headers=preview_headers())
     if target.is_dir():
         if path and not path.endswith("/"):
-            return RedirectResponse(f"{request.url.path}/", status_code=301)
+            return RedirectResponse(f"{request.url.path}/", status_code=301, headers=preview_headers())
         target = target / "index.html"
     base = request.app.state.settings.base_path
     plain, signed = f"{base}/preview/{job_id}/", f"{base}/preview/{job_id}/{token}/"
