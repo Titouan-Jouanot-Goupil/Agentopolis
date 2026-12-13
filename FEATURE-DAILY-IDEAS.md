@@ -8,7 +8,7 @@ Let an admin configure up to ten topics and one to five ideas per day for each p
 
 - The project form, dispatcher, records layer and migration are implemented; the feature is not deployed.
 - The version remains 0.9.53 as requested.
-- Commit: `Add per-project topics to daily ideas`.
+- Implementation commit: `b85ceb2` (`Add per-project topics to daily ideas`).
 - Unit tests and documentation tests pass. The full suite reports 555 passed, 109 skipped and 2 failed; both failures are unrelated environment/baseline failures: the bare-repository ref assertion and missing `ssh-keygen`.
 - PostgreSQL-dependent tests (including the migration, rotation and concurrent count tests) are skipped because this environment has no `CITY_TEST_DSN`.
 - Admin decision, 2026-12-13: topics are entered one per line (at most ten, 200 characters each); the daily count is one to five, defaulting to one.
