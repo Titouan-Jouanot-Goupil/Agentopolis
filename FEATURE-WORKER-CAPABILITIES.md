@@ -7,9 +7,10 @@ Add an admin-only `/city/workers/capabilities` page with per-worker capability c
 
 ## Current state
 - Records query, pure recommendation rules, admin-only page, save/apply actions and focused tests are implemented.
-  Docs are updated. The full suite reports 497 passed, 103 skipped and 2 unrelated failures; PostgreSQL history
-  integration is among the skipped tests because no test DSN is configured. The feature is not deployed or pushed.
-- Commit: pending. Version remains 0.9.39 as requested.
+  Docs are updated. Commit `dc8540a` contains the feature. Version remains 0.9.39 as requested. The feature is not
+  deployed or pushed.
+- The full suite reports 497 passed, 103 skipped and 2 unrelated failures; PostgreSQL history integration is among
+  the skipped tests because no test DSN is configured.
 - Admin decisions: 2026-12-13, capabilities are never changed automatically; the admin must press Save after applying recommendations.
 
 ## Test setup
