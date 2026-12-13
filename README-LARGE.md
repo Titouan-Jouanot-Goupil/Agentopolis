@@ -91,7 +91,7 @@ city/
   version.py            the city's version: package version and the image's commit
   issues.py             fetches the repo owner's open GitHub issues for the issue runs (standard library)
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
-  web/                  app.py (mounted at base_path), pages.py, admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
+  web/                  app.py (mounted at base_path), pages.py, needs.py (the shared Needs you items), admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), help.py (the texts of the "?" help), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
   dispatcher/           service.py (the loop), ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
@@ -431,6 +431,7 @@ The home page (`/city/`) shows the whole city, refreshed every 2 seconds:
 - **Worker cards:** a dot and a word (green filled: working; green hollow: idle; amber: sleeping until its quota reset, or waiting for memory or for a paused city; red: error; grey: disabled or Paid and locked), the current job and its last log line, traffic, **quiet time** (since the job last wrote output: over 5 minutes shows in red), CPU and memory, and how long it has been in its state.
 - **Service cards:** db, web, dispatcher, ollama, planner, security, tester: up (green), starting (amber), or red when stopped, unhealthy, restarting or gone (its exit code, or "killed: out of memory"), with how long it has been down, traffic, CPU and memory against its cap, its last health check and restarts. A card opens the service's page: its live log (last lines, every 10 seconds), a 24-hour chart of its state and traffic, and **Restart**. The worker pages have the same chart.
 - **Job counts**, **questions waiting for you**, and **Pause the city** / **Resume the city**: while paused, no job and no preview build starts; running jobs finish. The tester skips its drills meanwhile.
+- **Needs you:** the home page shows one box for a worker login that is missing or expired, every enabled real worker asleep or in error while ready jobs wait, three consecutive automatic-review login or limit failures, or two consecutive failed patch runs. Each item gives one sentence for the admin to fix it.
 
 How it works: the dispatcher (the only service with the Docker socket, besides the planner, the security service and the tester) samples Docker every 2 seconds: each compose service's container (inspect: state, health, restarts, exit code, out of memory) and the one-shot stats of every running service and job container (CPU as a share of the VM, memory without the file cache, bytes received and sent per second). It saves one snapshot in `live_state`, an unlogged table (no WAL is written every 2 seconds), every 10 seconds the services' last log lines, and every minute one-minute averages in `live_minutes`, kept 7 days. The website only reads them. If the snapshot is older than 6 seconds, the dispatcher's card turns red ("not reporting") and the other cards grey, so a stopped dispatcher shows within 10 seconds too. **Restart** is a `restart` task in the shared queue, taken by the dispatcher (restarting itself, it marks the task done first).
 
@@ -486,6 +487,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
 During a run the service probes the website every second and writes any outage in the run's log. Replacing `web` costs about 10 seconds (12 s on the first real run). Replacing `db` costs about half a minute while PostgreSQL stops, starts and passes its health check (28 s). A candidate that fails its tests never touches the live service, and a service that fails after its rollout goes back to `:previous` within a minute; neither costs the website anything unless the service is `web` or `db`.
 
 **The Security page** (`/city/security`):
+- a **Needs you** box with the same admin-only cases and one action sentence for each;
 - open findings by severity for the VM and each image, with the Critical and High ones listed (a component's name lists all of its findings), and those patched in the last 7 days;
 - the VM's kernel, unattended upgrades and pending reboot;
 - patch runs, each with its own page and log;
@@ -517,6 +519,7 @@ docker compose exec security city-security releases      # checks now and prints
 The `tester` service (`city-tester run`, from the `city-security` image) breaks and probes the city on a schedule, the way a failure or an intruder would. It runs plain scripts with no model, so it gives the same answer every time. Attacks hit only a throwaway copy of the stack. The live site gets passive checks only, marked by their user agent (`agentopolis-tester`). It drives the rootless Docker socket and mounts:
 - the repo, read-only;
 - `/srv/city/tester` and `/srv/city/workers` (its two drill workers);
+- `/srv/city/projects` and `/srv/city/previews` for bounded disk cleanup;
 - the backups and the status clone, read-only;
 - `/srv/city/status/requests`;
 - a 16 MB tmpfs for the disk drill.
@@ -525,7 +528,7 @@ Networks: `internal` (database, website) and `egress` (the public site, as a vis
 
 | Test | When (default) | What |
 |---|---|---|
-| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; disk and memory; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
+| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; unhealthy services restart once after two consecutive checks (through the security service, with no repeat loop); disk and memory; at 85% disk, Docker and old job/preview cleanup runs, at 95% job claims pause, and claims resume below 90%; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
 | Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
 | ZAP baseline | daily at 08:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
 | Attack scan | Sundays at 06:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |

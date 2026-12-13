@@ -237,6 +237,8 @@ services:
       - {type: bind, source: /srv/city/app, target: /srv/city/app, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/tester, target: /srv/city/tester, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/workers, target: /srv/city/workers, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/projects, target: /srv/city/projects, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/previews, target: /srv/city/previews, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/backups, target: /srv/city/backups, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/status, target: /srv/city/status, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/status/requests, target: /srv/city/status/requests, bind: {create_host_path: false}}

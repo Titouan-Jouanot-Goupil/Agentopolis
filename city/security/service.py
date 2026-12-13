@@ -20,12 +20,13 @@ from city.security import backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
 from city.security.compose import Compose, clean_clone
+from city.dispatcher.docker import service_of
 
 log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
-KINDS = ("scan", "patch", "rollback", "backup")   # its share of security_tasks; the tester takes the rest
+KINDS = ("scan", "patch", "rollback", "backup", "restart")   # its share of security_tasks; the tester takes the rest
 
 
 def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
@@ -131,6 +132,29 @@ class SecurityService:
             elif kind == "backup":
                 ok = await self.backup() is not None
                 err = None if ok else "the backup failed (see the Security page)"
+            elif kind == "restart":
+                service = str(options.get("service") or "")
+                project = self.settings.compose_project
+                found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
+                         if service_of(c) == service]
+                if not found:
+                    ok, err = False, f"no container for the service {service!r}"
+                else:
+                    for container in found:
+                        await self.docker.restart(container["Id"])
+                    await self.records.state_set("watchdog_unhealthy", {
+                        **((await self.records.state_get("watchdog_unhealthy")) or {}),
+                        service: {
+                            "checks": 0,
+                            "phase": "post_restart",
+                            "restart_requested": True,
+                            "stopped": False,
+                        },
+                    })
+                    await self.records.event(None, None, "service restarted",
+                                             {"service": service, "by": "watchdog unhealthy check"})
+                    ok, err = True, None
+                    log.info("watchdog restarted unhealthy service %s once", service)
             else:
                 ok, err = False, f"unknown task {kind}"
         except Exception as exc:  # noqa: BLE001

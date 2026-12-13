@@ -21,6 +21,7 @@ from city.tester import drills as tester_drills
 from city.tester import service as tester_service
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
+from city.web.needs import needs_you
 
 
 def masked_changes(entries: list) -> list:
@@ -119,6 +120,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "nightly": next_nightly(settings.security_nightly_utc, now), "auto_patch": settings.security_auto_patch,
         "severities": SEVERITIES,
         "tests": await tests_view(records, settings, tasks_open),
+        "needs_you": await needs_you(records),
     }
 
 

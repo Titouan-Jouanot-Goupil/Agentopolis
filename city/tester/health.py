@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 
 from city.security.compose import run as run_cmd
 from city.tester.run import SERVICES, TestRun, services_state
+from city.dispatcher import cleanup as job_cleanup
+from city.dispatcher.previews import remove_preview
 
 STATUS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status"))
 # The host's disk (any folder of /srv/city mounted here), and the drill's small volume.
@@ -28,6 +30,8 @@ BACKUP_MAX_AGE = timedelta(hours=26)
 HEARTBEAT_MAX_AGE = timedelta(hours=7)
 CERT_MIN_DAYS = 14
 RESTARTS_KEY = "tester_restarts"
+UNHEALTHY_KEY = "watchdog_unhealthy"
+DISK_KEY = "watchdog_disk"
 ALWAYS_OPEN = (22, 80, 443)          # SSH, HTTP, HTTPS
 # A quick look every 15 minutes; the website check scans all 65535 ports.
 COMMON_PORTS = (21, 23, 25, 53, 110, 111, 135, 139, 143, 445, 465, 587, 993, 995, 1433, 1521, 2049, 2375, 2376,
@@ -47,11 +51,152 @@ def disk_findings(run: TestRun, paths: dict[str, str] | None = None) -> dict:
             continue
         used = 100.0 * (total - st.f_bavail * st.f_frsize) / total
         out[name] = round(used, 1)
-        severity = "high" if used >= 90 else "medium" if used >= 80 else None
+        severity = "critical" if used >= 95 else "high" if used >= 90 else "medium" if used >= 85 else None
         if severity:
             run.find(f"disk:{path}", severity, f"{name.capitalize()} {used:.0f}% full ({path})",
                      f"{(st.f_bavail * st.f_frsize) / 1e9:.2f} GB left of {total / 1e9:.2f} GB.")
     return out
+
+
+async def watchdog_disk(svc, run: TestRun, paths: dict[str, str] | None = None) -> dict[str, float]:
+    """Bound disk actions: clean once at 85%, pause at 95%, resume below 90%."""
+    out = {}
+    records = svc.records
+    state = (await records.state_get(DISK_KEY)) or {}
+    for name, path in (paths or DISK_PATHS).items():
+        try:
+            st = os.statvfs(path)
+            total = st.f_blocks * st.f_frsize
+            if not total:
+                continue
+            used = 100.0 * (total - st.f_bavail * st.f_frsize) / total
+            out[name] = round(used, 1)
+        except OSError:
+            continue
+        if used >= 85:
+            if not state.get("cleaned"):
+                await disk_cleanup(svc, run)
+                state["cleaned"] = True
+                await records.state_set(DISK_KEY, state)
+        if used >= 95:
+            paused = await records.claims_paused()
+            if not paused or paused.get("reason") != "disk-full":
+                await records.claims_pause("disk-full", f"watchdog disk at {used:.0f}%")
+                run.find(f"disk-full:{path}", "critical", f"{name.capitalize()} disk is {used:.0f}% full",
+                         "Job claims are paused. Free disk space below 90% to resume them automatically.")
+            state["paused"] = True
+            await records.state_set(DISK_KEY, state)
+        elif used < 90:
+            paused = await records.claims_paused()
+            if paused and paused.get("reason") == "disk-full":
+                await records.claims_resume()
+                run.log(f"{name} disk {used:.0f}%: automatically resumed job claims")
+            if state.get("cleaned") and used < 85:
+                state = {}
+                await records.state_delete(DISK_KEY)
+    return out
+
+
+async def disk_cleanup(svc, run: TestRun) -> None:
+    """Run existing Docker, preview and old-job cleanup after a bounded call."""
+    for cmd in (["docker", "image", "prune", "-f"],
+                ["docker", "builder", "prune", "-f", "--max-used-space", "5gb"]):
+        try:
+            code, out = await run_cmd(cmd, timeout=900)
+            last = (out.strip().splitlines() or ["done"])[-1]
+            run.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
+        except Exception as exc:  # noqa: BLE001 - cleanup never stops the health run
+            run.log(f"{' '.join(cmd[1:3])}: failed: {type(exc).__name__}: {exc}")
+    try:
+        root = Path(svc.settings.projects_dir)
+        if root.is_dir():
+            jobs = await svc.records.job_list(limit=1_000_000)
+            candidates = job_cleanup.select_jobs(jobs, svc.settings.jobs_cleanup_days)
+            removed = []
+            for job in candidates:
+                current = await svc.records.job_get(job["id"])
+                if current and current.get("status") in job_cleanup.DONE:
+                    removed += await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
+            removed_archive = await asyncio.to_thread(job_cleanup.prune_archive, root,
+                                                       svc.settings.jobs_archive_days)
+            if removed or removed_archive:
+                run.log(f"old jobs cleaned: {len(removed)} folder(s), {removed_archive} archive line(s)")
+        preview_root = Path(svc.settings.previews_dir)
+        if preview_root.is_dir():
+            keep = await svc.records.preview_job_ids()
+            jobs = await svc.records.job_list(limit=1_000_000)
+            expired = job_cleanup.old_preview_ids(jobs, svc.settings.previews_keep_days)
+            removed_previews = 0
+            for entry in preview_root.iterdir():
+                base = entry.name.split(".")[0]
+                if base.isdigit() and (int(base) not in keep or int(base) in expired):
+                    await asyncio.to_thread(remove_preview, preview_root, int(base))
+                    removed_previews += 1
+            if removed_previews:
+                run.log(f"old previews cleaned: {removed_previews}")
+    except Exception as exc:  # noqa: BLE001 - cleanup never stops the health run
+        run.log(f"job/preview cleanup failed: {type(exc).__name__}: {exc}")
+
+
+async def planner_session_active(svc) -> bool:
+    """Use the planner's existing idle command; an exit 1 means an admin session is active."""
+    try:
+        code, _ = await run_cmd(["docker", "compose", "exec", "-T", "planner", "python", "-m",
+                                 "city.planner", "idle", str(svc.settings.planner_idle_minutes)],
+                                timeout=30, cwd=Path(os.environ.get("CITY_APP", "/srv/city/app")))
+        return code != 0
+    except Exception:  # noqa: BLE001 - fail safe: keep the existing active-session protection
+        return True
+
+
+async def watchdog_services(svc, run: TestRun, state: dict[str, dict]) -> None:
+    """Two unhealthy checks restart once; two more checks red-flag and stop retrying."""
+    records = svc.records
+    saved = (await records.state_get(UNHEALTHY_KEY)) or {}
+    try:
+        busy = await city_busy(records)
+    except (AttributeError, TypeError):
+        busy = None
+    planner_active = await planner_session_active(svc) if state.get("planner", {}).get("health") not in ("healthy", None) else False
+    for svc_name, info in sorted(state.items()):
+        bad = info["status"] != "running" or info["health"] not in ("healthy", None, "starting")
+        key = f"watchdog:service:{svc_name}"
+        entry = saved.get(svc_name, {})
+        if busy and svc_name == "db":
+            continue
+        if not bad:
+            if entry:
+                saved.pop(svc_name, None)
+            continue
+        if entry.get("stopped"):
+            continue
+        if entry.get("phase") == "post_restart":
+            checks = int(entry.get("checks", 0)) + 1
+            entry["checks"] = checks
+            saved[svc_name] = entry
+            if checks >= 2:
+                run.find(key, "critical", f"Service {svc_name} stayed unhealthy after its watchdog restart",
+                         "Restart it again manually only after fixing the cause; automatic restarts are stopped.")
+                entry["stopped"] = True
+                entry["phase"] = "stopped"
+                saved[svc_name] = entry
+            continue
+        checks = int(entry.get("checks", 0)) + 1
+        entry["checks"] = checks
+        saved[svc_name] = entry
+        if checks >= 2:
+            if svc_name == "planner" and planner_active and checks < 3:
+                continue
+            if not entry.get("restart_requested"):
+                tid = await records.stask_create("restart", "watchdog",
+                                                 {"service": svc_name, "reason": "unhealthy for 2 checks"})
+                if tid:
+                    entry["restart_requested"] = True
+                    entry["phase"] = "restart_requested"
+                    run.find(key, "high", f"Service {svc_name} is unhealthy",
+                             "The watchdog queued one restart through the security service.")
+                    saved[svc_name] = entry
+    await records.state_set(UNHEALTHY_KEY, saved)
 
 
 def memory_findings(run: TestRun, meminfo: str = "/proc/meminfo") -> int | None:
@@ -199,7 +344,9 @@ async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
     run.summary["services"] = {k: f"{v['status']}" + (f", {v['health']}" if v["health"] else "")
                                for k, v in sorted(state.items())}
     await records.state_set(RESTARTS_KEY, restart_findings(run, state, before))
+    await watchdog_services(svc, run, state)
     run.summary["disk_pct"] = disk_findings(run)
+    run.summary["disk_watch"] = await watchdog_disk(svc, run)
     run.summary["memory_available_pct"] = memory_findings(run)
     run.summary["last_backup"] = await backup_findings(run, records)
     run.summary["heartbeat_hours"] = await heartbeat_findings(run)
