@@ -271,14 +271,14 @@ def test_restart_tasks_are_run_by_the_dispatcher(pg_dsn, tmp_path):
             await asyncio.gather(*d.restarts)
             row = await records._one("SELECT status, error FROM security_tasks WHERE id = %s", (t2,))
             assert row["status"] == "failed" and "no container" in row["error"]
+            t_admin = await records.stask_create("restart", "alice", {"service": "ollama"})
             t_watchdog = await records.stask_create("restart", "watchdog", {"service": "web"})
-            assert await records.stask_claim(("restart",), exclude_requested_by=("watchdog",)) is None
-            claimed = await records.stask_claim(("restart",))
+            claimed = await records.stask_claim(("restart",), only_requested_by=("watchdog",))
             assert claimed["id"] == t_watchdog
+            assert (await records._one("SELECT status FROM security_tasks WHERE id = %s", (t_admin,)))["status"] == "pending"
             await records.stask_finish(t_watchdog, True)
-            # The dispatcher may still take manual City-page restarts.
-            await records.stask_create("restart", "alice", {"service": "ollama"})
-            assert await records.stask_claim(("scan", "patch", "health", "drills")) is None
+            admin_restart = await records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
+            assert admin_restart["id"] == t_admin
         finally:
             await pool.close()
 

@@ -26,7 +26,8 @@ log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
-KINDS = ("scan", "patch", "rollback", "backup", "restart")   # its share of security_tasks; the tester takes the rest
+KINDS = ("scan", "patch", "rollback", "backup")   # its share of security_tasks; the tester takes the rest
+WATCHDOG_RESTARTS = ("restart",)
 
 
 def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
@@ -55,6 +56,8 @@ class SecurityService:
         # so after it started: look for it on every pass, not only at start.
         await patch.finish_self_update(self.records, log=log.info)
         task = await self.records.stask_claim(KINDS)
+        if not task:
+            task = await self.records.stask_claim(WATCHDOG_RESTARTS, only_requested_by=("watchdog",))
         if task:
             await self.do(task)
             return True
@@ -134,6 +137,10 @@ class SecurityService:
                 ok = await self.backup() is not None
                 err = None if ok else "the backup failed (see the Security page)"
             elif kind == "restart":
+                if who != "watchdog":
+                    ok, err = False, "ordinary service restarts are owned by the dispatcher"
+                    await self.records.stask_finish(task["id"], ok, err)
+                    return
                 project = self.settings.compose_project
                 found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
                          if service_of(c) == service]

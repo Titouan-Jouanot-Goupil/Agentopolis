@@ -270,6 +270,36 @@ def test_dispatcher_leaves_watchdog_restart_for_security_service():
     assert dispatcher.records.excluded == ("watchdog",)
 
 
+def test_security_service_claims_only_watchdog_restarts(monkeypatch):
+    class Queue(FakeRecords):
+        def __init__(self):
+            super().__init__()
+            self.claims = []
+            self.admin_task = {"id": 1, "kind": "restart", "requested_by": "admin",
+                               "options": {"service": "security"}}
+
+        async def stask_claim(self, kinds, *, exclude_requested_by=(), only_requested_by=()):
+            self.claims.append((tuple(kinds), tuple(only_requested_by)))
+            if "restart" in kinds and only_requested_by == ("watchdog",):
+                return None
+            return self.admin_task if "restart" in kinds else None
+
+    records = Queue()
+    settings = type("Settings", (), {"security_nightly_utc": "23:59"})()
+    security = SecurityService(settings, records, FakeDocker())
+    monkeypatch.setattr("city.security.service.patch.finish_self_update", lambda *_args, **_kwargs: asyncio.sleep(0))
+
+    async def body():
+        assert await security.step() is False
+        assert records.claims == [
+            (("scan", "patch", "rollback", "backup"), ()),
+            (("restart",), ("watchdog",)),
+        ]
+        assert records.tasks == []
+
+    asyncio.run(body())
+
+
 def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
     records = FakeRecords()
     svc = FakeSvc(records)
