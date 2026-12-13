@@ -25,6 +25,8 @@ body.app label { margin-top: .8rem; }
 .top nav a { color: var(--fg); text-decoration: none; }
 .top nav a:hover { color: var(--accent); }
 .top nav a[aria-current] { color: var(--accent); font-weight: 600; }
+.top nav button.install-app { flex: 0 0 auto; min-height: 44px; margin: 0; padding: .3rem .6rem; }
+.install-app-mobile { display: none; }
 .signout { display: flex; align-items: center; gap: .6rem; margin: 0; }
 button.link, body.app button.link { background: none; color: var(--accent); padding: 0; margin: 0; font-weight: 400; }
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
@@ -342,13 +344,16 @@ pre.diff .meta { color: var(--muted); }
 
 /* Phones. */
 @media (max-width: 40rem) {
-  body.app main { padding: .75rem .75rem 3rem; }
+  body.app main { padding: .75rem .75rem 5rem; }
   body.app h1 { font-size: 1.35rem; margin: .4rem 0 .8rem; overflow-wrap: anywhere; }
   body.app h2 { margin-top: 1.5rem; }
   .top .who { display: none; }
   .top nav a.home { display: none; }   /* the brand goes home; seven links do not fit */
   .top nav { font-size: .9rem; justify-content: space-between; }
   .top nav a { padding-left: .26rem; padding-right: .26rem; }
+  body.app .top nav button.install-app { display: none; }
+  body.app .install-app-mobile { display: block; position: fixed; z-index: 20; right: 0; bottom: 0; left: 0; }
+  body.app .install-app-mobile button { display: block; width: 100%; min-height: 44px; margin: 0; border-radius: 0; }
   .panel { padding: .8rem .9rem 1rem; border-radius: 8px; }
   .cols:not(.three) { row-gap: 0; }   /* stacked panels: their own margin is the gap */
   .card { padding: 1.5rem 1.25rem; }
@@ -431,6 +436,9 @@ body.app button.help:hover, body.app button.help:focus-visible { color: var(--ac
   border: 1px solid var(--tip-line); border-radius: 4px; background: var(--tip-bg); color: var(--tip-fg);
   box-shadow: 0 6px 22px rgb(0 0 0 / .35); font: 400 .9rem/1.5 system-ui, sans-serif; text-align: left; }
 .help-pop::backdrop { background: transparent; }
+.install-steps-close { position: absolute; top: .45rem; right: .5rem; width: 1.6rem; height: 1.6rem; margin: 0; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--tip-fg); font: 400 1.35rem/1 system-ui, sans-serif; cursor: pointer; }
+.install-steps-close:hover, .install-steps-close:focus-visible { background: rgb(255 255 255 / .1); }
 body.app .help-pop button.help-close { position: absolute; top: .45rem; right: .5rem; width: 1.6rem; height: 1.6rem; margin: 0; padding: 0;
   border: 0; border-radius: 4px; background: transparent; color: var(--tip-fg); font: 400 1.35rem/1 system-ui, sans-serif; cursor: pointer; }
 body.app .help-pop button.help-close:hover, body.app .help-pop button.help-close:focus-visible { background: rgb(255 255 255 / .1); }

@@ -27,6 +27,7 @@
       {% for href, label in [("/", "City"), ("/for-admins", "For admins"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/security", "Security"), ("/status", "Status"), ("/usage", "Usage"), ("/settings", "Settings")] %}
       <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
+      <button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>
     </nav>
     <form method="post" action="{{ base_path }}/logout" class="signout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -39,7 +40,20 @@
     {% if admin %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
-  {% if admin %}<footer class="version muted">Agentopolis {{ city_version }}</footer>{% endif %}
+  <div id="install-steps" class="help-pop" popover role="dialog" aria-labelledby="install-steps-title">
+    <button type="button" class="install-steps-close" popovertarget="install-steps" popovertargetaction="hide" aria-label="Close">&times;</button>
+    <strong id="install-steps-title">Install app</strong>
+    <p data-install-steps="ios-safari" hidden>In Safari, tap the Share button, then tap 'Add to Home Screen'.</p>
+    <p data-install-steps="android-firefox" hidden>Open the menu (three dots), then choose 'Install' or 'Add to Home screen'.</p>
+    <p data-install-steps="android-chrome" hidden>Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'.</p>
+    <p data-install-steps="desktop" hidden>Select the install icon in the address bar.</p>
+  </div>
+  {% if admin %}
+  <footer class="version muted">Agentopolis {{ city_version }}</footer>
+  <footer class="install-app-mobile">
+    <button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>
+  </footer>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>
