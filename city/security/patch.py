@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import time
 from datetime import UTC, datetime
@@ -33,7 +34,7 @@ import httpx
 
 from city.security import images as cat
 from city.security import report, smoke, trivy
-from city.security.compose import PROJECT, WORKDIR, Compose, clean_clone, run
+from city.security.compose import PROJECT, WORKDIR, Compose, changed_between, clean_clone, run
 
 CANARY_PROJECT = "city-canary"
 HEALTH_TIMEOUT = 240            # seconds for a replaced service to turn healthy
@@ -41,6 +42,7 @@ BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds u
 JOB_WAIT = 600                  # seconds for running jobs to hand off
 TEST_WAIT = 3600                # seconds to let a running drill or attack scan (claims held for "testing") end
 TEST_POLL = 10
+FLUSH_INTERVAL = 5              # seconds between database snapshots of a running patch
 WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SELF_UPDATE_FILE = WORKDIR / "self-update.json"
 BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
@@ -69,6 +71,8 @@ class PatchRun:
         self.items: list[dict] = []
         self.run_id: int | None = None
         self._flushed = 0.0
+        self._flush_lock = asyncio.Lock()
+        self._flush_task: asyncio.Task | None = None
         self.probe = WebProbe()
         self._self_update: tuple | None = None
         self.self_updating = False      # a helper replaces this container right after the run
@@ -81,15 +85,34 @@ class PatchRun:
         del self.lines[:-3000]
 
     async def flush(self, result: str | None = None, force: bool = False) -> None:
-        if self.run_id is None or (not force and result is None and time.monotonic() - self._flushed < 5):
+        if self.run_id is None:
             return
-        self._flushed = time.monotonic()
-        await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
+        async with self._flush_lock:
+            if not force and result is None and time.monotonic() - self._flushed < FLUSH_INTERVAL:
+                return
+            await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
+            self._flushed = time.monotonic()
+
+    async def _flush_while_running(self) -> None:
+        while True:
+            await asyncio.sleep(FLUSH_INTERVAL)
+            await self.flush(force=True)
+
+    async def _stop_periodic_flush(self) -> None:
+        if self._flush_task is None:
+            return
+        self._flush_task.cancel()
+        try:
+            await self._flush_task
+        except asyncio.CancelledError:
+            pass
+        self._flush_task = None
 
     # ---------- the run ----------
 
     async def run(self) -> str:
         self.run_id = await self.records.patch_start(self.trigger)
+        self._flush_task = asyncio.create_task(self._flush_while_running())
         result = "failed"
         try:
             result = await self._run()
@@ -102,13 +125,18 @@ class PatchRun:
                            + (f" (already done: {', '.join(done)})" if done else ""),
                            "Nothing was replaced after the error; previous images are tagged <image>:previous.")
         finally:
-            self.probe.stop()
-            if any(i.get("candidate") for i in self.items):
-                await self.cleanup()
-            if self.probe.total:
-                self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
-                         f" (longest outage {self.probe.longest:.0f} s)")
-            await self.flush(result)
+            try:
+                self.probe.stop()
+                if any(i.get("candidate") for i in self.items):
+                    await self.cleanup()
+                if self.probe.total:
+                    self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
+                             f" (longest outage {self.probe.longest:.0f} s)")
+            finally:
+                try:
+                    await self._stop_periodic_flush()
+                finally:
+                    await self.flush(result)
         if self._self_update and result == "ok":
             # last of all: the helper stops this container a few seconds later
             await self.self_update(*self._self_update, result)
@@ -123,7 +151,8 @@ class PatchRun:
 
         plan = []
         for img in catalog:
-            if self.only and img.name not in self.only and not (set(img.services) & self.only):
+            if self.only and img.name not in self.only and img.build_service not in self.only \
+                    and not (set(img.services) & self.only):
                 continue
             reasons, critical = await self.assess(img)
             item = {"image": img.name, "services": img.services, "reasons": reasons, "result": "pending"}
@@ -177,8 +206,12 @@ class PatchRun:
                 item["result"] = "postponed"
             return "failed"
 
+        app_in_ready = any(img.name == "city-app" for img, _ in ready)
+        rebuild_workers = await self.adapters_changed(compose.dir, sha) if app_in_ready else False
+
         await self._pause_claims()
         result = "ok"
+        reported = [i for _, i in ready]
         try:
             for img, item in ready:
                 ok = await self.promote(compose, img, item)
@@ -186,12 +219,17 @@ class PatchRun:
                 if not ok:
                     result = "rolled_back"
                     break
+            if result == "ok" and rebuild_workers:
+                extra_items, extra_result = await self._rebuild_workers(compose, catalog, ready)
+                reported.extend(extra_items)
+                if extra_result:
+                    result = extra_result
         finally:
             await self._resume_claims()
         skipped = [i for _, i in ready if i["result"] == "pending"]
         for item in skipped:
             item["result"] = "skipped"
-        done = ", ".join(f"{i['image']}: {i['result']}" for _, i in ready)
+        done = ", ".join(f"{i['image']}: {i['result']}" for i in reported)
         # The result report: a failed service already sent its incident report.
         report.request("patch-post", f"Patch run #{self.run_id} ended {result}: {done}.", rollback)
         self_item = next((i for img, i in ready if img.name == "city-security" and i["result"] == "ready_self"), None)
@@ -199,12 +237,78 @@ class PatchRun:
             self._self_update = (compose, self_item)      # started by run(), after the cleanup and the last flush
         return result
 
+    async def adapters_changed(self, repo: Path, new_sha: str) -> bool:
+        """True when city-app:latest was built from a commit whose tree differs in city/adapters/."""
+        if not await self.docker.image_inspect("city-app:latest"):
+            return False
+        code, out = await self.run_check("city-app:latest", ["cat", "/app/build.json"])
+        if code != 0:
+            return False
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return False
+        old_sha = str((data if isinstance(data, dict) else {}).get("commit") or "")
+        if not re.fullmatch(r"[0-9a-f]{7,40}", old_sha):
+            return False
+        changed = await changed_between(repo, old_sha, new_sha, "city/adapters/")
+        if changed:
+            self.log(f"city/adapters/ changed between {old_sha[:10]} and {new_sha[:10]}: "
+                     "existing worker images will be rebuilt after city-app rolls out")
+        return changed
+
+    async def _rebuild_workers(self, compose: Compose, catalog: list[cat.CityImage],
+                               ready: list[tuple[cat.CityImage, dict]]) -> tuple[list[dict], str | None]:
+        """Rebuild every existing city-worker-* image not already rolled out in this run."""
+        rolled = {img.name for img, item in ready if item.get("result") == "rolled_out"}
+        by_image = {item["image"]: item for item in self.items}
+        added: list[dict] = []
+        failed: list[dict] = []
+        refused: list[dict] = []
+        for img in catalog:
+            if not img.name.startswith("city-worker-") or img.name in rolled:
+                continue
+            if await self.docker.image_inspect(img.tag) is None:
+                continue
+            item = by_image.get(img.name)
+            if item is not None:
+                if "city/adapters changed" not in item["reasons"]:
+                    item["reasons"].append("city/adapters changed")
+                item["result"] = "pending"
+                item.pop("why", None)
+            else:
+                item = {"image": img.name, "services": img.services,
+                        "reasons": ["city/adapters changed"], "result": "pending"}
+                self.items.append(item)
+            added.append(item)
+            self.log(f"{img.name}: rebuilding after city-app rollout (city/adapters changed)")
+            ok = await self.prepare(compose, img, item)
+            if ok:
+                ok = await self.promote(compose, img, item)
+            await self.flush(force=True)
+            if not ok:
+                if item["result"] == "refused":
+                    refused.append(item)
+                else:
+                    failed.append(item)
+        if failed:
+            report.request("incident", f"Patch run #{self.run_id}: "
+                           + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
+                           "The previous worker images stay.")
+            return added, "rolled_back"
+        if refused:
+            return added, "refused"
+        return added, None
+
     # ---------- 1. assess ----------
 
     async def assess(self, img: cat.CityImage) -> tuple[list[str], bool]:
         """(reasons to rebuild, carries a Critical fix that skips the pip cool-down)."""
         current = await self.docker.image_inspect(img.tag)
         if current is None:
+            if self.only:
+                self.log(f"{img.name}: not built yet, building")
+                return ["not built yet"], False
             self.log(f"{img.name}: not built here yet, skipped")
             return [], False
         reasons: list[str] = []
@@ -248,33 +352,40 @@ class PatchRun:
             if not ok:
                 return self.fail(item, "could not build the broken drill image", result="failed")
 
+        old_exists = await self.docker.image_inspect(img.tag) is not None
         try:
             new = await trivy.scan_image(candidate)
-            old = await trivy.scan_image(img.tag)
+            old = await trivy.scan_image(img.tag) if old_exists else None
         except trivy.TrivyError as exc:
             return self.fail(item, f"scan failed: {exc}", result="failed")
-        new_rows, old_rows = trivy.findings(new), trivy.findings(old)
-        item["findings"] = {"before": trivy.counts(old_rows), "after": trivy.counts(new_rows)}
-        self.log(f"{img.name}: Critical+High {trivy.serious(old_rows)} -> {trivy.serious(new_rows)},"
-                 f" all {len(old_rows)} -> {len(new_rows)}")
-        # Only what a rebuild controls counts: a newer base may bring a newer pip whose
-        # bundled libraries Trivy flags, while its own fixes (the interpreter) never show.
-        before, after = trivy.serious(old_rows, rebuildable=True), trivy.serious(new_rows, rebuildable=True)
-        pinned = (trivy.serious(new_rows) - after) - (trivy.serious(old_rows) - before)
-        if pinned:
-            self.log(f"{img.name}: {pinned:+d} of them in pinned tools or libraries bundled in pip, which no rebuild"
-                     f" changes: not counted ({before} -> {after} in the packages a rebuild controls)")
-        if after > before:
-            return self.fail(item, f"refused: the new build has more Critical or High findings ({before} -> {after})",
-                             result="refused")
-        base_reason = any(r.startswith("newer base") for r in item["reasons"])
-        if not base_reason and not item.get("drill") and "forced" not in item["reasons"] \
-                and trivy.packages(new) == trivy.packages(old):
-            item["result"] = "unchanged"
-            item["why"] = "the new build has the same packages: the fixes are not released yet (or in cool-down)"
-            self.log(f"{img.name}: unchanged packages, nothing to roll out")
-            await self.docker.image_remove(candidate)
-            return False
+        new_rows = trivy.findings(new)
+        if old is not None:
+            old_rows = trivy.findings(old)
+            item["findings"] = {"before": trivy.counts(old_rows), "after": trivy.counts(new_rows)}
+            self.log(f"{img.name}: Critical+High {trivy.serious(old_rows)} -> {trivy.serious(new_rows)},"
+                     f" all {len(old_rows)} -> {len(new_rows)}")
+            # Only what a rebuild controls counts: a newer base may bring a newer pip whose
+            # bundled libraries Trivy flags, while its own fixes (the interpreter) never show.
+            before, after = trivy.serious(old_rows, rebuildable=True), trivy.serious(new_rows, rebuildable=True)
+            pinned = (trivy.serious(new_rows) - after) - (trivy.serious(old_rows) - before)
+            if pinned:
+                self.log(f"{img.name}: {pinned:+d} of them in pinned tools or libraries bundled in pip, which no rebuild"
+                         f" changes: not counted ({before} -> {after} in the packages a rebuild controls)")
+            if after > before:
+                return self.fail(item, f"refused: the new build has more Critical or High findings ({before} -> {after})",
+                                 result="refused")
+            base_reason = any(r.startswith("newer base") for r in item["reasons"])
+            adapter_reason = "city/adapters changed" in item["reasons"]
+            if not base_reason and not adapter_reason and not item.get("drill") and "forced" not in item["reasons"] \
+                    and trivy.packages(new) == trivy.packages(old):
+                item["result"] = "unchanged"
+                item["why"] = "the new build has the same packages: the fixes are not released yet (or in cool-down)"
+                self.log(f"{img.name}: unchanged packages, nothing to roll out")
+                await self.docker.image_remove(candidate)
+                return False
+        else:
+            item["findings"] = {"after": trivy.counts(new_rows)}
+            self.log(f"{img.name}: Critical+High {trivy.serious(new_rows)}, all {len(new_rows)} (first build)")
 
         if img.name in cat.CANARY_IMAGES:
             ok, why = await self.canary(compose, img, candidate)

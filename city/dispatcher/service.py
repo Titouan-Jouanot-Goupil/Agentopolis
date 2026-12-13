@@ -84,7 +84,7 @@ from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.dispatcher.settings_watch import settings_diff
 from city.projects import credentials
 from city.records import CHANNEL, Records
-from city.workers.files import cap_status, file_status, scan
+from city.workers.files import WORKER_REBUILD_KEY, cap_status, file_status, image_repo_name, scan
 from city.web.admin_notes import extract as extract_admin_notes
 
 log = logging.getLogger("city.dispatcher")
@@ -99,6 +99,7 @@ REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks
 SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
 DEPS_PRUNE_SECONDS = 3600
+WATCHDOG_CLEANUP_KEY = "watchdog_cleanup_now"
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 CREDENTIAL_TARGET = "/run/city-git/credential.json"   # where a git container finds its credential
@@ -324,6 +325,25 @@ class Dispatcher:
             worker["status"], worker["last_error"] = "idle", None
         return True
 
+    async def deliver_signin_code(self, tid: int, cid: str) -> bool:
+        """A sign-in code the admin pasted on the Workers page (an adapter whose login
+        reads one, such as antigravity): written to /tmp/signin-code in the running
+        login container, where the adapter types it into the CLI. True once sent."""
+        key = f"signin_code:{tid}"
+        try:
+            pending = await self.records.state_get(key)
+            code = str((pending or {}).get("code") or "")
+            if not code:
+                return False
+            await self.records.state_set(key, {})
+            await self.docker.exec_run(cid, ["python3", "-c", "import sys; open('/tmp/signin-code', 'w').write(sys.argv[1])",
+                                             code], timeout=30)
+            log.info("worker task %s: sign-in code delivered to the login container", tid)
+            return True
+        except Exception as exc:  # noqa: BLE001 - the login goes on; the admin may paste again
+            log.warning("worker task %s: could not deliver the sign-in code: %s", tid, exc)
+            return False
+
     def login_volume(self, slug: str) -> str:
         return f"{self.settings.compose_project}_login-{slug}"
 
@@ -548,6 +568,7 @@ class Dispatcher:
                 await asyncio.sleep(5)
 
     async def tick(self) -> None:
+        await self.run_watchdog_cleanup()
         await self.sync_workers()
         for job_id in await self.records.jobs_requeue_expired():
             if job_id not in self.jobs:
@@ -699,6 +720,34 @@ class Dispatcher:
             return False
         return None
 
+    @staticmethod
+    def _is_stale_adapter_problem(problem: str | None) -> bool:
+        return bool(problem and "other adapter code" in problem)
+
+    async def request_worker_rebuild(self, image: str) -> int | None:
+        """File one forced patch task per image per adapter code hash, unless a patch run is active."""
+        name = image_repo_name(image)
+        if not name:
+            return None
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        if (images.get(name) or {}).get("hash") == ADAPTER_CODE:
+            return None
+        if await self.records.patch_running():
+            return None
+        tid = await self.records.stask_create("patch", "dispatcher", {"force": True, "only": [name]})
+        if tid is None:
+            return None
+        images[name] = {
+            "hash": ADAPTER_CODE,
+            "task_id": tid,
+            "status": "requested",
+            "requested_at": datetime.now(UTC).isoformat(),
+        }
+        await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+        log.info("requested forced patch for stale worker image %s (task #%s, code %s)", name, tid, ADAPTER_CODE)
+        return tid
+
     async def start_jobs(self) -> None:
         city = await self.records.city_paused()
         if city:
@@ -727,6 +776,8 @@ class Dispatcher:
                 if problem:
                     if problem != w["last_error"]:
                         await self.records.worker_set_status(w["id"], "error", problem)
+                    if self._is_stale_adapter_problem(problem):
+                        await self.request_worker_rebuild(w["image"])
                     continue
                 await self.records.worker_set_status(w["id"], "idle")    # the image was (re)built since
                 w["status"] = "idle"
@@ -739,6 +790,8 @@ class Dispatcher:
                 problem = await self.image_problem(w["image"])
                 if problem:
                     await self.records.worker_set_status(w["id"], "error", problem)
+                    if self._is_stale_adapter_problem(problem):
+                        await self.request_worker_rebuild(w["image"])
                     break
                 if not self.memory_ok():
                     return
@@ -1020,8 +1073,8 @@ class Dispatcher:
         if removed:
             log.info("dependency installs removed: %s", ", ".join(removed))
 
-    async def prune_jobs(self) -> None:
-        if time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
+    async def prune_jobs(self, *, force: bool = False) -> None:
+        if not force and time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
             return
         self._jobs_pruned = time.monotonic()
         root = Path(self.settings.projects_dir)
@@ -1056,6 +1109,16 @@ class Dispatcher:
         if deleted or removed_archive:
             log.info("finished jobs removed: %s; archive lines pruned: %s", ", ".join(deleted) or "none",
                      removed_archive)
+
+    async def run_watchdog_cleanup(self) -> None:
+        request = await self.records.state_get(WATCHDOG_CLEANUP_KEY)
+        if not request or not request.get("requested"):
+            return
+        log.info("running requested disk cleanup")
+        await self.prune_jobs(force=True)
+        await self.prune_previews()
+        await self.records.state_delete(WATCHDOG_CLEANUP_KEY)
+        log.info("requested disk cleanup finished")
 
     # ----- automatic reviews -----
 
@@ -1127,11 +1190,14 @@ class Dispatcher:
         if self._issues_checked is not None and now - self._issues_checked < s.issues_check_minutes * 60:
             return
         self._issues_checked = now
-        rs = RunSpec(image=s.git_image, cmd=["python", "-m", "city.issues", s.issues_repo], env={"HOME": "/tmp"},
-                     network=self.net("egress"), memory_mb=128, pids=64, tmpfs_mb=16,
-                     labels={"city.role": "issues"})
         cid = None
         try:
+            rs = RunSpec(image=s.git_image, cmd=["python", "-m", "city.issues", s.issues_repo],
+                         env={"HOME": "/tmp",
+                              "CITY_ISSUE_UPDATED_ATS":
+                                  json.dumps(await self.records.issues_updated_at(s.issues_repo))},
+                         network=self.net("egress"), memory_mb=128, pids=64, tmpfs_mb=16,
+                         labels={"city.role": "issues"})
             cid = await self.docker.create(f"city-issues-{secrets.token_hex(4)}", rs.to_api())
             await self.docker.start(cid)
             await asyncio.wait_for(self.docker.wait(cid), timeout=120)
@@ -1142,7 +1208,7 @@ class Dispatcher:
                 return
             self._warned.discard("issues-fetch")
             pending = await self.records.issues_sync(s.issues_repo, res["issues"])
-            log.info("issue check of %s: %s open issues of its owner, %s waiting for the planner",
+            log.info("issue check of %s: %s issues of its owner, %s waiting for the planner",
                      s.issues_repo, len(res["issues"]), pending)
         except asyncio.CancelledError:
             raise
@@ -1177,7 +1243,10 @@ class Dispatcher:
             cmd = ["issues", "--id", str(rid), "--repo", s.issues_repo, "--project", s.issues_project,
                    "--minutes", str(s.planner_review_timeout_minutes)]
             env["CITY_ISSUES_JSON"] = json.dumps(
-                [{k: i[k] for k in ("number", "title", "body", "url")} for i in issues], ensure_ascii=False)
+                [{**{k: i[k] for k in ("number", "title", "body", "url")},
+                  "state": i["state"], "owner_comments": i["owner_comments"],
+                  "handled_updated_at": i["handled_updated_at"].isoformat() if i["handled_updated_at"] else None}
+                 for i in issues], ensure_ascii=False)
         else:
             cmd = ["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
                    "--minutes", str(s.planner_review_timeout_minutes)]
@@ -1566,7 +1635,7 @@ class Dispatcher:
         cid = await self.docker.create(f"city-{kind}-{w['slug']}-{secrets.token_hex(3)}", rs.to_api())
         if w["cost_class"] == "paid":
             self.job_worker[-tid] = w["id"]          # counts as the paid worker's one run meanwhile
-        cancelled = timed_out = False
+        cancelled = timed_out = code_sent = False
         try:
             await self.docker.start(cid)
             log.info("worker %s: %s container started", w["slug"], kind)
@@ -1578,6 +1647,8 @@ class Dispatcher:
                     break
                 out, err = await self.docker.logs(cid, tail=200)
                 status = await self.records.wtask_output(tid, redact(tail_lines(out + err, 60)))
+                if kind == "login" and not code_sent:
+                    code_sent = await self.deliver_signin_code(tid, cid)
                 if status == "cancelled" and not cancelled:
                     cancelled = True
                     await self.docker.kill(cid)
@@ -1606,7 +1677,7 @@ class Dispatcher:
     async def start_restarts(self) -> None:
         if self.restarts:
             return
-        task = await self.records.stask_claim(("restart",))
+        task = await self.records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
         if task:
             t = asyncio.create_task(self.run_restart(task))
             self.restarts.add(t)

@@ -4,7 +4,8 @@
 {% from "partials/help.html" import help %}
 <h1>Workers {{ help("workers") }}</h1>
 <nav class="tabs" aria-label="Workers sections">
-  <a href="{{ base_path }}/workers"{% if tab != 'proposals' %} aria-current="page"{% endif %}>Workers</a>
+  <a href="{{ base_path }}/workers"{% if tab not in ('proposals', 'capabilities') %} aria-current="page"{% endif %}>Workers</a>
+  <a href="{{ base_path }}/workers/capabilities"{% if tab == 'capabilities' %} aria-current="page"{% endif %}>Capabilities</a>
   <a href="{{ base_path }}/workers?tab=proposals"{% if tab == 'proposals' %} aria-current="page"{% endif %}>Proposals</a>
 </nav>
 {% if tab == 'proposals' %}

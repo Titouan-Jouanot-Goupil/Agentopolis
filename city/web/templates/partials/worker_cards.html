@@ -14,6 +14,12 @@
       {% if w.config.login %}<dt>Login</dt><dd>{% if w.login_status in ("pending", "running") %}{{ w.login_kind }} running…{% elif w.login_kind == "login" and w.login_status == "done" %}<span class="ok">signed in</span> <span class="muted">{{ w.login_at | ago }}</span>{% elif w.login_kind == "logout" and w.login_status == "done" %}<span class="muted">signed out</span>{% else %}<span class="muted">not signed in</span>{% endif %}</dd>{% endif %}
     </dl>
     {% if w.last_error %}<p class="{{ 'muted' if w.status == 'locked' else 'error' }} small">{{ w.last_error }}</p>{% endif %}
+    {% set rb = (rebuilds or {}).get(w.image) %}
+    {% if w.status == "error" and (w.last_error or "").startswith("image ") and rb %}
+      {% if rb.status == "failed" %}<p class="error small">Automatic rebuild failed: {{ rb.error or "unknown error" }}{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">run #{{ rb.run_id }}</a>){% endif %}</p>
+      {% elif rb.status == "requested" %}<p class="muted small">Rebuilding image automatically…</p>
+      {% elif rb.status == "done" and "other adapter code" in w.last_error %}<p class="error small">Automatic rebuild finished, but the image still has other adapter code{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">run #{{ rb.run_id }}</a>){% endif %}.</p>{% endif %}
+    {% endif %}
   </article>
   {% endfor %}
 </div>

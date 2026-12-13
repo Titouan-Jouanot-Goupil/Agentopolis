@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Worker capabilities · Agentopolis{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ base_path }}/workers">Workers</a> /</p>
+<h1>Worker capabilities</h1>
+<nav class="tabs" aria-label="Workers sections">
+  <a href="{{ base_path }}/workers">Workers</a>
+  <a href="{{ base_path }}/workers/capabilities" aria-current="page">Capabilities</a>
+  <a href="{{ base_path }}/workers?tab=proposals">Proposals</a>
+</nav>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+
+{% if gaps %}
+<section class="capability-warning" role="status">
+  <h2>Jobs waiting for a worker</h2>
+  <ul>
+  {% for gap in gaps %}
+    <li>{{ gap.count }} job{% if gap.count != 1 %}s{% endif %} wait{% if gap.count == 1 %}s{% endif %} for <code>{{ gap.capability }}</code>: no enabled worker has it
+      (<span>job{% if gap.count != 1 %}s{% endif %}
+      {% for id in gap.job_ids %}<a href="{{ base_path }}/jobs/{{ id }}">#{{ id }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>).
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<p class="muted">Records include finished jobs assigned to their final worker. Ideas, drill jobs and jobs still queued or running are excluded.</p>
+<p class="muted">Every worker must have at least one capability selected.</p>
+<div class="capability-legend" aria-label="Recommendation rules">
+  <strong>Recommendations:</strong>
+  <span class="badge reco good">keep / add</span> first-try acceptance at least 70% and failures at most 20%;
+  <span class="badge reco bad">remove</span> acceptance below 40% or failures at least 50%;
+  <span class="badge reco bad">remove (too slow)</span> more than 4x the capability median or over 80% of the worker time limit;
+  <span class="badge reco caution">watch</span> otherwise;
+  <span class="badge reco quiet">not enough data</span> fewer than 3 finished jobs.
+  At least 3 finished jobs are required for speed rules; comparing workers also needs 2 workers with timing data. More than 2x the capability median gets a slow tag and caps keep/add at watch, while an accuracy remove still wins.
+  Keep means retain; add means enable when absent. No recommendation is saved automatically.
+</div>
+<p class="muted">Run times use per-attempt event times from <code>started</code> to <code>report</code> or <code>failed</code>, falling back to the job's <code>started_at</code> and <code>finished_at</code> when no attempt events are available. Attempts shorter than 10 seconds and quota, handoff or unreachable stops are excluded.</p>
+
+<div class="capability-table-wrap">
+<table class="capability-table">
+  <thead>
+    <tr><th scope="col">Worker</th>{% for capability in capabilities %}<th scope="col"><code>{{ capability }}</code><br><span class="muted">All workers median:
+      {% if capability_medians[capability] is not none %}{{ "%.1f"|format(capability_medians[capability]) }} min{% else %}—{% endif %}</span></th>{% endfor %}<th scope="col">Actions</th></tr>
+  </thead>
+  <tbody>
+  {% for row in workers %}
+    <tr>
+      <th scope="row"><a href="{{ base_path }}/workers/{{ row.worker.slug }}">{{ row.worker.name }}</a><br><span class="muted">{{ row.worker.slug }}</span></th>
+      {% for cell in row.cells %}
+      <td class="capability-cell">
+        <label class="choice">
+          <input type="checkbox" name="capabilities" value="{{ cell.name }}" form="cap-{{ row.worker.slug }}"{% if cell.checked %} checked{% endif %}>
+          <span>Has it</span>
+        </label>
+        <div class="capability-record">
+          <span>Runs {{ cell.record.runs }}</span>
+          <span>Accepted {{ cell.record.accepted }}</span>
+          <span>First try {{ cell.record.first_try }}</span>
+          <span>Came back {{ cell.record.came_back }}</span>
+          <span>Failed {{ cell.record.failed }}</span>
+          <span>Avg. attempts {% if cell.record.average_attempts is not none %}{{ "%.2f"|format(cell.record.average_attempts) }}{% else %}—{% endif %}</span>
+          <span>Median run {% if cell.record.median_minutes is not none %}{{ "%.1f"|format(cell.record.median_minutes) }} min ({{ cell.record.timed_runs }} runs){% else %}—{% endif %}</span>
+        </div>
+        {% if cell.slow %}<span class="badge reco caution">slow</span>{% endif %}
+        {% if cell.label %}<span class="badge reco {% if cell.badge in ('keep', 'add') %}good{% elif cell.badge in ('remove', 'remove_too_slow') %}bad{% elif cell.badge == 'watch' %}caution{% else %}quiet{% endif %}">{{ cell.label }}</span>{% endif %}
+      </td>
+      {% endfor %}
+      <td class="capability-actions">
+        <form id="cap-{{ row.worker.slug }}" method="post" action="{{ base_path }}/workers/capabilities/{{ row.worker.slug }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" name="action" value="save">Save</button>
+          <button type="submit" name="action" value="apply" class="secondary">Apply recommendations</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="{{ capabilities|length + 2 }}">No workers to show.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
