@@ -104,8 +104,15 @@ def test_usage_template_renders_quota_bar_and_unset_hint():
              "observed": {"tokens": 900, "at": "2026-12-10T12:00:00+00:00"}, "limit_observed": True},
             {"name": "No limit", "limit": None, "hours": 24, "used": 12, "left": None,
              "percent": 0, "resets_at": None, "observed": None, "limit_observed": False},
-        ], workers={}, daily={}, days=[], planner={})
+        ], workers={"Ada": {"today": 200, "today_unknown": 1, "week": 400, "week_unknown": 0,
+                            "total": 600, "total_unknown": 2}},
+        daily={date(2026, 12, 10): {"Ada": {"tokens": 200, "unknown": 1}}},
+        days=[date(2026, 12, 10)], planner={}, planner_estimate=None)
     assert '<progress max="100" value="40"' in html
     assert '<progress max="100" value="0"' in html
     assert "900 tokens / 24h" in html and "(observed max, 2026-12-10)" in html
     assert "no maximum yet: evaluated at its first quota hit" in html and "[quota] tokens" in html
+    assert '<div id="usage-page">' in html
+    assert html.count('<table class="stack">') == 4
+    assert '<th scope="row">Ada</th>' in html and 'data-label="Quota window"' in html
+    assert 'data-label="This ISO week"' in html and 'data-label="Unknown jobs"' in html

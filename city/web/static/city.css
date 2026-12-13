@@ -137,6 +137,7 @@ body.app .gauge h2 { margin: 0 0 .2rem; font-size: .8rem; text-transform: upperc
 .big .muted { font-size: 1rem; font-weight: 400; }
 meter { display: block; width: 100%; height: .75rem; margin-top: .35rem; }
 td meter { max-width: 10rem; }
+#usage-page progress { display: block; width: 100%; max-width: 10rem; margin: .25rem 0 0; }
 
 /* ---- the city map (phase 9) ---- */
 .map-tools { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-top: 1.1rem; }
@@ -350,6 +351,14 @@ pre.diff .meta { color: var(--muted); }
   table.stack.parts td.lead { flex: 1 1 auto; }
   table.stack.parts td.size { flex: 0 0 auto; font-weight: 600; }
   table.stack td[data-label]::before { content: attr(data-label); display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+
+  #usage-page, #usage-page * { min-width: 0; }
+  #usage-page { overflow-wrap: anywhere; }
+  #usage-page table.stack { width: 100%; }
+  #usage-page table.stack tr { flex-direction: column; align-items: stretch; gap: .45rem; }
+  #usage-page table.stack tbody th { display: block; width: 100%; padding: 0; border: 0; text-align: left; }
+  #usage-page table.stack td { width: 100%; flex: 0 1 auto; text-align: left; }
+  #usage-page progress { max-width: none; }
 
   /* The terminal gets most of the screen; the header and title stay visible. */
   iframe.terminal { height: calc(100vh - 9rem); height: calc(100dvh - 9rem); min-height: 18rem; margin: .3rem 0 .8rem; border-radius: 6px; }
