@@ -959,26 +959,42 @@ class Records:
 
     # ---------- automatic issue runs (the repo owner's GitHub issues) ----------
 
+    async def issues_updated_at(self, repo: str) -> dict[str, str]:
+        """Timestamps passed to the fetcher so it only requests comments for changed issues."""
+        rows = await self._all("SELECT number, updated_at FROM github_issues WHERE repo = %s", (repo,))
+        return {str(row["number"]): row["updated_at"].isoformat() for row in rows}
+
     async def issues_sync(self, repo: str, issues: list[dict]) -> int:
-        """Save the open issues GitHub gave; the others of this repo are closed. Returns how many are pending."""
+        """Save issues GitHub gave; open issues missing from the list are closed. Returns how many are pending."""
         numbers = [int(i["number"]) for i in issues]
         async with self.pool.connection() as conn, conn.transaction():
             for i in issues:
                 await conn.execute(
-                    "INSERT INTO github_issues (repo, number, title, body, author, url, updated_at)"
-                    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo, number) DO UPDATE SET"
+                    "INSERT INTO github_issues"
+                    " (repo, number, title, body, author, url, updated_at, state, owner_comments)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, '[]'::jsonb))"
+                    " ON CONFLICT (repo, number) DO UPDATE SET"
                     " title = EXCLUDED.title, body = EXCLUDED.body, author = EXCLUDED.author, url = EXCLUDED.url,"
-                    " updated_at = EXCLUDED.updated_at, state = 'open', seen_at = now()",
-                    (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"]))
+                    " owner_comments = CASE WHEN github_issues.updated_at IS DISTINCT FROM EXCLUDED.updated_at"
+                    " THEN COALESCE(EXCLUDED.owner_comments, '[]'::jsonb) ELSE github_issues.owner_comments END,"
+                    " updated_at = EXCLUDED.updated_at, state = EXCLUDED.state, seen_at = now()",
+                    (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"],
+                     i.get("state", "open"),
+                     Jsonb(i["owner_comments"]) if i.get("owner_comments") is not None else None))
             await conn.execute("UPDATE github_issues SET state = 'closed' WHERE repo = %s AND state = 'open'"
                                " AND NOT (number = ANY(%s))", (repo, numbers))
         return len(await self.issues_pending(repo, 1000))
 
     async def issues_pending(self, repo: str, limit: int) -> list[dict]:
-        """Open issues no run has taken yet, or edited since: the oldest first."""
+        """Open issues not handled since an edit, and closed issues with a newer owner comment."""
         return await self._all(
-            "SELECT * FROM github_issues WHERE repo = %s AND state = 'open'"
-            " AND (handled_updated_at IS NULL OR handled_updated_at < updated_at) ORDER BY number LIMIT %s",
+            "SELECT i.* FROM github_issues i WHERE i.repo = %s AND ("
+            " (i.state = 'open' AND (i.handled_updated_at IS NULL OR i.handled_updated_at < i.updated_at))"
+            " OR (i.state = 'closed' AND EXISTS (SELECT 1 FROM"
+            "     jsonb_array_elements(i.owner_comments) AS owner_comment(value)"
+            "     WHERE (owner_comment.value->>'created_at')::timestamptz >"
+            "           COALESCE(i.handled_updated_at, '-infinity'::timestamptz)))"
+            " ) ORDER BY i.number LIMIT %s",
             (repo, limit))
 
     async def issues_handled(self, repo: str, taken: list[dict], review_id: int) -> None:
