@@ -62,6 +62,18 @@ def test_every_help_has_its_anchor_in_the_stylesheet():
         assert f"#help-btn-{key} {{ anchor-name: --help-{key}; }} #help-{key} {{ position-anchor: --help-{key}; }}" in css, key
 
 
+def test_help_buttons_stay_circular_and_have_a_phone_hit_area():
+    css = (TEMPLATES.parent / "static" / "city.css").read_text()
+    rule = re.search(r"body\.app button\.help\s*\{([^}]*)\}", css)
+    assert rule is not None
+    assert re.search(r"aspect-ratio:\s*1(?:\s*/\s*1)?", rule.group(1))
+    assert re.search(r"border-radius:\s*50%", rule.group(1))
+    assert re.search(r"flex-shrink:\s*0", rule.group(1))
+    assert re.search(r"line-height:\s*1(?:\s|;)", rule.group(1))
+    assert "padding: 0" in rule.group(1)
+    assert "body.app button.help::before" in css and "inset: -.45rem" in css
+
+
 def test_an_unknown_key_fails_loudly():
     with pytest.raises(KeyError):
         render("no-such-help")
