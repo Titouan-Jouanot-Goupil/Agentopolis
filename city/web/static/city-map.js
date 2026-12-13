@@ -12,7 +12,21 @@
       button.title = off ? "Turn city map animations on" : "Turn city map animations off";
     });
   };
+  const projectCounts = new Map();
+  const markNewJobs = () => {
+    document.querySelectorAll("[data-project-queue]").forEach(badge => {
+      const id = badge.dataset.projectId;
+      const count = Number(badge.dataset.count);
+      const previous = projectCounts.get(id);
+      if (previous !== undefined && count > previous) {
+        badge.classList.add("jobs-increased");
+        window.setTimeout(() => badge.classList.remove("jobs-increased"), 800);
+      }
+      projectCounts.set(id, count);
+    });
+  };
   setOff(readOff());
+  markNewJobs();
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-motion-toggle]");
     if (!button) return;
@@ -20,7 +34,10 @@
     try { localStorage.setItem(key, String(off)); } catch (_) { /* storage may be disabled */ }
     setOff(off);
   });
-  const syncAfterSwap = () => setOff(readOff());
+  const syncAfterSwap = () => {
+    setOff(readOff());
+    markNewJobs();
+  };
   document.addEventListener("htmx:afterSwap", syncAfterSwap);
   document.addEventListener("htmx:afterSettle", syncAfterSwap);
   reduced.addEventListener?.("change", () => setOff(readOff()));
