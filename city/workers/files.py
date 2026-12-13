@@ -23,7 +23,7 @@ from pathlib import Path
 
 COST_CLASSES = ("free", "included", "paid")
 CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
-ADAPTERS = ("claude", "codex", "aider", "command", "drill")
+ADAPTERS = ("claude", "codex", "antigravity", "aider", "command", "drill")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
 # After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
@@ -55,6 +55,8 @@ ADAPTER_SPECS = {
                          "Aider with a model name and an endpoint: the local model, or a free API tier"),
     "codex": AdapterSpec("city-worker-codex:latest", "egress", True, False,
                          "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
+    "antigravity": AdapterSpec("city-worker-antigravity:latest", "egress", True, False,
+                               "Google Antigravity CLI, signed in with a free Google account (never an API key)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
     # On `models` so a drill can cut a running job's network.
     "drill": AdapterSpec("city-worker-aider:latest", "models", False, False,
@@ -224,6 +226,8 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         network = "none"
     if wf.adapter == "codex" and network != "egress":
         err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
+    if wf.adapter == "antigravity" and network != "egress":
+        err("the antigravity adapter needs network = \"egress\": it reaches Google's servers")
     wf.network = network
 
     limits = data.get("limits", {})

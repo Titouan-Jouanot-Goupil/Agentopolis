@@ -324,6 +324,25 @@ class Dispatcher:
             worker["status"], worker["last_error"] = "idle", None
         return True
 
+    async def deliver_signin_code(self, tid: int, cid: str) -> bool:
+        """A sign-in code the admin pasted on the Workers page (an adapter whose login
+        reads one, such as antigravity): written to /tmp/signin-code in the running
+        login container, where the adapter types it into the CLI. True once sent."""
+        key = f"signin_code:{tid}"
+        try:
+            pending = await self.records.state_get(key)
+            code = str((pending or {}).get("code") or "")
+            if not code:
+                return False
+            await self.records.state_set(key, {})
+            await self.docker.exec_run(cid, ["python3", "-c", "import sys; open('/tmp/signin-code', 'w').write(sys.argv[1])",
+                                             code], timeout=30)
+            log.info("worker task %s: sign-in code delivered to the login container", tid)
+            return True
+        except Exception as exc:  # noqa: BLE001 - the login goes on; the admin may paste again
+            log.warning("worker task %s: could not deliver the sign-in code: %s", tid, exc)
+            return False
+
     def login_volume(self, slug: str) -> str:
         return f"{self.settings.compose_project}_login-{slug}"
 
@@ -1604,7 +1623,7 @@ class Dispatcher:
         cid = await self.docker.create(f"city-{kind}-{w['slug']}-{secrets.token_hex(3)}", rs.to_api())
         if w["cost_class"] == "paid":
             self.job_worker[-tid] = w["id"]          # counts as the paid worker's one run meanwhile
-        cancelled = timed_out = False
+        cancelled = timed_out = code_sent = False
         try:
             await self.docker.start(cid)
             log.info("worker %s: %s container started", w["slug"], kind)
@@ -1616,6 +1635,8 @@ class Dispatcher:
                     break
                 out, err = await self.docker.logs(cid, tail=200)
                 status = await self.records.wtask_output(tid, redact(tail_lines(out + err, 60)))
+                if kind == "login" and not code_sent:
+                    code_sent = await self.deliver_signin_code(tid, cid)
                 if status == "cancelled" and not cancelled:
                     cancelled = True
                     await self.docker.kill(cid)
