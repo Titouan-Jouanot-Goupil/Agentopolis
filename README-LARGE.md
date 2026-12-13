@@ -40,6 +40,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.30 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
 | 9.31 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
 | 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
+| Unreleased | Worker capability history and explicit recommendations ([FEATURE-WORKER-CAPABILITIES.md](FEATURE-WORKER-CAPABILITIES.md)) | Implemented; not released |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -47,6 +48,10 @@ Not built yet: saved API keys (Aider workers with a free API key need Settings, 
 The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image was built from) shows at the bottom of every signed-in page and on the Status page. Anonymous pages never show it.
 
 **Public guest pages** (`/city/guest`, `/city/guest/readme`, `/city/guest/help`) show a fixed fictional city map, the README as escaped plain text, and the existing help entries. The map uses only the constants in `city/web/demo.py`; guest handlers do not read records, dispatcher state, Docker or settings, and read `README.md` only for the README page (from `/app/README.md`, or `CITY_README` when configured). README content is escaped inside a `<pre>` block, so its markup and links are displayed as text and cannot navigate outside the guest pages. If the file is unavailable, the page says so. Guest pages have no forms, htmx refresh or planner terminal and use `no-store` caching. The sign-in page links to `/city/guest`.
+
+### Phone app
+
+The city website is an installable free web app on Android and iPhone. Open the same city address in your phone browser; on Android choose **Install app**, or in iPhone Safari choose **Share → Add to Home Screen**. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
@@ -91,7 +96,8 @@ city/
   dispatcher/           service.py (the loop), ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
-  workers/files.py      worker TOML files: validation, cost classes, the Paid locks, writing files safely
+  workers/              files.py (worker TOML validation, cost classes, the Paid locks and safe writes),
+                        capabilities.py (pure job-history recommendation rules)
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers),
                         credentials.py (saved git credentials, the credential helper, pinned SSH host keys)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login | version), common.py, handoff.py, aider.py, codex.py,
@@ -668,6 +674,9 @@ The time in a quota error always wins; `daily` suits providers with a daily quot
 - **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
 - **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running gets a STOP file, finishes its current step and hands off (see Handoffs).
 - **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it.
+- **Capabilities:** the **Capabilities** tab (`/city/workers/capabilities`) has one row per configured non-drill worker and columns for `code`, `research`, `long_context`, `hard` and `cheap`. Each cell shows the saved checkbox state, counts for runs, accepted jobs, first-try acceptances, jobs with more than one attempt, failures and average attempts, plus a recommendation badge. The table scrolls horizontally on narrow screens.
+- Recommendations need three finished jobs. Keep (or add when absent) means at least 70% first-try acceptance and at most 20% failures; remove means acceptance below 40% or failures at least 50%; otherwise watch. Fewer than three finished jobs shows not enough data. A missing capability with no history has no badge. **Apply recommendations** changes only that row's checkboxes; **Save** writes only its capability list to the worker TOML and keeps its other keys and comments.
+- The page warns when ready or retrying jobs ask for a capability that no enabled, non-drill worker has, and lists the job IDs. History is grouped by final worker and capability; ideas, drills, queued jobs and running jobs are excluded. Quota and handoff outcomes do not count as failures.
 - **Remove:** deletes the file (and, if ticked, the saved login). The history stays.
 
 Test and login run as `worker_tasks`, like git tasks: the website files one, the dispatcher runs it in a hardened container (user 10001, read-only, no capabilities, memory cap) and streams its output to the page. At most one test and one login per worker are open at a time, and a running one can be cancelled.

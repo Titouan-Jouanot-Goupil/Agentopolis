@@ -101,6 +101,73 @@ def test_pages_need_a_session(web):
     assert c.post("/city/workers", data=FORM).status_code == 303
 
 
+def test_worker_capabilities_history_save_apply_and_access(web):
+    c = web()
+    worker_text = LOCAL.replace(
+        'capabilities = ["cheap", "code"]',
+        'capabilities = ["code"] # keep this comment',
+    ).replace("[cost]", "# Keep this file comment.\n[cost]")
+    (c.dir / "local.toml").write_text(worker_text)
+    drill_text = LOCAL.replace('name = "Local"', 'name = "Drill"').replace(
+        'adapter = "aider"', 'adapter = "drill"'
+    ).replace('capabilities = ["cheap", "code"]', 'capabilities = ["drill"]')
+    (c.dir / "drill-a.toml").write_text(drill_text)
+    c.sync()
+    worker = c.worker("local")
+    drill = c.worker("drill-a")
+
+    project_id = c.portal.call(c.records.project_create, "capability-test",
+                               "/srv/city/projects/capability-test", None)
+    c.portal.call(c.records.project_set_repo, project_id, "ready", "main")
+    c.portal.call(c.records.project_set_status, project_id, "active")
+
+    def finished(title, status, attempts, outcome, *, kind="work", worker_id=worker["id"], capability="code"):
+        job_id = c.portal.call(c.records.job_create, project_id, title, title, capability=capability, kind=kind)
+        c.portal.call(c.records._exec,
+                      "UPDATE jobs SET status = %s, worker_id = %s, attempts = %s, finished_at = now(),"
+                      " report = %s::jsonb WHERE id = %s",
+                      (status, worker_id, attempts, '{"outcome":"' + outcome + '"}', job_id))
+        return job_id
+
+    finished("accepted once", "accepted", 1, "changes")
+    finished("accepted after retry", "accepted", 2, "changes")
+    finished("error", "failed", 2, "error")
+    finished("handoff split", "split", 1, "handoff")
+    finished("idea", "accepted", 1, "changes", kind="idea")
+    finished("drill", "accepted", 1, "changes", worker_id=drill["id"])
+    waiting_id = c.portal.call(c.records.job_create, project_id, "needs hard", "needs hard",
+                               capability="hard")
+
+    page = c.get("/city/workers/capabilities")
+    assert page.status_code == 200 and "Worker capabilities" in page.text
+    assert "Runs 4" in page.text and "Accepted 2" in page.text and "Came back 2" in page.text
+    assert "Failed 1" in page.text and "Avg. attempts 1.50" in page.text
+    assert "not enough data" in page.text and f"#{waiting_id}" in page.text
+    assert "drill-a" not in page.text and "handoff split" not in page.text
+    assert re.search(r'name="capabilities" value="code" form="cap-local" checked', page.text)
+
+    before_apply = (c.dir / "local.toml").read_text()
+    applied = c.post("/city/workers/capabilities/local", data={"csrf": c.csrf, "action": "apply"})
+    assert applied.status_code == 200 and "Recommendations applied" in applied.text
+    assert not re.search(r'name="capabilities" value="code" form="cap-local" checked', applied.text)
+    assert (c.dir / "local.toml").read_text() == before_apply
+
+    refused = c.post("/city/workers/capabilities/local",
+                     data={"csrf": "bad", "action": "save", "capabilities": "research"})
+    assert refused.status_code == 403 and (c.dir / "local.toml").read_text() == before_apply
+    saved = c.post("/city/workers/capabilities/local",
+                   data={"csrf": c.csrf, "action": "save", "capabilities": "research"})
+    assert saved.status_code == 303
+    after_save = (c.dir / "local.toml").read_text()
+    assert 'capabilities = ["research"] # keep this comment' in after_save
+    assert "# Keep this file comment." in after_save
+    assert '[model]\nname = "ollama_chat/qwen2.5-coder:3b"' in after_save
+
+    c.cookies.clear()
+    unauthenticated = c.get("/city/workers/capabilities")
+    assert unauthenticated.status_code == 303 and unauthenticated.headers["location"] == "/city/"
+
+
 def test_add_test_enable_edit_remove_a_worker(web):
     c = web()
     page = c.get("/city/workers/new")

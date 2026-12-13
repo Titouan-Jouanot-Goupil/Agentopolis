@@ -394,6 +394,80 @@ def set_enabled(text: str, enabled: bool) -> str:
     return new
 
 
+def set_capabilities(text: str, capabilities: list[str]) -> str:
+    """Replace only the top-level capability array, keeping other file text and comments."""
+    selected = list(dict.fromkeys(capabilities))
+    if not selected or any(capability not in CAPABILITIES for capability in selected):
+        raise ValueError(f"capabilities must be a non-empty list taken from {', '.join(CAPABILITIES)}")
+
+    first_table = _TABLE_RE.search(text)
+    head_end = first_table.start() if first_table else len(text)
+    head = text[:head_end]
+    key = re.search(r"(?m)^([ \t]*capabilities[ \t]*=[ \t]*)\[", head)
+    if key is None:
+        raise ValueError("could not find the top-level capabilities array")
+
+    start = key.end()
+    quoted = False
+    escaped = False
+    comment = False
+    end = None
+    for index in range(start, len(head)):
+        char = head[index]
+        if comment:
+            if char == "\n":
+                comment = False
+            continue
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+            continue
+        if char == "#":
+            comment = True
+        elif char == '"':
+            quoted = True
+        elif char == "]":
+            end = index
+            break
+    if end is None:
+        raise ValueError("could not find the end of the top-level capabilities array")
+
+    contents = head[start:end]
+    comments = []
+    quoted = escaped = False
+    for line in contents.splitlines():
+        for index, char in enumerate(line):
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char == "#":
+                whitespace = line[:index]
+                comments.append(whitespace[len(whitespace.rstrip(" \t")):] + line[index:])
+                break
+        escaped = False
+
+    values = ", ".join(toml_str(capability) for capability in selected)
+    preserved_comments = "".join("\n" + comment_line for comment_line in comments)
+    updated = text[:start] + values + "]" + preserved_comments + text[end + 1:]
+    try:
+        data = tomllib.loads(updated)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"the file would not be valid TOML: {exc}") from None
+    if data.get("capabilities") != selected:
+        raise ValueError("could not change the capabilities array: edit the file by hand")
+    return updated
+
+
 def worker_path(directory: str | Path, slug: str) -> Path:
     if not SLUG_RE.match(slug):
         raise ValueError("invalid worker file name")
