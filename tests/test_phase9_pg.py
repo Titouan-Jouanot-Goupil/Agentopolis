@@ -307,6 +307,11 @@ def test_worker_minutes_cover_every_worker(pg_dsn, tmp_path):
 
 def test_the_city_page_shows_the_live_state(city9):
     c = city9
+    pid = c.call(c.records.project_create, "map-site", "/srv/city/projects/map-site", None)
+    c.call(c.records.project_set_repo, pid, "ready", "main")
+    c.call(c.records.jobs_create, pid, [
+        {"title": "First waiting job", "goal": "g", "done_criteria": "d"},
+        {"title": "Second waiting job", "goal": "g", "done_criteria": "d"}])
     now = time.time()
     c.call(c.records.live_save, "live", live_snapshot(
         db={"state": "running", "health": "healthy", "moved_at": now, "rx_bps": 1200, "mem": 50 << 20,
@@ -315,7 +320,12 @@ def test_the_city_page_shows_the_live_state(city9):
     r = c.get("/city/")
     assert r.status_code == 200
     page = r.text
-    assert 'hx-get="/city/live"' in c.get("/city/live").text and "<svg" in page and "Planner" in page
+    live = c.get("/city/live").text
+    assert 'hx-get="/city/live"' in live and "<svg" in page and "Planner" in page
+    assert live.count('class="project-building"') == 1
+    assert f'data-project-id="{pid}" data-count="2"' in live and "2 waiting jobs" in live
+    assert 'class="tower-window tower-window-main"' in live and 'class="robot-svg"' in live
+    assert 'data-motion-toggle' in live
     assert "stopped (exit code 137)" in page and "transmitting" in page and "Local" in page
     assert c.get("/city/live").text.count('id="city-live"') == 1
     b = c.get("/city/banner").text
