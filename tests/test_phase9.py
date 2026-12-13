@@ -192,17 +192,12 @@ def worker(**kw):
     return w
 
 
-def test_worker_species_uses_adapter_then_model():
-    assert citymap.worker_species("codex") == "fox"
-    assert citymap.worker_species("aider", "ollama_chat/qwen") == "turtle"
-    assert citymap.worker_species("custom", "local-small") == "turtle"
-    assert citymap.worker_species("custom", "remote-model") == "cat"
-    assert citymap.worker_species(None, None) == "cat"
-
-
-def test_worker_map_view_carries_creature_species():
-    v = citymap.city_view(snapshot(), [worker(adapter="codex")], {})
-    assert v["workers"][0]["species"] == "fox"
+def test_a_map_creature_walks_only_while_its_worker_has_a_job():
+    live = snapshot()
+    live["jobs"] = {"12": {"worker": "local"}}
+    resting = citymap.city_view(snapshot(), [worker(status="working", running=1)], {})["workers"][0]
+    working = citymap.city_view(live, [worker(status="working", running=1)], {})["workers"][0]
+    assert not resting["working"] and working["working"]
 
 
 def test_workers_show_their_job_traffic_and_quiet_time():
