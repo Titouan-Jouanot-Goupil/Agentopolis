@@ -6,7 +6,7 @@ GitHub issue: #64. Version: unchanged (0.9.39).
 Keep a running patch run's log and per-image progress visible while long steps run, and make the Security page link to an unfinished run regardless of how it started.
 
 ## Current state
-Fix implemented; commit is pending. The run persists log and image progress every five seconds, the run page swaps both together, and the Security fragment keeps polling and links to any unfinished run. Version remains 0.9.39. No live deployment is part of this change.
+Fix committed as `a799ea4`. The run persists log and image progress every five seconds, the run page swaps both together, and the Security fragment keeps polling and links to any unfinished run. Version remains 0.9.39. No live deployment is part of this change.
 - Admin decision (2026-12-13): do not bump `pyproject.toml`.
 
 ## Test setup
