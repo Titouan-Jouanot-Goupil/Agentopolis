@@ -288,6 +288,32 @@ def test_the_tests_panel(city):  # noqa: F811
     assert city.get("/city/security/tests-live").status_code in (303, 401)
 
 
+def test_phone_push_routes(city, monkeypatch):  # noqa: F811
+    from city.web.routes import security
+
+    csrf = admin_session(city)
+    key_response = city.get("/city/push/key")
+    assert key_response.status_code == 200 and key_response.json()["publicKey"]
+    assert city.call(city.records.state_get, "webpush_vapid")["public"] == key_response.json()["publicKey"]
+    endpoint = "https://push.invalid/subscription"
+    assert city.post("/city/push/subscribe", data={"csrf": csrf,
+        "subscription": '{"endpoint":"' + endpoint + '","keys":{"p256dh":"p","auth":"a"}}'}).status_code == 200
+    assert city.call(city.records.push_subscriptions)[0]["endpoint"] == endpoint
+    calls = []
+    async def fake_push(records, title, body, url):
+        calls.append((title, url))
+    monkeypatch.setattr(security, "push_all", fake_push)
+    assert city.post("/city/push/test", data={"csrf": csrf}).status_code == 200
+    assert calls == [("Agentopolis test", "/city/security")]
+    assert city.post("/city/push/unsubscribe", data={"csrf": csrf, "endpoint": endpoint}).status_code == 200
+    assert city.call(city.records.push_subscriptions) == []
+    city.post("/city/logout", data={"csrf": csrf})
+    assert city.get("/city/push/key").status_code in (303, 401)
+    assert city.post("/city/push/subscribe", data={"csrf": csrf,
+        "subscription": '{"endpoint":"https://push.invalid/again","keys":{"p256dh":"p","auth":"a"}}'}).status_code in (303, 401)
+    assert city.post("/city/push/unsubscribe", data={"csrf": csrf, "endpoint": endpoint}).status_code in (303, 401)
+
+
 def test_every_route_refuses_a_stranger(city):  # noqa: F811
     """The website check's session test, against the real app and its database."""
     async def check():
