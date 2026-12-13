@@ -29,14 +29,18 @@ def idea_conversion_fields(summary: str) -> dict[str, str]:
     parts: dict[str, list[str]] = {}
     current: str | None = None
     for line in summary.splitlines():
-        match = re.match(r"^\s*(?:[-*]\s*)?\*\*(Title|Why it helps|Files involved|Done criteria|Size):\*\*\s*(.*)$",
-                         line, re.IGNORECASE)
+        match = re.match(
+            r"^\s*(?:[-*]\s*)?(?:\*\*)?(Title|Why it helps|Files involved|Done criteria|Size)"
+            r"(?::\*\*|\*\*:|:)\s*(.*)$",
+            line,
+            re.IGNORECASE,
+        )
         if match:
             current = IDEA_REPORT_LABELS[match.group(1).lower()]
             if current:
                 parts[current] = [match.group(2).strip()] if match.group(2).strip() else []
-        elif current and line.strip():
-            parts[current].append(line.strip())
+        elif current:
+            parts[current].append(line)
 
     values = {key: "\n".join(lines).strip() for key, lines in parts.items()}
     title = values.get("title", "")
