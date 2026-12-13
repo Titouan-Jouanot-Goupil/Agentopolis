@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "city"
-version = "0.9.45"
+version = "0.9.50"
 description = "Agentopolis: splits large projects into small jobs and runs them on many AI workers"
 readme = "README.md"
 license = "MIT"
@@ -19,6 +19,7 @@ dependencies = [
     "argon2-cffi>=23.1",
     "httpx>=0.27",
     "websockets>=17.1",      # the Planner page's terminal: uvicorn serves it, the proxy reaches ttyd
+    "pywebpush>=2.0",
 ]
 
 [project.optional-dependencies]

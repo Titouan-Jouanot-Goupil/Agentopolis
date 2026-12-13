@@ -87,6 +87,14 @@ class PatchRun:
         self._flushed = time.monotonic()
         await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
 
+    async def incident(self, message: str, rollback: str | None = None) -> None:
+        report.request("incident", message, rollback)
+        from city.notify_push import push_all
+
+        await push_all(
+            self.records, "Security alert", "A patch run failed; see the Security page", "/city/security"
+        )
+
     # ---------- the run ----------
 
     async def run(self) -> str:
@@ -99,9 +107,9 @@ class PatchRun:
             await self._resume_claims()
             done = [f"{i['image']} {i['result'].replace('_', ' ')}" for i in self.items
                     if i.get("result") in ("rolled_out", "rolled_back", "ready_self")]
-            report.request("incident", f"Patch run #{self.run_id} failed: {exc}"
-                           + (f" (already done: {', '.join(done)})" if done else ""),
-                           "Nothing was replaced after the error; previous images are tagged <image>:previous.")
+            await self.incident(f"Patch run #{self.run_id} failed: {exc}"
+                                + (f" (already done: {', '.join(done)})" if done else ""),
+                                "Nothing was replaced after the error; previous images are tagged <image>:previous.")
         finally:
             self.probe.stop()
             if any(i.get("candidate") for i in self.items):
@@ -152,9 +160,9 @@ class PatchRun:
             failed = [i for _, i in plan if i["result"] in ("failed", "rolled_back")]
             refused = [i for _, i in plan if i["result"] == "refused"]
             if failed:
-                report.request("incident", f"Patch run #{self.run_id}: "
-                               + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
-                               "Nothing was replaced: the running images stay.")
+                await self.incident(f"Patch run #{self.run_id}: "
+                                    + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
+                                    "Nothing was replaced: the running images stay.")
             return "rolled_back" if failed else ("refused" if refused else "nothing")
 
         critical = any(i.get("critical") for _, i in ready)
@@ -510,9 +518,9 @@ class PatchRun:
                 self.log(f"{svc}: {why}")
                 await self.rollback_image(compose, img, replaced)
                 item["result"], item["why"] = "rolled_back", f"{svc} failed after the rollout: {why}"
-                report.request("incident", f"Patch run #{self.run_id}: {svc} failed with the new {img.name}"
-                               f" ({why}); it is back on the previous image.",
-                               "Done automatically: the previous image is running again.")
+                await self.incident(f"Patch run #{self.run_id}: {svc} failed with the new {img.name}"
+                                    f" ({why}); it is back on the previous image.",
+                                    "Done automatically: the previous image is running again.")
                 return False
             self.log(f"{svc}: healthy on the new image")
         if not services and cat.SELF not in img.services:
