@@ -297,8 +297,9 @@ class Records:
                 return None
             cur = await conn.execute(
                 "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, kind)"
-                " VALUES (%s, %s, %s, %s, %s, 'cheap', '{}', 'idea') RETURNING id",
-                (project_id, job["title"], job["goal"], job["context"], job["done_criteria"]),
+                " VALUES (%s, %s, %s, %s, %s, %s, '{}', 'idea') RETURNING id",
+                (project_id, job["title"], job["goal"], job["context"], job["done_criteria"],
+                 job.get("capability") or "research"),
             )
             job_id = (await cur.fetchone())["id"]
             await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', '{}'::jsonb)", (job_id,))
