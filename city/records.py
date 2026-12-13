@@ -651,9 +651,44 @@ class Records:
         )
 
     async def worker_capability_records(self) -> list[dict]:
-        """Finished job history by final worker and capability."""
+        """Finished job history and per-attempt run times by final worker and capability."""
         return await self._all(
-            "SELECT j.worker_id, j.capability, count(*)::int AS runs,"
+            "WITH finished_jobs AS ("
+            " SELECT j.*, w.config FROM jobs j JOIN workers w ON w.id = j.worker_id"
+            " WHERE j.attempts > 0 AND j.status IN ('in_review', 'accepted', 'split', 'failed', 'cancelled')"
+            " AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%' AND j.capability <> 'drill'"
+            " AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
+            "), time_jobs AS ("
+            " SELECT * FROM finished_jobs WHERE status <> 'cancelled'"
+            "), attempt_pairs AS ("
+            " SELECT j.id AS job_id, j.worker_id, j.capability, start_event.at AS started_at,"
+            " finish_event.at AS finished_at,"
+            " EXTRACT(EPOCH FROM (finish_event.at - start_event.at))::float8 AS duration_seconds"
+            " FROM time_jobs j"
+            " JOIN events start_event ON start_event.job_id = j.id AND start_event.worker_id = j.worker_id"
+            "   AND start_event.kind = 'started'"
+            " JOIN LATERAL ("
+            "   SELECT e.id, e.at FROM events e"
+            "   WHERE e.job_id = j.id AND e.worker_id = start_event.worker_id"
+            "     AND e.id > start_event.id AND e.kind IN ('report', 'failed')"
+            "     AND NOT EXISTS (SELECT 1 FROM events next_start"
+            "       WHERE next_start.job_id = j.id AND next_start.worker_id = start_event.worker_id"
+            "         AND next_start.kind = 'started' AND next_start.id > start_event.id AND next_start.id < e.id)"
+            "   ORDER BY e.id LIMIT 1"
+            " ) finish_event ON TRUE"
+            "), duration_samples AS ("
+            " SELECT job_id, worker_id, capability, duration_seconds FROM attempt_pairs"
+            " WHERE duration_seconds >= 10"
+            " UNION ALL"
+            " SELECT j.id, j.worker_id, j.capability,"
+            " EXTRACT(EPOCH FROM (j.finished_at - j.started_at))::float8"
+            " FROM time_jobs j"
+            " WHERE j.started_at IS NOT NULL AND j.finished_at IS NOT NULL"
+            "   AND EXTRACT(EPOCH FROM (j.finished_at - j.started_at)) >= 10"
+            "   AND COALESCE(j.report->>'outcome', '') NOT IN ('quota', 'handoff')"
+            "   AND NOT EXISTS (SELECT 1 FROM attempt_pairs p WHERE p.job_id = j.id)"
+            "), history AS ("
+            " SELECT j.worker_id, j.capability, count(*)::int AS runs,"
             " count(*) FILTER (WHERE j.status = 'accepted')::int AS accepted,"
             " count(*) FILTER (WHERE j.status = 'accepted' AND j.attempts = 1)::int AS first_try,"
             " count(*) FILTER (WHERE j.attempts > 1)::int AS came_back,"
@@ -661,11 +696,24 @@ class Records:
             "   OR (j.status = 'cancelled' AND j.attempts > 0) OR j.report->>'outcome' = 'error')"
             "   AND COALESCE(j.report->>'outcome', '') NOT IN ('quota', 'handoff'))::int AS failed,"
             " avg(j.attempts)::float8 AS average_attempts"
-            " FROM jobs j JOIN workers w ON w.id = j.worker_id"
-            " WHERE j.attempts > 0 AND j.status IN ('in_review', 'accepted', 'split', 'failed', 'cancelled')"
-            " AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%' AND j.capability <> 'drill'"
-            " AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
-            " GROUP BY j.worker_id, j.capability"
+            " FROM finished_jobs j GROUP BY j.worker_id, j.capability"
+            "), worker_times AS ("
+            " SELECT worker_id, capability,"
+            " percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_seconds / 60.0::float8) AS median_minutes,"
+            " count(*)::int AS timed_runs"
+            " FROM duration_samples GROUP BY worker_id, capability"
+            "), capability_times AS ("
+            " SELECT capability,"
+            " percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_seconds / 60.0::float8) AS capability_median_minutes,"
+            " count(DISTINCT worker_id)::int AS workers_with_data"
+            " FROM duration_samples GROUP BY capability"
+            ")"
+            " SELECT h.*, wt.median_minutes, COALESCE(wt.timed_runs, 0)::int AS timed_runs,"
+            " ct.capability_median_minutes, COALESCE(ct.workers_with_data, 0)::int AS workers_with_data,"
+            " COALESCE((w.config->'limits'->>'job_minutes')::float8, 60.0) AS job_minutes"
+            " FROM history h JOIN workers w ON w.id = h.worker_id"
+            " LEFT JOIN worker_times wt ON wt.worker_id = h.worker_id AND wt.capability = h.capability"
+            " LEFT JOIN capability_times ct ON ct.capability = h.capability"
         )
 
     async def worker_capability_gaps(self) -> list[dict]:
@@ -989,26 +1037,42 @@ class Records:
 
     # ---------- automatic issue runs (the repo owner's GitHub issues) ----------
 
+    async def issues_updated_at(self, repo: str) -> dict[str, str]:
+        """Timestamps passed to the fetcher so it only requests comments for changed issues."""
+        rows = await self._all("SELECT number, updated_at FROM github_issues WHERE repo = %s", (repo,))
+        return {str(row["number"]): row["updated_at"].isoformat() for row in rows}
+
     async def issues_sync(self, repo: str, issues: list[dict]) -> int:
-        """Save the open issues GitHub gave; the others of this repo are closed. Returns how many are pending."""
+        """Save issues GitHub gave; open issues missing from the list are closed. Returns how many are pending."""
         numbers = [int(i["number"]) for i in issues]
         async with self.pool.connection() as conn, conn.transaction():
             for i in issues:
                 await conn.execute(
-                    "INSERT INTO github_issues (repo, number, title, body, author, url, updated_at)"
-                    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo, number) DO UPDATE SET"
+                    "INSERT INTO github_issues"
+                    " (repo, number, title, body, author, url, updated_at, state, owner_comments)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, '[]'::jsonb))"
+                    " ON CONFLICT (repo, number) DO UPDATE SET"
                     " title = EXCLUDED.title, body = EXCLUDED.body, author = EXCLUDED.author, url = EXCLUDED.url,"
-                    " updated_at = EXCLUDED.updated_at, state = 'open', seen_at = now()",
-                    (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"]))
+                    " owner_comments = CASE WHEN github_issues.updated_at IS DISTINCT FROM EXCLUDED.updated_at"
+                    " THEN COALESCE(EXCLUDED.owner_comments, '[]'::jsonb) ELSE github_issues.owner_comments END,"
+                    " updated_at = EXCLUDED.updated_at, state = EXCLUDED.state, seen_at = now()",
+                    (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"],
+                     i.get("state", "open"),
+                     Jsonb(i["owner_comments"]) if i.get("owner_comments") is not None else None))
             await conn.execute("UPDATE github_issues SET state = 'closed' WHERE repo = %s AND state = 'open'"
                                " AND NOT (number = ANY(%s))", (repo, numbers))
         return len(await self.issues_pending(repo, 1000))
 
     async def issues_pending(self, repo: str, limit: int) -> list[dict]:
-        """Open issues no run has taken yet, or edited since: the oldest first."""
+        """Open issues not handled since an edit, and closed issues with a newer owner comment."""
         return await self._all(
-            "SELECT * FROM github_issues WHERE repo = %s AND state = 'open'"
-            " AND (handled_updated_at IS NULL OR handled_updated_at < updated_at) ORDER BY number LIMIT %s",
+            "SELECT i.* FROM github_issues i WHERE i.repo = %s AND ("
+            " (i.state = 'open' AND (i.handled_updated_at IS NULL OR i.handled_updated_at < i.updated_at))"
+            " OR (i.state = 'closed' AND EXISTS (SELECT 1 FROM"
+            "     jsonb_array_elements(i.owner_comments) AS owner_comment(value)"
+            "     WHERE (owner_comment.value->>'created_at')::timestamptz >"
+            "           COALESCE(i.handled_updated_at, '-infinity'::timestamptz)))"
+            " ) ORDER BY i.number LIMIT %s",
             (repo, limit))
 
     async def issues_handled(self, repo: str, taken: list[dict], review_id: int) -> None:
@@ -1180,6 +1244,9 @@ class Records:
     async def stasks_open(self) -> list[dict]:
         return await self._all(
             "SELECT * FROM security_tasks WHERE status IN ('pending', 'running') ORDER BY id")
+
+    async def stask_get(self, task_id: int) -> dict | None:
+        return await self._one("SELECT * FROM security_tasks WHERE id = %s", (task_id,))
 
     async def stasks_recent(self, limit: int = 10) -> list[dict]:
         return await self._all("SELECT * FROM security_tasks ORDER BY id DESC LIMIT %s", (limit,))

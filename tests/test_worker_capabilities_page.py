@@ -13,7 +13,7 @@ class CapabilityRecords:
     def __init__(self):
         self.worker = {
             "id": 1, "slug": "local", "name": "Local", "adapter": "aider", "status": "idle",
-            "capabilities": ["code"], "config": {"enabled": True},
+            "capabilities": ["code"], "config": {"enabled": True, "limits": {"job_minutes": 45}},
         }
         self.notified = False
 
@@ -24,6 +24,8 @@ class CapabilityRecords:
         return [{
             "worker_id": 1, "capability": "code", "runs": 4, "accepted": 2, "first_try": 1,
             "came_back": 2, "failed": 2, "average_attempts": 1.5,
+            "median_minutes": 9.5, "timed_runs": 4, "capability_median_minutes": 8.0,
+            "workers_with_data": 2, "job_minutes": 45,
         }]
 
     async def worker_capability_gaps(self):
@@ -61,6 +63,8 @@ name = "ollama_chat/qwen2.5-coder:3b"
         page = client.get("/city/workers/capabilities")
         assert page.status_code == 200
         assert "Runs 4" in page.text and "Accepted 2" in page.text and "Avg. attempts 1.50" in page.text
+        assert "9.5 min (4 runs)" in page.text and "All workers median:" in page.text and "8.0 min" in page.text
+        assert "per-attempt event times" in page.text and "remove (too slow)" in page.text
         assert "no enabled worker has it" in page.text and "#42" in page.text
         assert re.search(r'name="capabilities" value="code" form="cap-local" checked', page.text)
         assert "remove" in page.text

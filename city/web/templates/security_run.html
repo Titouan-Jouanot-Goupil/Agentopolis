@@ -17,7 +17,7 @@
     <tbody>{% for i in run.images %}
       <tr><td class="lead">{{ i.image }}</td><td data-label="Services">{{ (i.services or []) | join(", ") or "none (jobs use it)" }}</td>
         <td data-label="Why">{{ (i.reasons or []) | join("; ") }}</td>
-        <td data-label="Findings">{% if i.findings %}{{ i.findings.before.CRITICAL }}, {{ i.findings.before.HIGH }} → {{ i.findings.after.CRITICAL }}, {{ i.findings.after.HIGH }}{% else %}·{% endif %}</td>
+        <td data-label="Findings">{% if i.findings %}{% if i.findings.before %}{{ i.findings.before.CRITICAL }}, {{ i.findings.before.HIGH }} → {% endif %}{{ i.findings.after.CRITICAL }}, {{ i.findings.after.HIGH }}{% else %}·{% endif %}</td>
         <td data-label="Result">{{ i.result | replace("_", " ") }}{% if i.why %} <span class="small">({{ i.why }})</span>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>

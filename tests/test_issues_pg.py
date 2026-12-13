@@ -15,7 +15,8 @@ pytestmark = needs_pg
 
 def gh(number, updated="2026-12-10T08:00:00+00:00", title=None):
     return {"number": number, "title": title or f"Issue {number}", "body": "Do it", "author": "owner",
-            "url": f"https://github.com/owner/repo/issues/{number}", "updated_at": updated}
+            "url": f"https://github.com/owner/repo/issues/{number}", "updated_at": updated,
+            "state": "open", "owner_comments": []}
 
 
 class IssueDocker(AutoDocker):
@@ -42,6 +43,8 @@ def test_issues_are_saved_pending_and_handled(pg_dsn):
         try:
             assert await records.issues_sync("owner/repo", [gh(1), gh(2)]) == 2
             assert [i["number"] for i in await records.issues_pending("owner/repo", 1)] == [1]
+            assert await records.issues_updated_at("owner/repo") == {
+                "1": "2026-12-10T08:00:00+00:00", "2": "2026-12-10T08:00:00+00:00"}
             await records.issues_handled("owner/repo", [gh(1), gh(2)], 7)
             assert await records.issues_pending("owner/repo", 10) == []
             # Edited: pending again. Gone from GitHub's open list: closed, never pending.
@@ -51,6 +54,35 @@ def test_issues_are_saved_pending_and_handled(pg_dsn):
             row = await records._one("SELECT state FROM github_issues WHERE number = 1")
             assert row["state"] == "closed"
             assert await records.issues_pending("other/repo", 10) == []
+        finally:
+            await pool.close()
+
+    asyncio.run(body())
+
+
+def test_closed_issue_with_new_owner_comment_is_pending(pg_dsn):
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        try:
+            first = gh(22, "2026-12-10T08:00:00+00:00")
+            await records.issues_sync("owner/repo", [first])
+            await records.issues_handled("owner/repo", [first], 7)
+
+            closed = {**first, "state": "closed", "updated_at": "2026-12-10T09:00:00+00:00"}
+            closed["owner_comments"] = [{"created_at": "2026-12-10T08:30:00Z", "body": "older"}]
+            assert await records.issues_sync("owner/repo", [closed]) == 0
+
+            follow_up = {**closed, "updated_at": "2026-12-11T08:00:00+00:00"}
+            follow_up["owner_comments"] = [
+                {"created_at": "2026-12-10T08:30:00Z", "body": "older"},
+                {"created_at": "2026-12-11T08:00:00Z", "body": "still terrible"},
+            ]
+            assert await records.issues_sync("owner/repo", [follow_up]) == 1
+            (pending,) = await records.issues_pending("owner/repo", 10)
+            assert pending["state"] == "closed" and pending["number"] == 22
+
+            await records.issues_handled("owner/repo", [pending], 8)
+            assert await records.issues_pending("owner/repo", 10) == []
         finally:
             await pool.close()
 
@@ -78,10 +110,13 @@ def test_the_dispatcher_checks_github_and_starts_an_issues_run(pg_dsn, tmp_path)
 
         try:
             # The check: a short-lived container from city-app on the egress network, no token, no mounts.
-            docker.github = [gh(1), gh(2), gh(3)]
+            docker.github = [{**gh(1), "owner_comments": [
+                {"created_at": "2026-12-10T08:30:00Z", "body": "follow-up"}]}, gh(2), gh(3)]
             await d.maybe_check_issues()
             spec = next(s for s in docker.created if s["Labels"]["city.role"] == "issues")
             assert spec["Cmd"] == ["python", "-m", "city.issues", "owner/repo"]
+            env = dict(e.split("=", 1) for e in spec["Env"])
+            assert json.loads(env["CITY_ISSUE_UPDATED_ATS"]) == {}
             assert spec["HostConfig"]["NetworkMode"] == "city_egress" and not spec["HostConfig"].get("Binds")
             assert spec["HostConfig"]["ReadonlyRootfs"] and spec["HostConfig"]["CapDrop"] == ["ALL"]
             assert len(await records.issues_pending("owner/repo", 10)) == 3
@@ -103,7 +138,10 @@ def test_the_dispatcher_checks_github_and_starts_an_issues_run(pg_dsn, tmp_path)
             assert spec["Cmd"][:7] == ["issues", "--id", str(run["id"]), "--repo", "owner/repo",
                                        "--project", "agentopolis"]
             env = dict(e.split("=", 1) for e in spec["Env"])
-            assert [i["number"] for i in json.loads(env["CITY_ISSUES_JSON"])] == [1, 2]
+            run_issues = json.loads(env["CITY_ISSUES_JSON"])
+            assert [i["number"] for i in run_issues] == [1, 2]
+            assert run_issues[0]["owner_comments"] == [
+                {"created_at": "2026-12-10T08:30:00Z", "body": "follow-up"}]
             assert "docker.sock" not in json.dumps(spec) and "/srv/city/app" not in json.dumps(spec)
             assert [i["number"] for i in await records.issues_pending("owner/repo", 10)] == [3]
 

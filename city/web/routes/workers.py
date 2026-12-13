@@ -18,8 +18,9 @@ from city.adapters.common import strip_ansi
 from city.web.pages import admin, checked_form, go, render
 from city.workers.capabilities import recommendation
 from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
-                                file_status, load_worker_text, read_worker_text, remove_worker_file,
-                                render_worker_file, save_worker_file, set_capabilities, set_enabled, worker_path)
+                                WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
+                                remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
+                                worker_path)
 
 router = APIRouter()
 
@@ -29,6 +30,7 @@ RECOMMENDATION_LABELS = {
     "keep": "keep",
     "add": "add",
     "remove": "remove",
+    "remove_too_slow": "remove (too slow)",
     "watch": "watch",
 }
 
@@ -191,6 +193,32 @@ async def check_values(request: Request, form) -> dict:
             "reason": reason, "w": {"cost_class": wf.cost_class}}
 
 
+async def _rebuild_states(records, workers_rows: list[dict]) -> dict[str, dict]:
+    """Latest auto-rebuild status per worker image tag (checked against security_tasks)."""
+    state = await records.state_get(WORKER_REBUILD_KEY) or {}
+    images = state.get("images") or {}
+    if not images:
+        return {}
+    resolved: dict[str, dict] = {}
+    out: dict[str, dict] = {}
+    for w in workers_rows:
+        tag = w.get("image") or ""
+        name = image_repo_name(tag)
+        entry = images.get(name)
+        if not isinstance(entry, dict):
+            continue
+        if name not in resolved:
+            info = dict(entry)
+            if info.get("status") == "requested" and info.get("task_id"):
+                task = await records.stask_get(int(info["task_id"]))
+                if task and task["status"] in ("failed", "cancelled"):
+                    info["status"] = "failed"
+                    info["error"] = task.get("error") or f"patch task #{task['id']} {task['status']}"
+            resolved[name] = info
+        out[tag] = resolved[name]
+    return out
+
+
 # ---------- pages ----------
 
 @router.get("/workers", response_class=HTMLResponse)
@@ -199,7 +227,10 @@ async def workers(request: Request) -> Response:
     tab = request.query_params.get("tab")
     proposals = [p for p in load_proposals()
                  if not p["paid"] or request.app.state.settings.allow_paid_workers] if tab == "proposals" else []
-    return render(request, "workers.html", session, workers=await _records(request).workers_list(),
+    records = _records(request)
+    workers_rows = await records.workers_list()
+    rebuilds = await _rebuild_states(records, workers_rows) if tab != "proposals" else {}
+    return render(request, "workers.html", session, workers=workers_rows, rebuilds=rebuilds,
                   paid=await paid_state(request), error=request.query_params.get("error"),
                   note=request.query_params.get("note"), tab=tab, proposals=proposals,
                   proposal_url=lambda p: request.app.state.settings.base_path + "/workers/new?" + urlencode(p["prefill"], doseq=True))
@@ -209,7 +240,10 @@ async def workers(request: Request) -> Response:
 async def worker_cards(request: Request) -> Response:
     """The cards, polled every 3 s."""
     session = await admin(request)
-    return render(request, "partials/worker_cards.html", session, workers=await _records(request).workers_list())
+    records = _records(request)
+    workers_rows = await records.workers_list()
+    return render(request, "partials/worker_cards.html", session, workers=workers_rows,
+                  rebuilds=await _rebuild_states(records, workers_rows))
 
 
 async def capability_page(request: Request, session, *, status: int = 200, error: str | None = None,
@@ -218,6 +252,10 @@ async def capability_page(request: Request, session, *, status: int = 200, error
     records = _records(request)
     history = {(row["worker_id"], row["capability"]): row
                for row in await records.worker_capability_records()}
+    capability_medians = {capability: None for capability in EDITABLE_CAPABILITIES}
+    for row in history.values():
+        if row.get("capability_median_minutes") is not None:
+            capability_medians[row["capability"]] = row["capability_median_minutes"]
     workers = [worker for worker in await records.workers_list(include_removed=False)
                if worker["adapter"] != "drill" and not worker["slug"].startswith("drill-")]
     rows = []
@@ -228,16 +266,23 @@ async def capability_page(request: Request, session, *, status: int = 200, error
         for capability in EDITABLE_CAPABILITIES:
             record = history.get((worker["id"], capability), {
                 "runs": 0, "accepted": 0, "first_try": 0, "came_back": 0, "failed": 0, "average_attempts": None,
+                "median_minutes": None, "timed_runs": 0, "capability_median_minutes": None,
+                "workers_with_data": 0,
             })
-            badge = recommendation(record["runs"], record["accepted"], record["first_try"], record["failed"],
-                                   capability in current)
+            badge, slow = recommendation(
+                record["runs"], record["accepted"], record["first_try"], record["failed"], capability in current,
+                median_minutes=record["median_minutes"],
+                capability_median_minutes=record["capability_median_minutes"],
+                timed_runs=record["timed_runs"], workers_with_data=record["workers_with_data"],
+                job_minutes=record.get("job_minutes", 60),
+            )
             if apply_slug == worker["slug"]:
                 if badge in ("keep", "add"):
                     checked.add(capability)
-                elif badge == "remove":
+                elif badge in ("remove", "remove_too_slow"):
                     checked.discard(capability)
             cells.append({"name": capability, "checked": capability in checked, "record": record, "badge": badge,
-                          "label": RECOMMENDATION_LABELS.get(badge)})
+                          "label": RECOMMENDATION_LABELS.get(badge), "slow": slow})
         rows.append({"worker": worker, "cells": cells})
 
     gaps_by_capability: dict[str, list[int]] = {}
@@ -247,7 +292,8 @@ async def capability_page(request: Request, session, *, status: int = 200, error
     gaps = [{"capability": capability, "job_ids": ids, "count": len(ids)}
             for capability, ids in gaps_by_capability.items()]
     return render(request, "worker_capabilities.html", session, status=status, error=error, note=note,
-                  capabilities=EDITABLE_CAPABILITIES, workers=rows, gaps=gaps)
+                  capabilities=EDITABLE_CAPABILITIES, capability_medians=capability_medians,
+                  workers=rows, gaps=gaps)
 
 
 @router.get("/workers/capabilities", response_class=HTMLResponse)
@@ -379,9 +425,10 @@ async def _worker_ctx(request: Request, slug: str) -> dict | None:
     signin = None
     if login and login["kind"] == "login" and login["status"] == "running":
         signin = signin_prompt(login["output"])
+    rebuild = (await _rebuild_states(records, [row])).get(row["image"]) if row else None
     return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin,
-            "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None, "file_missing": text is None,
-            "waiting": waiting}
+            "rebuild": rebuild, "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None,
+            "file_missing": text is None, "waiting": waiting}
 
 
 @router.get("/workers/{slug}", response_class=HTMLResponse)
