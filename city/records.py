@@ -650,6 +650,36 @@ class Records:
             (include_removed,),
         )
 
+    async def worker_capability_records(self) -> list[dict]:
+        """Finished job history by final worker and capability."""
+        return await self._all(
+            "SELECT j.worker_id, j.capability, count(*)::int AS runs,"
+            " count(*) FILTER (WHERE j.status = 'accepted')::int AS accepted,"
+            " count(*) FILTER (WHERE j.status = 'accepted' AND j.attempts = 1)::int AS first_try,"
+            " count(*) FILTER (WHERE j.attempts > 1)::int AS came_back,"
+            " count(*) FILTER (WHERE (j.status IN ('split', 'failed')"
+            "   OR (j.status = 'cancelled' AND j.attempts > 0) OR j.report->>'outcome' = 'error')"
+            "   AND COALESCE(j.report->>'outcome', '') NOT IN ('quota', 'handoff'))::int AS failed,"
+            " avg(j.attempts)::float8 AS average_attempts"
+            " FROM jobs j JOIN workers w ON w.id = j.worker_id"
+            " WHERE j.attempts > 0 AND j.status IN ('in_review', 'accepted', 'split', 'failed', 'cancelled')"
+            " AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%' AND j.capability <> 'drill'"
+            " AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
+            " GROUP BY j.worker_id, j.capability"
+        )
+
+    async def worker_capability_gaps(self) -> list[dict]:
+        """Queued jobs whose capability no enabled, non-drill worker currently has."""
+        return await self._all(
+            "SELECT j.id, j.capability FROM jobs j"
+            " WHERE j.status IN ('ready', 'retry') AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%'"
+            " AND j.capability <> 'drill'"
+            " AND NOT EXISTS (SELECT 1 FROM workers w"
+            "   WHERE w.status <> 'removed' AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
+            "     AND w.config->'enabled' = 'true'::jsonb AND w.capabilities @> ARRAY[j.capability])"
+            " ORDER BY j.capability, j.id"
+        )
+
     async def worker_by_slug(self, slug: str) -> dict | None:
         return await self._one(f"SELECT {self.WORKER_COLUMNS} WHERE w.slug = %s", (slug,))
 

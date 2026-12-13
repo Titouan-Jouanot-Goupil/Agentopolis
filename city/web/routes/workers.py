@@ -16,11 +16,22 @@ from fastapi.responses import HTMLResponse, Response
 
 from city.adapters.common import strip_ansi
 from city.web.pages import admin, checked_form, go, render
+from city.workers.capabilities import recommendation
 from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
-                                remove_worker_file, render_worker_file, save_worker_file, set_enabled, worker_path)
+                                remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
+                                worker_path)
 
 router = APIRouter()
+
+EDITABLE_CAPABILITIES = tuple(capability for capability in CAPABILITIES if capability != "drill")
+RECOMMENDATION_LABELS = {
+    "not_enough": "not enough data",
+    "keep": "keep",
+    "add": "add",
+    "remove": "remove",
+    "watch": "watch",
+}
 
 PREFILL_FIELDS = frozenset({"slug", "name", "adapter", "capabilities", "max_running", "enabled", "cost_class",
                             "cost_note", "i_accept_charges", "monthly_cap_eur", "model_name", "model_endpoint",
@@ -232,6 +243,97 @@ async def worker_cards(request: Request) -> Response:
     workers_rows = await records.workers_list()
     return render(request, "partials/worker_cards.html", session, workers=workers_rows,
                   rebuilds=await _rebuild_states(records, workers_rows))
+
+
+async def capability_page(request: Request, session, *, status: int = 200, error: str | None = None,
+                          note: str | None = None, selected: dict[str, list[str]] | None = None,
+                          apply_slug: str | None = None) -> Response:
+    records = _records(request)
+    history = {(row["worker_id"], row["capability"]): row
+               for row in await records.worker_capability_records()}
+    workers = [worker for worker in await records.workers_list(include_removed=False)
+               if worker["adapter"] != "drill" and not worker["slug"].startswith("drill-")]
+    rows = []
+    for worker in workers:
+        current = set(worker.get("capabilities") or [])
+        checked = set(selected[worker["slug"]]) if selected and worker["slug"] in selected else current
+        cells = []
+        for capability in EDITABLE_CAPABILITIES:
+            record = history.get((worker["id"], capability), {
+                "runs": 0, "accepted": 0, "first_try": 0, "came_back": 0, "failed": 0, "average_attempts": None,
+            })
+            badge = recommendation(record["runs"], record["accepted"], record["first_try"], record["failed"],
+                                   capability in current)
+            if apply_slug == worker["slug"]:
+                if badge in ("keep", "add"):
+                    checked.add(capability)
+                elif badge == "remove":
+                    checked.discard(capability)
+            cells.append({"name": capability, "checked": capability in checked, "record": record, "badge": badge,
+                          "label": RECOMMENDATION_LABELS.get(badge)})
+        rows.append({"worker": worker, "cells": cells})
+
+    gaps_by_capability: dict[str, list[int]] = {}
+    for gap in await records.worker_capability_gaps():
+        if gap["capability"] in EDITABLE_CAPABILITIES:
+            gaps_by_capability.setdefault(gap["capability"], []).append(gap["id"])
+    gaps = [{"capability": capability, "job_ids": ids, "count": len(ids)}
+            for capability, ids in gaps_by_capability.items()]
+    return render(request, "worker_capabilities.html", session, status=status, error=error, note=note,
+                  capabilities=EDITABLE_CAPABILITIES, workers=rows, gaps=gaps)
+
+
+@router.get("/workers/capabilities", response_class=HTMLResponse)
+async def worker_capabilities(request: Request) -> Response:
+    session = await admin(request)
+    return await capability_page(request, session)
+
+
+@router.post("/workers/capabilities/{slug}")
+async def worker_capabilities_save(request: Request, slug: str) -> Response:
+    session = await admin(request)
+    form = await checked_form(request, session)
+    if not SLUG_RE.match(slug):
+        return Response("Not found", status_code=404)
+    worker = await _records(request).worker_by_slug(slug)
+    if (worker is None or worker["status"] == "removed" or worker["adapter"] == "drill"
+            or slug.startswith("drill-")):
+        return Response("Not found", status_code=404)
+
+    action = str(form.get("action", ""))
+    if action == "apply":
+        return await capability_page(request, session, note="Recommendations applied. Save to write these changes.",
+                                     apply_slug=slug)
+    if action != "save":
+        return Response("Unknown action.", status_code=400)
+
+    submitted = form.getlist("capabilities")
+    invalid = [str(capability) for capability in submitted if capability not in EDITABLE_CAPABILITIES]
+    chosen = list(dict.fromkeys(str(capability) for capability in submitted if capability in EDITABLE_CAPABILITIES))
+    selected = {slug: chosen}
+    if invalid:
+        return await capability_page(request, session, status=400,
+                                     error="Unknown capability: " + ", ".join(invalid), selected=selected)
+    if not chosen:
+        return await capability_page(request, session, status=400,
+                                     error="A worker must have at least one capability.", selected=selected)
+
+    text = read_worker_text(_dir(request), slug)
+    if text is None:
+        return await capability_page(request, session, status=404,
+                                     error="The worker file is missing or cannot be read.", selected=selected)
+    try:
+        updated = set_capabilities(text, chosen)
+        worker_file = load_worker_text(slug, updated)
+        if worker_file.errors:
+            return await capability_page(request, session, status=400,
+                                         error="Not saved: " + "; ".join(worker_file.errors), selected=selected)
+        save_worker_file(_dir(request), slug, updated)
+    except (OSError, ValueError) as exc:
+        return await capability_page(request, session, status=500, error=f"Cannot save capabilities: {exc}",
+                                     selected=selected)
+    await _records(request).notify("workers")
+    return go(request, "/workers/capabilities?note=Capabilities%20saved.")
 
 
 @router.get("/workers/new", response_class=HTMLResponse)
