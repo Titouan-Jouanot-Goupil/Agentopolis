@@ -17,8 +17,8 @@ from fastapi.responses import HTMLResponse, Response
 from city.adapters.common import strip_ansi
 from city.web.pages import admin, checked_form, go, render
 from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
-                                file_status, load_worker_text, read_worker_text, remove_worker_file,
-                                render_worker_file, save_worker_file, set_enabled, worker_path)
+                                WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
+                                remove_worker_file, render_worker_file, save_worker_file, set_enabled, worker_path)
 
 router = APIRouter()
 
@@ -181,6 +181,32 @@ async def check_values(request: Request, form) -> dict:
             "reason": reason, "w": {"cost_class": wf.cost_class}}
 
 
+async def _rebuild_states(records, workers_rows: list[dict]) -> dict[str, dict]:
+    """Latest auto-rebuild status per worker image tag (checked against security_tasks)."""
+    state = await records.state_get(WORKER_REBUILD_KEY) or {}
+    images = state.get("images") or {}
+    if not images:
+        return {}
+    resolved: dict[str, dict] = {}
+    out: dict[str, dict] = {}
+    for w in workers_rows:
+        tag = w.get("image") or ""
+        name = image_repo_name(tag)
+        entry = images.get(name)
+        if not isinstance(entry, dict):
+            continue
+        if name not in resolved:
+            info = dict(entry)
+            if info.get("status") == "requested" and info.get("task_id"):
+                task = await records.stask_get(int(info["task_id"]))
+                if task and task["status"] in ("failed", "cancelled"):
+                    info["status"] = "failed"
+                    info["error"] = task.get("error") or f"patch task #{task['id']} {task['status']}"
+            resolved[name] = info
+        out[tag] = resolved[name]
+    return out
+
+
 # ---------- pages ----------
 
 @router.get("/workers", response_class=HTMLResponse)
@@ -189,7 +215,10 @@ async def workers(request: Request) -> Response:
     tab = request.query_params.get("tab")
     proposals = [p for p in load_proposals()
                  if not p["paid"] or request.app.state.settings.allow_paid_workers] if tab == "proposals" else []
-    return render(request, "workers.html", session, workers=await _records(request).workers_list(),
+    records = _records(request)
+    workers_rows = await records.workers_list()
+    rebuilds = await _rebuild_states(records, workers_rows) if tab != "proposals" else {}
+    return render(request, "workers.html", session, workers=workers_rows, rebuilds=rebuilds,
                   paid=await paid_state(request), error=request.query_params.get("error"),
                   note=request.query_params.get("note"), tab=tab, proposals=proposals,
                   proposal_url=lambda p: request.app.state.settings.base_path + "/workers/new?" + urlencode(p["prefill"], doseq=True))
@@ -199,7 +228,10 @@ async def workers(request: Request) -> Response:
 async def worker_cards(request: Request) -> Response:
     """The cards, polled every 3 s."""
     session = await admin(request)
-    return render(request, "partials/worker_cards.html", session, workers=await _records(request).workers_list())
+    records = _records(request)
+    workers_rows = await records.workers_list()
+    return render(request, "partials/worker_cards.html", session, workers=workers_rows,
+                  rebuilds=await _rebuild_states(records, workers_rows))
 
 
 @router.get("/workers/new", response_class=HTMLResponse)
@@ -287,9 +319,10 @@ async def _worker_ctx(request: Request, slug: str) -> dict | None:
     signin = None
     if login and login["kind"] == "login" and login["status"] == "running":
         signin = signin_prompt(login["output"])
+    rebuild = (await _rebuild_states(records, [row])).get(row["image"]) if row else None
     return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin,
-            "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None, "file_missing": text is None,
-            "waiting": waiting}
+            "rebuild": rebuild, "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None,
+            "file_missing": text is None, "waiting": waiting}
 
 
 @router.get("/workers/{slug}", response_class=HTMLResponse)

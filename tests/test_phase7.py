@@ -635,3 +635,175 @@ def test_the_new_security_container_records_its_self_update_when_the_helper_is_d
     patch.SELF_UPDATE_FILE.write_text(json.dumps({"run": "6", "ok": False, "log": ["back on the previous image"]}))
     asyncio.run(svc.step())
     assert records.run["images"][0]["result"] == "rolled_back" and records.run["result"] == "rolled_back"
+
+
+def test_image_option_builds_a_never_built_image(fake_run):
+    docker, reports, _, _ = fake_run
+    docker.images.pop("city-worker-codex:latest")
+    # Without --image, an unbuilt image is skipped
+    result, run, _ = run_patch(docker)
+    assert result == "nothing" and run["images"] == []
+    # With --image, a never-built image is built, scanned (candidate only), tool-checked, and tagged :latest
+    result, run, _ = run_patch(docker, only=["city-worker-codex"])
+    assert result == "ok", run["log"]
+    assert "city-worker-codex:latest" in docker.images
+    assert "city-worker-codex:previous" not in docker.images
+    assert "city-worker-codex:candidate" not in docker.images
+    item = run["images"][0]
+    assert item["image"] == "city-worker-codex" and item["reasons"] == ["not built yet"]
+    assert item["result"] == "rolled_out" and item["previous"] is None
+    assert "before" not in item["findings"] and "CRITICAL" in item["findings"]["after"]
+    assert ["city-worker-codex:candidate", "codex", "--version"] in docker.checks
+    # Also works by build service name (worker-*)
+    docker.images.pop("city-worker-codex:latest")
+    result, run, _ = run_patch(docker, only=["worker-codex"])
+    assert result == "ok" and "city-worker-codex:latest" in docker.images
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="no git")
+def test_city_app_adapter_change_rebuilds_existing_worker_images(fake_run, tmp_path, monkeypatch):
+    docker, _, _, state = fake_run
+    docker.images.pop("city-worker-codex:latest")       # only city-worker-aider exists; codex was never built
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    (repo / "city" / "adapters").mkdir(parents=True)
+    (repo / "city" / "web").mkdir(parents=True)
+    (repo / "city" / "adapters" / "aider.py").write_text("v = 1\n")
+    (repo / "city" / "web" / "app.py").write_text("w = 1\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "v1"], check=True)
+    c1 = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    (repo / "city" / "web" / "app.py").write_text("w = 2\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "web only"], check=True)
+    c_web = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    (repo / "city" / "adapters" / "aider.py").write_text("v = 2\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "adapter change"], check=True)
+    c2 = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    head = {"sha": c2}
+
+    async def fake_clone(log=None):
+        return repo, head["sha"]
+
+    monkeypatch.setattr(patch, "clean_clone", fake_clone)
+
+    meta = {}
+    orig_create = docker.create
+
+    async def create(name, spec):
+        meta[name] = (spec["Image"], list(spec["Entrypoint"]) + list(spec["Cmd"]))
+        return await orig_create(name, spec)
+
+    async def logs(cid, tail="all"):
+        img, cmd = meta.get(cid, ("", []))
+        if img == "city-app:latest" and cmd == ["cat", "/app/build.json"]:
+            return json.dumps({"commit": c1}), ""
+        return "ok 1.0\n", ""
+
+    monkeypatch.setattr(docker, "create", create)
+    monkeypatch.setattr(docker, "logs", logs)
+
+    # 1. Commit touches only city/web/: worker images are NOT rebuilt
+    head["sha"] = c_web
+    result, run, _ = run_patch(docker, force=True, only=["city-app"])
+    assert result == "ok" and [i["image"] for i in run["images"]] == ["city-app"]
+
+    # 2. Commit touches city/adapters/ AND city-app fails rollout: worker images are NOT rebuilt
+    head["sha"] = c2
+    state["smoke"] = (False, "smoke tests: 500")
+    result, run, _ = run_patch(docker, force=True, only=["city-app"])
+    assert result == "rolled_back" and [i["image"] for i in run["images"]] == ["city-app"]
+    assert "city-worker-aider:previous" not in docker.images
+
+    # 3. Commit touches city/adapters/ AND city-app rolls out: existing worker images rebuild AFTER city-app
+    state["smoke"] = (True, "smoke tests passed")
+    FakeCompose.calls.clear()
+    old_aider = docker.images["city-worker-aider:latest"]["Id"]
+    result, run, _ = run_patch(docker, force=True, only=["city-app"])
+    assert result == "ok", run["log"]
+    assert [i["image"] for i in run["images"]] == ["city-app", "city-worker-aider"]
+    assert run["images"][1]["reasons"] == ["city/adapters changed"]
+    assert run["images"][1]["result"] == "rolled_out"
+    assert docker.images["city-worker-aider:previous"]["Id"] == old_aider
+    assert "city-worker-codex:latest" not in docker.images       # never built -> stayed unbuilt
+    assert ["city-worker-aider:candidate", "/opt/aider/bin/aider", "--version"] in docker.checks
+    # Ordering: city-app rolled out (web, dispatcher up) BEFORE worker-aider was built
+    up_disp = next(i for i, c in enumerate(FakeCompose.calls) if c[:1] == ["up"] and c[-1] == "dispatcher")
+    build_aider = next(i for i, c in enumerate(FakeCompose.calls) if "build" in c and c[-1] == "worker-aider")
+    assert up_disp < build_aider
+
+
+def test_security_service_records_worker_rebuild_outcome(fake_run, monkeypatch):
+    docker, _, _, _ = fake_run
+
+    class Records(FakeRecords):
+        def __init__(self):
+            super().__init__()
+            self.state = {
+                "worker_image_rebuilds": {
+                    "images": {"city-worker-aider": {"hash": "abcd", "task_id": 11, "status": "requested"}}
+                }
+            }
+            self.tasks = {11: {"id": 11, "kind": "patch", "options": {"force": True, "only": ["city-worker-aider"]},
+                               "requested_by": "dispatcher", "status": "running", "error": None}}
+            self.finished = []
+
+        async def state_get(self, key):
+            return self.state.get(key)
+
+        async def state_set(self, key, value):
+            self.state[key] = value
+
+        async def stask_get(self, tid):
+            return self.tasks.get(tid)
+
+        async def stask_finish(self, tid, ok, err=None):
+            self.tasks[tid]["status"] = "done" if ok else "failed"
+            self.tasks[tid]["error"] = err
+            self.finished.append((tid, ok, err))
+
+        async def stasks_interrupted(self, kinds, who="the security service"):
+            self.tasks[11]["status"] = "failed"
+            self.tasks[11]["error"] = f"interrupted by a restart of {who}"
+            return 1
+
+        async def patch_interrupted(self):
+            return 0
+
+    records = Records()
+    settings = type("S", (), {"security_require_report": False, "security_nightly_utc": "03:30"})()
+    svc = service.SecurityService(settings, records, docker)
+
+    # Tool check fails -> rolled_back -> recorded as failed in city_state
+    async def fail_check(self, img, candidate):
+        return False, "check failed: aider --version"
+
+    monkeypatch.setattr(patch.PatchRun, "tool_checks", fail_check)
+    asyncio.run(svc.do(records.tasks[11]))
+    entry = records.state["worker_image_rebuilds"]["images"]["city-worker-aider"]
+    assert entry["status"] == "failed" and "check failed: aider --version" in entry["error"]
+    assert entry["run_id"] == 1
+
+    # Interrupted during restart -> recover() marks requested entry as failed
+    records.state["worker_image_rebuilds"]["images"]["city-worker-aider"] = {
+        "hash": "abcd", "task_id": 11, "status": "requested"
+    }
+    asyncio.run(svc.recover())
+    entry = records.state["worker_image_rebuilds"]["images"]["city-worker-aider"]
+    assert entry["status"] == "failed" and "interrupted" in entry["error"]
+
+    # Succeeds on retry -> status becomes done and error is cleared
+    monkeypatch.setattr(patch.PatchRun, "tool_checks", lambda self, img, c: asyncio.sleep(0, result=(True, "ok")))
+    monkeypatch.setattr(service.scan, "scan", lambda *a, **kw: asyncio.sleep(0, result={}))
+    records.state["worker_image_rebuilds"]["images"]["city-worker-aider"] = {
+        "hash": "abcd", "task_id": 11, "status": "requested"
+    }
+    asyncio.run(svc.do(records.tasks[11]))
+    entry = records.state["worker_image_rebuilds"]["images"]["city-worker-aider"]
+    assert entry["status"] == "done" and "error" not in entry

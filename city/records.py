@@ -1151,6 +1151,9 @@ class Records:
         return await self._all(
             "SELECT * FROM security_tasks WHERE status IN ('pending', 'running') ORDER BY id")
 
+    async def stask_get(self, task_id: int) -> dict | None:
+        return await self._one("SELECT * FROM security_tasks WHERE id = %s", (task_id,))
+
     async def stasks_recent(self, limit: int = 10) -> list[dict]:
         return await self._all("SELECT * FROM security_tasks ORDER BY id DESC LIMIT %s", (limit,))
 

@@ -84,7 +84,7 @@ from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.dispatcher.settings_watch import settings_diff
 from city.projects import credentials
 from city.records import CHANNEL, Records
-from city.workers.files import cap_status, file_status, scan
+from city.workers.files import WORKER_REBUILD_KEY, cap_status, file_status, image_repo_name, scan
 from city.web.admin_notes import extract as extract_admin_notes
 
 log = logging.getLogger("city.dispatcher")
@@ -718,6 +718,34 @@ class Dispatcher:
             return False
         return None
 
+    @staticmethod
+    def _is_stale_adapter_problem(problem: str | None) -> bool:
+        return bool(problem and "other adapter code" in problem)
+
+    async def request_worker_rebuild(self, image: str) -> int | None:
+        """File one forced patch task per image per adapter code hash, unless a patch run is active."""
+        name = image_repo_name(image)
+        if not name:
+            return None
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        if (images.get(name) or {}).get("hash") == ADAPTER_CODE:
+            return None
+        if await self.records.patch_running():
+            return None
+        tid = await self.records.stask_create("patch", "dispatcher", {"force": True, "only": [name]})
+        if tid is None:
+            return None
+        images[name] = {
+            "hash": ADAPTER_CODE,
+            "task_id": tid,
+            "status": "requested",
+            "requested_at": datetime.now(UTC).isoformat(),
+        }
+        await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+        log.info("requested forced patch for stale worker image %s (task #%s, code %s)", name, tid, ADAPTER_CODE)
+        return tid
+
     async def start_jobs(self) -> None:
         city = await self.records.city_paused()
         if city:
@@ -746,6 +774,8 @@ class Dispatcher:
                 if problem:
                     if problem != w["last_error"]:
                         await self.records.worker_set_status(w["id"], "error", problem)
+                    if self._is_stale_adapter_problem(problem):
+                        await self.request_worker_rebuild(w["image"])
                     continue
                 await self.records.worker_set_status(w["id"], "idle")    # the image was (re)built since
                 w["status"] = "idle"
@@ -758,6 +788,8 @@ class Dispatcher:
                 problem = await self.image_problem(w["image"])
                 if problem:
                     await self.records.worker_set_status(w["id"], "error", problem)
+                    if self._is_stale_adapter_problem(problem):
+                        await self.request_worker_rebuild(w["image"])
                     break
                 if not self.memory_ok():
                     return
