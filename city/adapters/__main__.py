@@ -12,9 +12,9 @@ the CLI, commits, and has the model write HANDOFF.md: outcome "handoff", and the
 job goes back to ready for any worker. See city/adapters/handoff.py.
 
 test: a tiny request that checks the login, the model and the quota, in a
-scratch folder: "what is 17 + 25?" for aider; for codex, reading a random code
+scratch folder: "what is 17 + 25?" for aider; for codex and antigravity, reading a random code
 from a file with a shell command, so a broken command tool fails the test. login: the adapter's sign-in flow (a device
-code for Codex), saved in the worker's own volume. Both print one line
+code for Codex, a Google link and a pasted code for Antigravity), saved in the worker's own volume. Both print one line
 "CITY-RESULT {json}" or "CITY-ERROR message" for the dispatcher.
 
 version: prints the hash of the image's adapter code; the dispatcher gives no job
@@ -36,13 +36,14 @@ from city.adapters.common import AdapterError, progress
 PAID_KEYS = {
     "claude": ("ANTHROPIC_API_KEY",),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"),
+    "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI"),
 }
 
 
 def adapters() -> dict:
-    from city.adapters import aider, codex, drill
+    from city.adapters import aider, antigravity, codex, drill
 
-    return {"aider": aider, "codex": codex, "drill": drill}
+    return {"aider": aider, "antigravity": antigravity, "codex": codex, "drill": drill}
 
 
 def paid_key_set(name: str) -> str | None:
