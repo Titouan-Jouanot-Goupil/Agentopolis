@@ -6,13 +6,13 @@ GitHub issues: #160. Version: 0.9.39 (unchanged).
 Restart unhealthy services once through the security task queue, clean and pause jobs at the disk thresholds with automatic resume, and show the four admin-only problem cases on the City and Security pages with a Web Push integration hook.
 
 ## Current state
-- Implemented in `3bb25b5`; restart ownership was corrected in `a8a2963` and disk cleanup ownership is corrected in the current change. Version remains `0.9.39`; no new settings.
+- Implemented in `3bb25b5`, with the restart-ownership correction in `a8a2963` and disk-cleanup correction in `06799d1`. Version remains `0.9.39`; no new settings.
 - Security claims restart tasks only when requested by the watchdog; the dispatcher keeps ordinary admin restarts.
 - At 85%, the tester prunes Docker images/build cache and requests immediate job/preview cleanup from the dispatcher; tester project and preview mounts are removed.
 - At 95%, claims pause and resume below 90%. The drill tmpfs still produces findings but cannot trigger city disk actions.
 - Needs you is shared by the City and Security pages and covers worker login failures, all real workers unavailable with ready jobs, three relevant planner review failures, and two failed patch/self-deploy runs. Web Push is not implemented here; `notify_needs_you` is the TODO hook for #147.
 - Full suite after the corrections: 511 passed, 2 failed, 102 skipped. Failures are the existing clean-copy Git push assertion and missing `ssh-keygen`; the changed watchdog tests pass.
-- No live VM deployment or disk/service drill was run in this environment.
+- No live VM deployment or disk/service drill was run in this environment; the two corrections are committed in `a8a2963` and `06799d1`.
 - Admin decision (2026-12-13): restart only after two consecutive unhealthy checks, except the planner may wait for a third check when its admin session is active; a post-restart failure becomes a red incident and stops automatic restarts.
 
 ## Test setup
