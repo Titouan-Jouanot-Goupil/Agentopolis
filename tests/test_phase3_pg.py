@@ -137,8 +137,8 @@ def test_worker_capabilities_history_save_apply_and_access(web):
     finished("handoff split", "split", 1, "handoff")
     finished("idea", "accepted", 1, "changes", kind="idea")
     finished("drill", "accepted", 1, "changes", worker_id=drill["id"])
-    waiting_id = c.portal.call(c.records.job_create, project_id, "needs hard", "needs hard",
-                               capability="hard")
+    waiting_id = c.portal.call(partial(c.records.job_create, project_id, "needs hard", "needs hard",
+                                       capability="hard"))
 
     page = c.get("/city/workers/capabilities")
     assert page.status_code == 200 and "Worker capabilities" in page.text
