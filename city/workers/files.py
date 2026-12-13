@@ -80,6 +80,8 @@ class WorkerFile:
     adapter: str = ""
     image: str = ""
     capabilities: list[str] = field(default_factory=list)
+    rank: int = 50
+    save_for: list[str] = field(default_factory=list)
     max_running: int = 1
     enabled: bool = False
     cost_class: str = "paid"
@@ -116,6 +118,8 @@ class WorkerFile:
             "cost": {"class": self.cost_class, "note": self.cost_note,
                      "i_accept_charges": self.i_accept_charges, "monthly_cap_eur": self.monthly_cap_eur},
             "enabled": self.enabled,
+            "rank": self.rank,
+            "save_for": self.save_for,
             "errors": self.errors,
         }
 
@@ -206,6 +210,17 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         wf.capabilities = [c for c in wf.capabilities if c != "drill"]
     if wf.adapter == "drill" and wf.cost_class != "free":
         err("a drill worker costs nothing: [cost] class must be free")
+
+    rank = data.get("rank", 50)
+    if not isinstance(rank, int) or isinstance(rank, bool) or not 1 <= rank <= 100:
+        err("rank must be a whole number from 1 to 100")
+    else:
+        wf.rank = rank
+    save_for = data.get("save_for", [])
+    if not isinstance(save_for, list) or any(not isinstance(c, str) or c not in wf.capabilities for c in save_for):
+        err("save_for must be a list of capabilities in capabilities")
+        save_for = [c for c in save_for if isinstance(c, str) and c in wf.capabilities] if isinstance(save_for, list) else []
+    wf.save_for = list(dict.fromkeys(save_for))
 
     mr = data.get("max_running", 1)
     if not isinstance(mr, int) or isinstance(mr, bool) or not 0 <= mr <= 8:
@@ -356,6 +371,8 @@ def render_worker_file(v: dict) -> str:
         f"name         = {toml_str(v.get('name', ''))}",
         f"adapter      = {toml_str(v.get('adapter', ''))}",
         f"capabilities = [{caps}]",
+        f"rank         = {int(v.get('rank', 50))}",
+        f"save_for     = [{', '.join(toml_str(c) for c in v.get('save_for', []))}]",
         f"max_running  = {int(v.get('max_running', 1))}",
         f"enabled      = {'true' if v.get('enabled') else 'false'}",
     ]

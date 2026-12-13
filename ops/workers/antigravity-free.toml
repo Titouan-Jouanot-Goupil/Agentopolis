@@ -7,6 +7,10 @@
 name         = "Antigravity (free Google)"
 adapter      = "antigravity"
 capabilities = ["code", "research"]
+# Optional: rank from 1 to 100; higher ranks are stronger (default 50).
+# rank = 50
+# Optional: reserve capabilities listed above (empty by default).
+# save_for = []
 max_running  = 1                   # one job at a time shares one login safely
 enabled      = false               # enable it after Log in and Test
 network      = "egress"            # reaches Google's servers

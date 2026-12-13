@@ -35,13 +35,15 @@ RECOMMENDATION_LABELS = {
 }
 
 PREFILL_FIELDS = frozenset({"slug", "name", "adapter", "capabilities", "max_running", "enabled", "cost_class",
-                            "cost_note", "i_accept_charges", "monthly_cap_eur", "model_name", "model_endpoint",
+                            "save_for", "rank", "cost_note", "i_accept_charges", "monthly_cap_eur",
+                            "model_name", "model_endpoint",
                             "model_edit_format", "network", "job_minutes", "codex_sandbox"})
 
 RESERVED = {"new", "cards", "preview"}        # /workers/<these> are pages, not workers
 
 DEFAULTS = {
-    "slug": "", "name": "", "adapter": "aider", "capabilities": ["cheap", "code"], "max_running": 1,
+    "slug": "", "name": "", "adapter": "aider", "capabilities": ["cheap", "code"], "rank": 50, "save_for": [],
+    "max_running": 1,
     "enabled": False, "cost_class": "free", "cost_note": "", "i_accept_charges": False, "monthly_cap_eur": None,
     "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434", "model_edit_format": "whole",
     "network": "", "job_minutes": 45, "codex_sandbox": "container",
@@ -92,13 +94,15 @@ def new_worker_values(params) -> dict:
         v[key] = values if key == "capabilities" else values[-1]
     v["capabilities"] = [c for c in (v["capabilities"] if isinstance(v["capabilities"], list)
                                       else str(v["capabilities"]).split(",")) if c in CAPABILITIES]
+    v["save_for"] = [c for c in (v["save_for"] if isinstance(v["save_for"], list)
+                                  else str(v["save_for"]).split(",")) if c in CAPABILITIES]
     if v["adapter"] not in ADAPTER_SPECS:
         v["adapter"] = DEFAULTS["adapter"]
     if v["cost_class"] not in COST_CLASSES:
         v["cost_class"] = DEFAULTS["cost_class"]
     if v["network"] not in NETWORKS + ("",):
         v["network"] = DEFAULTS["network"]
-    for key in ("max_running", "job_minutes"):
+    for key in ("rank", "max_running", "job_minutes"):
         try:
             v[key] = int(v[key])
         except (TypeError, ValueError):
@@ -127,6 +131,7 @@ def values_from_form(form) -> tuple[dict, list[str]]:
     v["name"] = " ".join(str(form.get("name", "")).split())[:80]
     v["adapter"] = str(form.get("adapter", ""))
     v["capabilities"] = [c for c in form.getlist("capabilities") if c in CAPABILITIES]
+    v["save_for"] = form.getlist("save_for")
     v["enabled"] = form.get("enabled") == "yes"
     v["cost_class"] = str(form.get("cost_class", ""))
     v["cost_note"] = " ".join(str(form.get("cost_note", "")).split())[:200]
@@ -135,7 +140,8 @@ def values_from_form(form) -> tuple[dict, list[str]]:
         v[key] = str(form.get(key, "")).strip()[:200]
     v["network"] = str(form.get("network", ""))
     v["codex_sandbox"] = str(form.get("codex_sandbox", "container"))
-    for key, low, high, label in (("max_running", 0, 8, "Jobs at once"), ("job_minutes", 1, 1440, "Time limit")):
+    for key, low, high, label in (("rank", 1, 100, "Rank"), ("max_running", 0, 8, "Jobs at once"),
+                                  ("job_minutes", 1, 1440, "Time limit")):
         raw = str(form.get(key, "")).strip()
         try:
             v[key] = int(raw)
