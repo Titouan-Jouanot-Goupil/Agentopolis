@@ -1,4 +1,7 @@
 import asyncio
+import json
+import sys
+from types import SimpleNamespace
 
 from city import notify_push
 
@@ -26,16 +29,25 @@ def test_push_all_sends_drops_expired_and_swallows(monkeypatch):
     records = Records()
     sent = []
 
-    def fake_send(sub, payload, key):
-        sent.append(sub["endpoint"])
-        if sub["endpoint"] == "1":
+    def fake_webpush(*, subscription_info, data, vapid_private_key, vapid_claims, timeout):
+        assert subscription_info == {
+            "endpoint": str(len(sent)),
+            "keys": {"p256dh": "p", "auth": "a"},
+        }
+        assert json.loads(data) == {"title": "title", "body": "body", "url": "/city/security"}
+        assert vapid_private_key == records.state["webpush_vapid"]["private"]
+        assert vapid_claims == {"sub": "mailto:admin@localhost"}
+        assert timeout == 10
+        endpoint = subscription_info["endpoint"]
+        sent.append(endpoint)
+        if endpoint == "1":
             class Expired(Exception):
                 response = type("Response", (), {"status_code": 410})()
             raise Expired()
-        if sub["endpoint"] == "2":
+        if endpoint == "2":
             raise RuntimeError("network down")
 
-    monkeypatch.setattr(notify_push, "_send", fake_send)
+    monkeypatch.setitem(sys.modules, "pywebpush", SimpleNamespace(webpush=fake_webpush))
     asyncio.run(notify_push.push_all(records, "title", "body", "/city/security"))
     assert sent == ["0", "1", "2"]
     assert records.deleted == ["1"]
@@ -82,3 +94,21 @@ def test_quota_recovery_survives_push_failure(monkeypatch):
     worker = {"id": 4, "slug": "worker-a", "config": {"quota": {}, "limits": {}}}
     asyncio.run(dispatcher.quota_hit(8, worker, {}, "", None))
     assert records.slept and records.handed_off
+
+
+def test_patch_incident_sends_security_notification(monkeypatch):
+    from city.security import patch
+
+    requested = []
+    sent = []
+    monkeypatch.setattr(patch.report, "request", lambda *args: requested.append(args))
+
+    async def fake_push(records, title, body, url):
+        sent.append((title, body, url))
+
+    monkeypatch.setattr(notify_push, "push_all", fake_push)
+    run = patch.PatchRun.__new__(patch.PatchRun)
+    run.records = object()
+    asyncio.run(run.incident("Patch failed"))
+    assert requested == [("incident", "Patch failed", None)]
+    assert sent == [("Security alert", "A patch run failed; see the Security page", "/city/security")]

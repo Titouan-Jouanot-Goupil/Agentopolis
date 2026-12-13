@@ -32,8 +32,12 @@ async def vapid_keys(records) -> dict[str, str]:
 def _send(subscription: dict, payload: str, private_key: str) -> None:
     from pywebpush import webpush
 
-    webpush(subscription_info=subscription, data=payload, vapid_private_key=private_key,
-            vapid_claims={"sub": "mailto:admin@localhost"})
+    subscription_info = {
+        "endpoint": subscription["endpoint"],
+        "keys": {"p256dh": subscription["p256dh"], "auth": subscription["auth"]},
+    }
+    webpush(subscription_info=subscription_info, data=payload, vapid_private_key=private_key,
+            vapid_claims={"sub": "mailto:admin@localhost"}, timeout=10)
 
 
 async def push_all(records, title: str, body: str, url: str) -> None:

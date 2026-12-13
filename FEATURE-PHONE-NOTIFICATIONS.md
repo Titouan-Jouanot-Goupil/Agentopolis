@@ -8,10 +8,12 @@ GitHub issue: #60. Version: 0.9.38 (unchanged).
 - Support Android and iPhone; on iPhone, the app must be added to the Home Screen and run iOS 16.4 or later.
 
 ## Current state
-- Implemented in commits `f30577e`, `3c420d8`, `dd439a0`, `d112f12` and `5ec7a1e`; final route assertions, status row and feature log are in `031ec7d`.
-- The city build installs `pywebpush`; no version bump or live deployment has been made.
+- Web Push routes, Security page controls, subscription storage, the service-worker handlers, quota/settings alerts and patch-incident alerts are implemented.
+- `pywebpush` is a city dependency; the build installs it. Version remains 0.9.38. No live deployment has been made.
 - Admin decision, 2026-12-13: notifications are wanted for "security alert, quota hit" only.
-- `tests/test_notify_push.py` and `tests/test_docs.py`: 8 passed. Full suite: 494 passed, 103 skipped, 1 failed because the runner lacks `ssh-keygen`.
+- Corrected the `pywebpush` subscription shape and set its request timeout to 10 seconds.
+- The repository's local `main` is already merged and contains migrations only through `015_worker_quota_reset.sql`; `016_issue_comments.sql` is not present in the available main branch. Keep this feature migration numbered 016 unless that migration is supplied.
+- `tests/test_notify_push.py`: 3 passed. Full suite: `1 failed, 495 passed, 103 skipped in 70.23s`; the sole failure is `tests/test_phase8.py::test_github_block_queues_reports_until_it_is_lifted`, because `ssh-keygen` is unavailable.
 - The PostgreSQL route test is skipped when no database is available. A live phone push has not been exercised.
 - Next: exercise delivery on a deployed city with a phone; that live check is unavailable in this repository session.
 
@@ -25,11 +27,12 @@ GitHub issue: #60. Version: 0.9.38 (unchanged).
 
 ## What works
 - Admin-only Security page controls enable, disable and send a test push.
-- Quota and security alert paths call the best-effort sender; expired endpoints are removed.
+- Quota hits, sensitive settings changes and failed patch runs call the best-effort sender; expired endpoints are removed.
+- `_send` transforms database rows into the Web Push `endpoint`/`keys` object and limits each send to 10 seconds.
 
 ## What didn't work
 - The full suite's `tests/test_phase8.py::test_github_block_queues_reports_until_it_is_lifted` cannot generate its test SSH key because `ssh-keygen` is not installed in this runner.
-- The runner injects `safe.bareRepository=explicit`, which blocks a temporary bare repository used by another test; removing the injected Git config for the suite resolves that unrelated test failure.
+- The requested migration renumber to 017 cannot be applied safely in this checkout: the merged local `main` (and the current public default branch) has no `016_issue_comments.sql` to preserve as migration 016.
 
 ## Untested ideas
 - A live push to a phone has not been exercised in this repository session.
