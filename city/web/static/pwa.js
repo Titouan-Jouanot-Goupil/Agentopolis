@@ -3,17 +3,52 @@ if ('serviceWorker' in navigator) {
 }
 
 let installPrompt;
+const installButtons = document.querySelectorAll('[data-install-app]');
+const installSteps = document.querySelector('#install-steps');
+const standaloneMedia = window.matchMedia('(display-mode: standalone)');
+
+function isInstalled() {
+  return standaloneMedia.matches || navigator.standalone === true;
+}
+
+function installInstructions() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    return 'ios-safari';
+  }
+  if (/Android/i.test(ua) && /Firefox/i.test(ua)) return 'android-firefox';
+  if (/Android/i.test(ua)) return 'android-chrome';
+  return 'desktop';
+}
+
+if (installSteps) {
+  const instructions = installInstructions();
+  installSteps.querySelectorAll('[data-install-steps]').forEach(step => {
+    step.hidden = step.dataset.installSteps !== instructions;
+  });
+}
+
+installButtons.forEach(button => { button.hidden = isInstalled(); });
+
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
-  const button = document.querySelector('[data-install-app]');
-  if (button) button.hidden = false;
+  installButtons.forEach(button => { button.hidden = isInstalled(); });
 });
+
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  installButtons.forEach(button => { button.hidden = true; });
+});
+
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-install-app]');
-  if (!button || !installPrompt) return;
-  installPrompt.prompt();
-  await installPrompt.userChoice;
-  installPrompt = null;
-  button.hidden = true;
+  if (!button) return;
+  event.preventDefault();
+  if (installPrompt) {
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    return;
+  }
+  if (installSteps) installSteps.showPopover();
 });

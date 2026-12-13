@@ -25,4 +25,31 @@ def test_login_links_manifest(client):
     response = client.get("/city/")
     assert response.status_code == 200
     assert '<link rel="manifest" href="/city/static/manifest.webmanifest">' in response.text
+    assert '<button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>' in response.text
+    assert 'id="install-steps" class="help-pop" popover role="dialog"' in response.text
+    assert "tap the Share button, then tap 'Add to Home Screen'" in response.text
+    assert "Open the menu (three dots), then choose 'Install' or 'Add to Home screen'." in response.text
+    assert "Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'." in response.text
+    assert "Select the install icon in the address bar." in response.text
+
+
+def test_install_button_is_in_signed_in_navigation(client, store):
+    from .test_web import add_admin, login
+
+    add_admin(store)
+    assert login(client).status_code == 303
+    response = client.get("/city/")
+    assert '<button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>' in response.text
+    assert '<nav aria-label="Main">' in response.text
+    assert '<footer class="install-app-mobile">' in response.text
+
+
+def test_install_button_hides_when_installed_and_keeps_prompt_until_appinstalled():
+    source = (STATIC / "pwa.js").read_text()
+    assert "window.matchMedia('(display-mode: standalone)')" in source
+    assert "navigator.standalone === true" in source
+    assert "window.addEventListener('appinstalled'" in source
+    click_handler = source.split("document.addEventListener('click'", 1)[1]
+    assert "await installPrompt.userChoice;" in click_handler
+    assert "installPrompt = null" not in click_handler
 

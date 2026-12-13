@@ -56,7 +56,7 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 
 ### Phone app
 
-The city website is an installable free web app on Android and iPhone. Open the same city address in your phone browser; on Android choose **Install app**, or in iPhone Safari choose **Share → Add to Home Screen**. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message.
+The city website is an installable free web app on Android and iPhone. Use **Install app** in the signed-in navigation or on the sign-in page at any time. Android Chrome, Edge and Samsung browsers use their install prompt when available; otherwise the button shows browser-specific steps. The button is hidden when the site is already running as an installed app. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
