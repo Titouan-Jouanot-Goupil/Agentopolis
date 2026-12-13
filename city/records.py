@@ -124,10 +124,12 @@ class Records:
         await self._exec("UPDATE projects SET allow_pull_requests = %s, updated_at = now() WHERE id = %s",
                          (allowed, project_id))
 
-    async def project_set_ideas(self, project_id: int, enabled: bool, time: str, focus: str) -> None:
+    async def project_set_ideas(self, project_id: int, enabled: bool, time: str, focus: str,
+                                topics: list[str], ideas_per_day: int) -> None:
         await self._exec(
-            "UPDATE projects SET ideas_enabled = %s, ideas_time = %s, ideas_focus = %s, updated_at = now()"
-            " WHERE id = %s", (enabled, time, focus, project_id))
+            "UPDATE projects SET ideas_enabled = %s, ideas_time = %s, ideas_focus = %s, ideas_topics = %s,"
+            " ideas_per_day = %s, updated_at = now() WHERE id = %s",
+            (enabled, time, focus, topics, ideas_per_day, project_id))
 
     async def credential_users(self) -> dict[str, list[str]]:
         """{credential name: [project names]}"""
@@ -266,12 +268,19 @@ class Records:
         await self.notify("job")
         return row["id"]
 
-    async def idea_context(self, project_id: int) -> tuple[list[str], list[str]]:
+    async def idea_context(self, project_id: int, topic: str | None = None) -> tuple[list[str], list[str]]:
         """Titles used to avoid repeating the project's recent and still-open work."""
         previous = await self._all(
             "SELECT title FROM jobs WHERE project_id = %s AND kind = 'idea' ORDER BY created_at DESC LIMIT 30",
             (project_id,),
         )
+        if topic is not None:
+            same_topic = await self._all(
+                "SELECT title FROM jobs WHERE project_id = %s AND kind = 'idea' "
+                "AND strpos(goal, %s) > 0 ORDER BY created_at DESC",
+                (project_id, f"on this topic: {topic}."),
+            )
+            previous = list({row["title"]: row for row in [*previous, *same_topic]}.values())
         opened = await self._all(
             "SELECT title FROM jobs WHERE project_id = %s AND status IN ('ready', 'retry', 'claimed', 'in_review', 'waiting_input')"
             " ORDER BY created_at DESC",
@@ -279,22 +288,36 @@ class Records:
         )
         return [r["title"] for r in previous], [r["title"] for r in opened]
 
-    async def idea_exists_today(self, project_id: int, day_start: datetime, day_end: datetime) -> bool:
-        return bool(await self._one(
-            "SELECT 1 AS found FROM jobs WHERE project_id = %s AND kind = 'idea' AND created_at >= %s AND created_at < %s LIMIT 1",
+    async def idea_count_today(self, project_id: int, day_start: datetime, day_end: datetime) -> int:
+        row = await self._one(
+            "SELECT count(*) AS count FROM jobs WHERE project_id = %s AND kind = 'idea' AND created_at >= %s AND created_at < %s",
             (project_id, day_start, day_end),
-        ))
+        )
+        return row["count"]
 
-    async def idea_create_once(self, project_id: int, job: dict, day_start: datetime, day_end: datetime) -> int | None:
-        """Create at most one idea for the project in this UTC day."""
+    async def idea_create_once(self, project_id: int, jobs: list[dict], day_start: datetime, day_end: datetime,
+                               rotate_topics: bool = False) -> int | None:
+        """Create one daily idea under the per-project count and topic-rotation lock."""
+        if not jobs:
+            raise ValueError("at least one idea job is required")
         async with self.pool.connection() as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(%s)", (project_id,))
             cur = await conn.execute(
-                "SELECT 1 FROM jobs WHERE project_id = %s AND kind = 'idea' AND created_at >= %s AND created_at < %s LIMIT 1",
+                "SELECT ideas_next_topic, ideas_per_day FROM projects WHERE id = %s FOR UPDATE",
+                (project_id,),
+            )
+            project = await cur.fetchone()
+            if project is None:
+                return None
+            cur = await conn.execute(
+                "SELECT count(*) AS count FROM jobs WHERE project_id = %s AND kind = 'idea' "
+                "AND created_at >= %s AND created_at < %s",
                 (project_id, day_start, day_end),
             )
-            if await cur.fetchone():
+            if (await cur.fetchone())["count"] >= project["ideas_per_day"]:
                 return None
+            job_index = project["ideas_next_topic"] % len(jobs) if rotate_topics else 0
+            job = jobs[job_index]
             cur = await conn.execute(
                 "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, kind)"
                 " VALUES (%s, %s, %s, %s, %s, %s, '{}', 'idea') RETURNING id",
@@ -303,6 +326,11 @@ class Records:
             )
             job_id = (await cur.fetchone())["id"]
             await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', '{}'::jsonb)", (job_id,))
+            if rotate_topics:
+                await conn.execute(
+                    "UPDATE projects SET ideas_next_topic = %s, updated_at = now() WHERE id = %s",
+                    ((job_index + 1) % len(jobs), project_id),
+                )
         await self.notify("job")
         return job_id
 
