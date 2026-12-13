@@ -45,6 +45,10 @@ docker compose exec web city admin create <your-name> --generate
 
 Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account. Open the Planner page and sign in to Claude Code with your Pro account; keep "extra usage" off in claude.ai so nothing is billed beyond Pro.
 
+### Phone app
+
+The city website is an installable free web app on Android and iPhone. Open the same city address in your phone browser; on Android choose **Install app**, or in iPhone Safari choose **Share → Add to Home Screen**. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message.
+
 To update the city later, as city: `git pull && ./ops/make-secrets.sh && docker compose build && docker compose --profile workers build && docker compose up -d`. Worker images carry their own copy of the adapters: a worker whose image is older than the city takes no job until it is rebuilt.
 
 ### Dev

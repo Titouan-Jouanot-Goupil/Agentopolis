@@ -104,6 +104,15 @@ class Compose:
         return data
 
 
+async def changed_between(repo: Path, old: str, new: str, *paths: str) -> bool:
+    """True when `git diff` between two commits touches any of `paths`."""
+    cmd = ["git", "-C", str(repo), "diff", "--name-only", old, new]
+    if paths:
+        cmd += ["--", *paths]
+    code, out = await run(cmd, timeout=30)
+    return code == 0 and bool(out.strip())
+
+
 async def clean_clone(log=None) -> tuple[Path, str]:
     """A fresh clone of /srv/city/app's HEAD in /srv/city/security/build/src, with
     the repo's git-ignored .env next to it. Returns (path, commit)."""

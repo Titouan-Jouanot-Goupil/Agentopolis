@@ -567,8 +567,13 @@ def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, mon
             w = await records.worker_by_slug("local")
             assert w["status"] == "error" and "other adapter code than the city" in w["last_error"]
             assert (await records.job_get(job_id))["status"] == "ready" and not d.jobs
+            # One forced patch task was filed for city-worker-aider and remembered in city_state
+            open_tasks = await records.stasks_open()
+            assert len(open_tasks) == 1 and open_tasks[0]["kind"] == "patch"
+            assert open_tasks[0]["options"] == {"force": True, "only": ["city-worker-aider"]}
             await d.start_jobs()
             assert docker.probes == 1                                       # one check per image build
+            assert len(await records.stasks_open()) == 1                    # no duplicate task
             # rebuilt from the city's tree: a new image id, the city's code
             docker.image, docker.code = "sha256:new", service.ADAPTER_CODE
             claimed = []
@@ -584,3 +589,49 @@ def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, mon
             await pool.close()
 
     asyncio.run(body())
+
+
+def test_stale_worker_rebuild_failure_shown_on_workers_page(city9):
+    c = city9
+    (c.tmp / "workers" / "local.toml").write_text(LOCAL)
+    from city.dispatcher import service
+
+    async def setup_stale():
+        d = Dispatcher(c.settings, c.records, None)
+        await d.sync_workers(True)
+        w = await c.records.worker_by_slug("local")
+        await c.records.worker_set_status(
+            w["id"], "error",
+            "image city-worker-aider:latest has other adapter code than the city (built before the last update): "
+            "docker compose --profile workers build",
+        )
+        rid = await c.records.patch_start("asked by dispatcher")
+        await c.records.patch_update(
+            rid, [{"image": "city-worker-aider", "reasons": ["forced"], "result": "rolled_back",
+                   "why": "check failed: /opt/aider/bin/aider --version; the running image stays"}],
+            "build log", "rolled_back",
+        )
+        tid = await c.records.stask_create("patch", "dispatcher", {"force": True, "only": ["city-worker-aider"]})
+        await c.records.stask_finish(tid, True)
+        await c.records.state_set("worker_image_rebuilds", {"images": {
+            "city-worker-aider": {"hash": service.ADAPTER_CODE, "task_id": tid, "status": "failed",
+                                  "error": "check failed: /opt/aider/bin/aider --version; the running image stays",
+                                  "run_id": rid},
+        }})
+        return rid
+
+    rid = c.call(setup_stale)
+    for path in ("/city/workers", "/city/workers/cards", "/city/workers/local", "/city/workers/local/live"):
+        body = c.get(path).text
+        assert "Automatic rebuild failed:" in body, path
+        assert "check failed: /opt/aider/bin/aider --version" in body, path
+        assert f"/city/security/runs/{rid}" in body, path
+
+    # Patch run page also renders cleanly when findings have no 'before' (first build via --image)
+    rid2 = c.call(c.records.patch_start, "asked by cli")
+    c.call(c.records.patch_update, rid2, [
+        {"image": "city-worker-codex", "services": [], "reasons": ["not built yet"],
+         "findings": {"after": {"CRITICAL": 0, "HIGH": 1}}, "result": "rolled_out"}
+    ], "built", "ok")
+    run_page = c.get(f"/city/security/runs/{rid2}")
+    assert run_page.status_code == 200 and "0, 1" in run_page.text
