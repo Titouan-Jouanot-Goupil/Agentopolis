@@ -5,6 +5,7 @@ import asyncio
 import html
 import os
 import re
+from functools import partial
 
 import pytest
 from fastapi.testclient import TestClient
@@ -122,7 +123,8 @@ def test_worker_capabilities_history_save_apply_and_access(web):
     c.portal.call(c.records.project_set_status, project_id, "active")
 
     def finished(title, status, attempts, outcome, *, kind="work", worker_id=worker["id"], capability="code"):
-        job_id = c.portal.call(c.records.job_create, project_id, title, title, capability=capability, kind=kind)
+        job_id = c.portal.call(partial(c.records.job_create, project_id, title, title,
+                                       capability=capability, kind=kind))
         c.portal.call(c.records._exec,
                       "UPDATE jobs SET status = %s, worker_id = %s, attempts = %s, finished_at = now(),"
                       " report = %s::jsonb WHERE id = %s",

@@ -270,6 +270,11 @@ services:
     build: {context: ., dockerfile: images/worker-antigravity/Dockerfile}
     image: city-worker-antigravity:latest
 
+  worker-copilot:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-copilot/Dockerfile}
+    image: city-worker-copilot:latest
+
   # Preview builds (Node.js): the dispatcher starts one container per build.
   preview:
     profiles: [workers]

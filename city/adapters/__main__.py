@@ -37,13 +37,16 @@ PAID_KEYS = {
     "claude": ("ANTHROPIC_API_KEY",),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"),
     "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI"),
+    # A personal access token or a custom model provider (bring your own key) could bill.
+    "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL",
+                "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN"),
 }
 
 
 def adapters() -> dict:
-    from city.adapters import aider, antigravity, codex, drill
+    from city.adapters import aider, antigravity, codex, copilot, drill
 
-    return {"aider": aider, "antigravity": antigravity, "codex": codex, "drill": drill}
+    return {"aider": aider, "antigravity": antigravity, "codex": codex, "copilot": copilot, "drill": drill}
 
 
 def paid_key_set(name: str) -> str | None:

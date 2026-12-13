@@ -25,6 +25,7 @@ TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-ollama": [["ollama", "--version"]],
     "city-worker-aider": [["/opt/aider/bin/aider", "--version"], ["python3", "-c", "import city.adapters.aider"]],
     "city-worker-codex": [["codex", "--version"], ["python3", "-c", "import city.adapters.codex"]],
+    "city-worker-copilot": [["copilot", "--version"], ["python3", "-c", "import city.adapters.copilot"]],
     "city-worker-antigravity": [["antigravity", "--version"], ["python3", "-c", "import city.adapters.antigravity"]],
     "city-security": [["trivy", "--version"], ["docker", "--version"], ["docker", "compose", "version"],
                       ["docker", "buildx", "version"], ["city-security", "--help"], ["city-tester", "--help"]],

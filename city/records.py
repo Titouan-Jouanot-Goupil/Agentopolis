@@ -297,8 +297,9 @@ class Records:
                 return None
             cur = await conn.execute(
                 "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, kind)"
-                " VALUES (%s, %s, %s, %s, %s, 'cheap', '{}', 'idea') RETURNING id",
-                (project_id, job["title"], job["goal"], job["context"], job["done_criteria"]),
+                " VALUES (%s, %s, %s, %s, %s, %s, '{}', 'idea') RETURNING id",
+                (project_id, job["title"], job["goal"], job["context"], job["done_criteria"],
+                 job.get("capability") or "research"),
             )
             job_id = (await cur.fetchone())["id"]
             await conn.execute("INSERT INTO events (job_id, kind, payload) VALUES (%s, 'created', '{}'::jsonb)", (job_id,))
@@ -1068,6 +1069,8 @@ class Records:
                     " title = EXCLUDED.title, body = EXCLUDED.body, author = EXCLUDED.author, url = EXCLUDED.url,"
                     " owner_comments = CASE WHEN github_issues.updated_at IS DISTINCT FROM EXCLUDED.updated_at"
                     " THEN COALESCE(EXCLUDED.owner_comments, '[]'::jsonb) ELSE github_issues.owner_comments END,"
+                    " handled_updated_at = CASE WHEN github_issues.state = 'open' AND EXCLUDED.state = 'closed'"
+                    " THEN EXCLUDED.updated_at ELSE github_issues.handled_updated_at END,"
                     " updated_at = EXCLUDED.updated_at, state = EXCLUDED.state, seen_at = now()",
                     (repo, int(i["number"]), i["title"], i["body"], i["author"], i["url"], i["updated_at"],
                      i.get("state", "open"),

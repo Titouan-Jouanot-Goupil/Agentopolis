@@ -21,9 +21,9 @@
   </form>
   <p class="small muted">The code works only for this sign-in, for a few minutes. This page says “Log in: done” by itself once you are through.</p>
 {% else %}
-  <p><strong>1.</strong> On any device, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> and sign in with the free ChatGPT account made for the city.</p>
+  <p><strong>1.</strong> On any device, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> and sign in with {{ "the GitHub account for the city" if signin.kind == "github" else "the free ChatGPT account made for the city" }}.</p>
   <p><strong>2.</strong> Enter this code: <code class="signin-code">{{ signin.code }}</code>{% if signin.expires %} <span class="muted">(expires in {{ signin.expires }})</span>{% endif %}</p>
-  <p class="small muted">Device code sign-in must be allowed in that account's security settings. This page says “Log in: done” by itself once you are through.</p>
+  <p class="small muted">{% if signin.kind != "github" %}Device code sign-in must be allowed in that account's security settings. {% endif %} This page says “Log in: done” by itself once you are through.</p>
 {% endif %}
 </div>
 {% if t.output %}<details><summary class="small muted">Full output</summary><pre class="log short">{{ t.output | plain }}</pre></details>{% endif %}

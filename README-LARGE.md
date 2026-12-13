@@ -39,6 +39,8 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
 | 9.30 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
 | 9.31 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
+| 9.51 | Fix: daily idea jobs keep the capability `research` (they were stored as `cheap`, so only the local 3B model took them) |  Built |
+| 9.51 | Copilot worker: the `copilot` adapter and `city-worker-copilot` image run the GitHub Copilot CLI (npm, pinned with a SHA-512 lockfile, unpacked at build time) signed in with a GitHub account on Copilot Free through the GitHub device code; tokens in the environment and custom model providers are refused | Built |
 | 9.42 | Fix: worker images start the adapters with `python -P`, so a job whose repo has its own `city/` package (the city's own repo) no longer replaces the image's adapter code ("unknown adapter 'antigravity'") |  Built |
 | 9.41 | Antigravity worker: the `antigravity` adapter and `city-worker-antigravity` image run the Google Antigravity CLI (pinned, SHA-256 checked) signed in with a free Google account; Log in shows the Google link and a box to paste the code back; a weekly quota stop reads its reset time from `antigravity usage` | Built |
 | 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
@@ -68,6 +70,7 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Optional Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
+| Worker CLI | GitHub Copilot CLI 1.0.121 (npm `@github/copilot`, SHA-512 lockfile, in `city-worker-copilot`) | Coding with a GitHub Copilot Free login |
 | Worker CLI | Antigravity CLI 1.5.28 (the official static binary, SHA-256 from GitHub's release digest, in `city-worker-antigravity`) | Coding with a free Google login |
 | Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, gcc and make, in `city-worker-codex`) | Coding with a free ChatGPT login |
 | Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), the Docker CLI with Compose and Buildx (the security image's pins), ssh, git, gcc and make, in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
@@ -121,6 +124,7 @@ images/
   ollama/Dockerfile     CPU-only Ollama, non-root
   worker-aider/Dockerfile   Aider, Node.js + the adapter (build context: the repo root)
   worker-codex/Dockerfile   the Codex CLI and its code-mode host (fetch_codex.py checks each SHA-256), Node.js + the adapter
+  worker-copilot/Dockerfile  the GitHub Copilot CLI (package.json + package-lock.json: npm ci checks each SHA-512), unpacked into the image, Node.js + the adapter
   worker-antigravity/Dockerfile  the Google Antigravity CLI (fetch_antigravity.py checks the SHA-256 GitHub publishes), Node.js + the adapter
   planner/                  Dockerfile (Claude Code, ttyd, the Docker CLI with Compose and Buildx, ssh), fetch.py (SHA-256 check),
                             Claude Code's managed-settings.json, managed-mcp.json and CLAUDE.md (the planner's rules), tmux.conf
@@ -202,7 +206,7 @@ systemctl --user restart docker        # once: applies the socket group (see bel
 #   add the printed public key to the private repo: Settings, Deploy keys, Allow write access
 ./ops/status.py test
 ./ops/status.py install-user-units     # answers the security service's report requests (a systemd user unit, no root)
-docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex, city-worker-antigravity) and city-preview
+docker compose --profile workers build # worker images (city-worker-aider, city-worker-codex, city-worker-antigravity, city-worker-copilot) and city-preview
 docker compose --profile scanners build   # the tester's scanners (testssl.sh, ZAP, Nuclei: about 6 GB)
 docker compose up -d --build
 docker compose ps                      # db, web, dispatcher, planner, security, tester: running (healthy)
@@ -477,7 +481,7 @@ The `security` service (`city-security run`, image `city-security`) keeps the VM
 
 **Every night** at `security_nightly_utc` (03:30 UTC):
 
-1. **Scan.** Trivy updates its database, then scans the VM and each image `compose.yaml` builds (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-preview`, `city-security` and the three scanner images). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
+1. **Scan.** Trivy updates its database, then scans the VM and each image `compose.yaml` builds (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-worker-copilot`, `city-preview`, `city-security` and the three scanner images). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
    - **open**: a rebuild can fix it;
    - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
    - **waits for pip**: a library bundled in pip;
@@ -657,7 +661,7 @@ A worker is one TOML file in `/srv/city/workers/`. The **Workers** page (`/city/
 ```toml
 # /srv/city/workers/local-model.toml
 name         = "Local model (Qwen2.5-Coder 3B)"
-adapter      = "aider"             # aider | codex | antigravity (claude and command: later phases)
+adapter      = "aider"             # aider | codex | antigravity | copilot (claude and command: later phases)
 capabilities = ["cheap", "code"]
 max_running  = 1
 enabled      = true
@@ -686,6 +690,7 @@ The time in a quota error always wins; `daily` suits providers with a daily quot
 - **Test:** the dispatcher starts the worker's image once, with no project folder. It checks the CLI starts, the login, the model and the quota. Aider workers are asked "What is 17 + 25?". Codex workers must read a random code from a file with a shell command, with the worker's own sandbox setting, as a job would: a plain question passed even when every command failed (for example without `codex-code-mode-host` in the image). The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
 - **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
 - **Log in** (Antigravity): a one-off container runs `antigravity login --no-browser` with the worker's own volume on `/login` as the CLI's home; the CLI keeps its Google token in a plain file there (`~/.gemini/antigravity-cli/antigravity-oauth-token`, no keyring). The page shows a link to the Google sign-in page and a box: sign in with the free Google account made for the city, then paste the authorization code Google shows (or the whole address it sends you to) and press **Send the code**. The dispatcher writes it into the running login container (`/tmp/signin-code`), where the adapter types it into the CLI. The code works for a few minutes and only for that sign-in. The Antigravity CLI needs a CPU with PCLMUL and AVX2: on a VM, set the CPU type to `host`. Its free plan has a weekly limit; after a failed run the adapter runs `antigravity usage` and, at 0% left, puts the worker to sleep until the reset time it shows. Example file: `ops/workers/antigravity-free.toml`.
+- **Log in** (Copilot): a one-off container runs `copilot login --device-code` with the worker's own volume on `/login` as `COPILOT_HOME`; the city writes `settings.json` there with `storeTokenPlaintext = true`, so the OAuth token is kept in `config.json` (no keyring). The page shows https://github.com/login/device and the one-time code. Use a GitHub account on Copilot Free with no payment method (or a Copilot budget of $0): Copilot bills per use since June 2026. The adapter refuses `GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and `COPILOT_PROVIDER_*` (a token or a custom provider could bill), turns auto-update off, and checks the saved login itself, because the CLI exits 0 when signed out. Token counts come from `--usage-output-file`. The Free plan's allowance is not published: a quota stop is read from the CLI's words, then the worker backs off. Example file: `ops/workers/copilot-free.toml`.
 - **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running gets a STOP file, finishes its current step and hands off (see Handoffs).
 - **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it.
 - **Capabilities:** the **Capabilities** tab (`/city/workers/capabilities`) has one row per configured non-drill worker and columns for `code`, `research`, `long_context`, `hard` and `cheap`. Each cell shows the saved checkbox state, counts for runs, accepted jobs, first-try acceptances, jobs with more than one attempt, failures and average attempts, the median run time, and a recommendation badge. Each capability header shows the median across workers. Times use per-attempt event durations from `started` to `report` or `failed` when available, otherwise the job's `started_at` to `finished_at`; minutes are rounded to one decimal. Attempts under 10 seconds and quota, handoff and unreachable stops are excluded. The table scrolls horizontally on narrow screens.
@@ -798,6 +803,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_dispatcher.py`: files shared with jobs never follow symlinks; a whole run (empty project, claim, workspace, container, report, collect, retry, restart, delete) against PostgreSQL, with a fake Docker that runs the real git tasks and adapter.
 - `test_phase2_pg.py`: the claim (order, dependencies, paused projects, `SKIP LOCKED` under concurrent claims, expired leases) and the Projects and Jobs pages (session, CSRF, allowlist, clone, jobs, cancel, retry, delete).
 - `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
+- `test_adapter_copilot.py`: the copilot adapter with a fake Copilot CLI (not-signed-in check, job, token counts from the usage file, quota, refused tokens), the GitHub device sign-in box and the example worker file.
 - `test_adapter_antigravity.py`: the antigravity adapter with a fake Antigravity CLI (job report and token count, weekly quota read from `antigravity usage`, API keys refused, test mode, sign-in with a pasted code), the Workers page's Google sign-in box and the example worker file.
 - `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option), and the test mode (Codex must run a command; a missing code-mode host is named) with a fake Ollama server and a fake Aider.
 - `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
