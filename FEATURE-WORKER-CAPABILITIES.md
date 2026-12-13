@@ -7,10 +7,8 @@ Maintain the admin-only `/city/workers/capabilities` page with per-worker capabi
 
 ## Current state
 - Speed data, recommendations, page display, docs and tests are implemented. The full suite reports 507 passed,
-  105 skipped and 2 pre-existing failures in unrelated git/ssh tests. Version remains 0.9.39. This work is not
-  deployed or pushed.
-- The full suite reports 497 passed, 103 skipped and 2 unrelated failures; PostgreSQL history integration is among
-  the skipped tests because no test DSN is configured.
+  105 skipped and 2 pre-existing failures in unrelated git/ssh tests; PostgreSQL-backed tests skip without a test
+  DSN. Version remains 0.9.39. This work is not deployed or pushed. Speed extension commit: `b25afda`.
 - Admin decisions: 2026-12-13, capabilities are never changed automatically; the admin must press Save after applying recommendations.
 
 ## Test setup
