@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from city.security.compose import run as run_cmd
-from city.tester.run import SERVICES, TestRun, services_state
+from city.tester.run import SERVICES, TestRun, city_busy, services_state
 from city.dispatcher import cleanup as job_cleanup
 from city.dispatcher.previews import remove_preview
 
@@ -73,6 +73,8 @@ async def watchdog_disk(svc, run: TestRun, paths: dict[str, str] | None = None) 
             out[name] = round(used, 1)
         except OSError:
             continue
+        if name != "disk":
+            continue
         if used >= 85:
             if not state.get("cleaned"):
                 await disk_cleanup(svc, run)
@@ -80,16 +82,20 @@ async def watchdog_disk(svc, run: TestRun, paths: dict[str, str] | None = None) 
                 await records.state_set(DISK_KEY, state)
         if used >= 95:
             paused = await records.claims_paused()
-            if not paused or paused.get("reason") != "disk-full":
+            if not paused:
                 await records.claims_pause("disk-full", f"watchdog disk at {used:.0f}%")
                 run.find(f"disk-full:{path}", "critical", f"{name.capitalize()} disk is {used:.0f}% full",
                          "Job claims are paused. Free disk space below 90% to resume them automatically.")
+            elif paused.get("reason") != "disk-full":
+                run.log(f"{name} disk {used:.0f}%: job claims already paused by {paused.get('reason')}")
             state["paused"] = True
             await records.state_set(DISK_KEY, state)
         elif used < 90:
             paused = await records.claims_paused()
             if paused and paused.get("reason") == "disk-full":
                 await records.claims_resume()
+                state["paused"] = False
+                await records.state_set(DISK_KEY, state)
                 run.log(f"{name} disk {used:.0f}%: automatically resumed job claims")
             if state.get("cleaned") and used < 85:
                 state = {}
@@ -138,11 +144,11 @@ async def disk_cleanup(svc, run: TestRun) -> None:
         run.log(f"job/preview cleanup failed: {type(exc).__name__}: {exc}")
 
 
-async def planner_session_active(svc) -> bool:
+async def planner_session_active(settings) -> bool:
     """Use the planner's existing idle command; an exit 1 means an admin session is active."""
     try:
         code, _ = await run_cmd(["docker", "compose", "exec", "-T", "planner", "python", "-m",
-                                 "city.planner", "idle", str(svc.settings.planner_idle_minutes)],
+                                 "city.planner", "idle", str(settings.planner_idle_minutes)],
                                 timeout=30, cwd=Path(os.environ.get("CITY_APP", "/srv/city/app")))
         return code != 0
     except Exception:  # noqa: BLE001 - fail safe: keep the existing active-session protection
@@ -157,7 +163,8 @@ async def watchdog_services(svc, run: TestRun, state: dict[str, dict]) -> None:
         busy = await city_busy(records)
     except (AttributeError, TypeError):
         busy = None
-    planner_active = await planner_session_active(svc) if state.get("planner", {}).get("health") not in ("healthy", None) else False
+    planner_active = (await planner_session_active(svc.settings)
+                      if state.get("planner", {}).get("health") not in ("healthy", None) else False)
     for svc_name, info in sorted(state.items()):
         bad = info["status"] != "running" or info["health"] not in ("healthy", None, "starting")
         key = f"watchdog:service:{svc_name}"
@@ -168,7 +175,19 @@ async def watchdog_services(svc, run: TestRun, state: dict[str, dict]) -> None:
             if entry:
                 saved.pop(svc_name, None)
             continue
+        if entry.get("phase") == "restart_failed":
+            run.find(key, "critical", f"Service {svc_name} could not be restarted by the watchdog",
+                     entry.get("error") or "Open the failed restart task and fix the cause.")
+            entry["stopped"] = True
+            saved[svc_name] = entry
+            continue
+        if entry.get("phase") == "stopped":
+            run.find(key, "critical", f"Service {svc_name} stayed unhealthy after its watchdog restart",
+                     "Restart it again manually only after fixing the cause; automatic restarts are stopped.")
+            continue
         if entry.get("stopped"):
+            continue
+        if entry.get("phase") == "restart_requested":
             continue
         if entry.get("phase") == "post_restart":
             checks = int(entry.get("checks", 0)) + 1

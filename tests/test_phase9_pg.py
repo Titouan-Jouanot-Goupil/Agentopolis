@@ -271,7 +271,12 @@ def test_restart_tasks_are_run_by_the_dispatcher(pg_dsn, tmp_path):
             await asyncio.gather(*d.restarts)
             row = await records._one("SELECT status, error FROM security_tasks WHERE id = %s", (t2,))
             assert row["status"] == "failed" and "no container" in row["error"]
-            # the security service and the tester never take a restart
+            t_watchdog = await records.stask_create("restart", "watchdog", {"service": "web"})
+            assert await records.stask_claim(("restart",), exclude_requested_by=("watchdog",)) is None
+            claimed = await records.stask_claim(("restart",))
+            assert claimed["id"] == t_watchdog
+            await records.stask_finish(t_watchdog, True)
+            # The dispatcher may still take manual City-page restarts.
             await records.stask_create("restart", "alice", {"service": "ollama"})
             assert await records.stask_claim(("scan", "patch", "health", "drills")) is None
         finally:

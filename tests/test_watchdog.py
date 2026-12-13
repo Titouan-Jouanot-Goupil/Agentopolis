@@ -1,6 +1,9 @@
 import asyncio
-from pathlib import Path
+from datetime import UTC, datetime
 
+import pytest
+
+from city.dispatcher.service import Dispatcher
 from city.security.service import SecurityService
 from city.tester import health
 from city.tester.run import TestRun
@@ -12,10 +15,12 @@ class FakeRecords:
         self.state = {}
         self.paused = None
         self.tasks = []
+        self.open_tasks = []
         self.workers = []
         self.jobs = []
         self.reviews = []
         self.patches = []
+        self.events = []
 
     async def state_get(self, key):
         return self.state.get(key)
@@ -31,7 +36,10 @@ class FakeRecords:
         return len(self.tasks)
 
     async def stasks_open(self):
-        return []
+        return self.open_tasks
+
+    async def event(self, job_id, worker_id, kind, payload):
+        self.events.append((kind, payload))
 
     async def claims_paused(self):
         return self.paused
@@ -91,21 +99,24 @@ def bad_state():
                     "started": None, "exit": None}}
 
 
-def test_unhealthy_restart_twice_then_no_loop(monkeypatch):
+def test_unhealthy_restart_twice_then_red_incident_and_no_loop(monkeypatch):
     records = FakeRecords()
     svc = FakeSvc(records)
     state = bad_state()
     monkeypatch.setattr(health, "planner_session_active", lambda _: asyncio.sleep(0, result=False))
 
     async def body():
-        run = Run()
-        await health.watchdog_services(svc, run, state)
-        await health.watchdog_services(svc, run, state)
+        await health.watchdog_services(svc, Run(), state)
+        await health.watchdog_services(svc, Run(), state)
         assert len(records.tasks) == 1
+        assert records.state[health.UNHEALTHY_KEY]["web"]["phase"] == "restart_requested"
 
-        saved = await records.state_get(health.UNHEALTHY_KEY)
-        saved["web"] = {"phase": "post_restart", "checks": 0, "restart_requested": True, "stopped": False}
-        await records.state_set(health.UNHEALTHY_KEY, saved)
+        docker = FakeDocker()
+        security = SecurityService(type("Settings", (), {"compose_project": "city"})(), records, docker)
+        await security.do({"id": 1, "kind": "restart", "requested_by": "watchdog",
+                           "options": {"service": "web"}})
+        assert docker.restarted == ["web-1"]
+        assert records.state[health.UNHEALTHY_KEY]["web"]["phase"] == "post_restart"
 
         run1 = Run()
         await health.watchdog_services(svc, run1, state)
@@ -113,11 +124,150 @@ def test_unhealthy_restart_twice_then_no_loop(monkeypatch):
         run2 = Run()
         await health.watchdog_services(svc, run2, state)
         assert any(f.severity == "critical" for f in run2.findings)
+        assert records.state[health.UNHEALTHY_KEY]["web"]["phase"] == "stopped"
+        run3 = Run()
+        await health.watchdog_services(svc, run3, state)
+        assert any(f.severity == "critical" for f in run3.findings)
         before = len(records.tasks)
-        await health.watchdog_services(svc, run2, state)
+        await health.watchdog_services(svc, run3, state)
         assert len(records.tasks) == before
 
     asyncio.run(body())
+
+
+class FakeDocker:
+    def __init__(self, service="web", status="unhealthy", fail_restart=False):
+        self.service = service
+        self.status = status
+        self.fail_restart = fail_restart
+        self.restarted = []
+
+    async def list(self, label, all_=True):
+        return [{"Id": f"{self.service}-1", "Labels": {"com.docker.compose.service": self.service,
+                                           "com.docker.compose.container-number": "1"}}]
+
+    async def inspect(self, cid):
+        return {"State": {"Status": "running", "Health": {"Status": self.status}}}
+
+    async def restart(self, cid):
+        if self.fail_restart:
+            raise RuntimeError("restart failed")
+        self.restarted.append(cid)
+
+
+def test_watchdog_restart_skips_a_recovered_service():
+    records = FakeRecords()
+    records.state[health.UNHEALTHY_KEY] = {
+        "web": {"phase": "restart_requested", "checks": 2, "restart_requested": True}
+    }
+    docker = FakeDocker(status="healthy")
+    security = SecurityService(type("Settings", (), {"compose_project": "city"})(), records, docker)
+
+    asyncio.run(security.do({"id": 1, "kind": "restart", "requested_by": "watchdog",
+                             "options": {"service": "web"}}))
+    assert docker.restarted == []
+    assert "web" not in records.state[health.UNHEALTHY_KEY]
+
+
+def test_watchdog_restart_skips_a_cleared_request():
+    records = FakeRecords()
+    docker = FakeDocker()
+    security = SecurityService(type("Settings", (), {"compose_project": "city"})(), records, docker)
+
+    asyncio.run(security.do({"id": 1, "kind": "restart", "requested_by": "watchdog",
+                             "options": {"service": "web"}}))
+    assert docker.restarted == []
+    assert records.state == {}
+
+
+def test_security_defers_planner_restart_if_admin_session_started(monkeypatch):
+    records = FakeRecords()
+    records.state[health.UNHEALTHY_KEY] = {
+        "planner": {"phase": "restart_requested", "checks": 2, "restart_requested": True}
+    }
+    settings = type("Settings", (), {"compose_project": "city", "planner_idle_minutes": 10})()
+    docker = FakeDocker(service="planner")
+    security = SecurityService(settings, records, docker)
+    monkeypatch.setattr(health, "planner_session_active", lambda _: asyncio.sleep(0, result=True))
+
+    asyncio.run(security.do({"id": 1, "kind": "restart", "requested_by": "watchdog",
+                             "options": {"service": "planner"}}))
+    entry = records.state[health.UNHEALTHY_KEY]["planner"]
+    assert docker.restarted == []
+    assert entry["phase"] == "deferred" and entry["checks"] == 2
+    assert not entry["restart_requested"]
+
+
+def test_failed_watchdog_restart_becomes_a_red_incident(monkeypatch):
+    records = FakeRecords()
+    records.state[health.UNHEALTHY_KEY] = {
+        "web": {"phase": "restart_requested", "checks": 2, "restart_requested": True}
+    }
+    security = SecurityService(type("Settings", (), {"compose_project": "city"})(), records,
+                               FakeDocker(fail_restart=True))
+    monkeypatch.setattr(health, "planner_session_active", lambda _: asyncio.sleep(0, result=False))
+
+    async def body():
+        await security.do({"id": 1, "kind": "restart", "requested_by": "watchdog",
+                           "options": {"service": "web"}})
+        run = Run()
+        await health.watchdog_services(FakeSvc(records), run, bad_state())
+        assert any(f.severity == "critical" for f in run.findings)
+        assert records.state[health.UNHEALTHY_KEY]["web"]["phase"] == "restart_failed"
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("kind", ["backup", "patch"])
+def test_watchdog_does_not_restart_db_during_backup_or_patch(monkeypatch, kind):
+    records = FakeRecords()
+    records.open_tasks = [{"kind": kind, "status": "running"}]
+    svc = FakeSvc(records)
+    state = {
+        "db": {"status": "running", "health": "unhealthy"},
+        **bad_state(),
+    }
+    monkeypatch.setattr(health, "planner_session_active", lambda _: asyncio.sleep(0, result=False))
+
+    async def body():
+        await health.watchdog_services(svc, Run(), state)
+        await health.watchdog_services(svc, Run(), state)
+        assert [task[2]["service"] for task in records.tasks] == ["web"]
+        assert "db" not in records.state.get(health.UNHEALTHY_KEY, {})
+
+    asyncio.run(body())
+
+
+def test_planner_active_session_allows_restart_only_after_three_checks(monkeypatch):
+    records = FakeRecords()
+    svc = FakeSvc(records)
+    state = {"planner": {"status": "running", "health": "unhealthy"}}
+    monkeypatch.setattr(health, "planner_session_active", lambda _: asyncio.sleep(0, result=True))
+
+    async def body():
+        for _ in range(2):
+            await health.watchdog_services(svc, Run(), state)
+        assert not records.tasks
+        await health.watchdog_services(svc, Run(), state)
+        assert records.tasks[0][2]["service"] == "planner"
+
+    asyncio.run(body())
+
+
+def test_dispatcher_leaves_watchdog_restart_for_security_service():
+    class Queue:
+        def __init__(self):
+            self.excluded = None
+
+        async def stask_claim(self, kinds, *, exclude_requested_by=()):
+            self.excluded = tuple(exclude_requested_by)
+            return None
+
+    dispatcher = object.__new__(Dispatcher)
+    dispatcher.records = Queue()
+    dispatcher.restarts = set()
+    asyncio.run(dispatcher.start_restarts())
+    assert dispatcher.records.excluded == ("watchdog",)
 
 
 def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
@@ -128,9 +278,19 @@ def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
     svc.settings.jobs_cleanup_days = 30
     svc.settings.jobs_archive_days = 90
     svc.settings.previews_keep_days = 2
-    monkeypatch.setattr(health, "disk_cleanup", lambda _svc, _run: asyncio.sleep(0))
+    cleanups = []
+
+    async def cleanup(_svc, _run):
+        cleanups.append(True)
+
+    monkeypatch.setattr(health, "disk_cleanup", cleanup)
 
     class Stat:
+        f_blocks = 100
+        f_frsize = 1
+        f_bavail = 15
+
+    class Full:
         f_blocks = 100
         f_frsize = 1
         f_bavail = 5
@@ -139,13 +299,21 @@ def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
     async def body():
         run = Run()
         await health.watchdog_disk(svc, run, {"disk": "/disk"})
+        await health.watchdog_disk(svc, run, {"disk": "/disk"})
+        assert len(cleanups) == 1
+        assert health.disk_findings(run, {"disk": "/disk"})["disk"] == 85.0
+        assert run.findings[-1].severity == "medium"
+
+        monkeypatch.setattr(health.os, "statvfs", lambda path: Full)
+        run = Run()
+        await health.watchdog_disk(svc, run, {"disk": "/disk"})
         assert records.paused["reason"] == "disk-full"
         assert any(f.severity == "critical" for f in run.findings)
 
         class Low:
             f_blocks = 100
             f_frsize = 1
-            f_bavail = 15
+            f_bavail = 11
         monkeypatch.setattr(health.os, "statvfs", lambda path: Low)
         await health.watchdog_disk(svc, Run(), {"disk": "/disk"})
         assert records.paused is None
@@ -153,40 +321,79 @@ def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
     asyncio.run(body())
 
 
-def test_security_restart_sets_post_restart_state():
-    class Docker:
-        def __init__(self):
-            self.restarted = []
-
-        async def list(self, label, all_=True):
-            return [{"Id": "web-1", "Labels": {"com.docker.compose.service": "web",
-                                               "com.docker.compose.container-number": "1"}}]
-
-        async def restart(self, cid):
-            self.restarted.append(cid)
-
+def test_disk_threshold_does_not_replace_or_resume_another_pause(monkeypatch, tmp_path):
     records = FakeRecords()
-    records.state["watchdog_unhealthy"] = {"web": {"phase": "restart_requested", "checks": 2}}
-    docker = Docker()
-    settings = type("Settings", (), {"compose_project": "city"})()
-    svc = SecurityService(settings, records, docker)
+    records.paused = {"reason": "patching", "by": "patch run"}
+    svc = FakeSvc(records)
+    svc.settings.projects_dir = str(tmp_path)
+    svc.settings.previews_dir = str(tmp_path)
+    svc.settings.jobs_cleanup_days = 30
+    svc.settings.jobs_archive_days = 90
+    svc.settings.previews_keep_days = 2
 
-    async def event(*args):
-        return None
+    class Full:
+        f_blocks = 100
+        f_frsize = 1
+        f_bavail = 5
 
-    records.event = event
-    asyncio.run(svc.do({"id": 1, "kind": "restart", "options": {"service": "web"}}))
-    assert docker.restarted == ["web-1"]
-    assert records.state["watchdog_unhealthy"]["web"]["phase"] == "post_restart"
+    class Lower:
+        f_blocks = 100
+        f_frsize = 1
+        f_bavail = 11
+
+    monkeypatch.setattr(health.os, "statvfs", lambda path: Full)
+    async def body():
+        await health.watchdog_disk(svc, Run(), {"disk": "/disk"})
+        assert records.paused["reason"] == "patching"
+        monkeypatch.setattr(health.os, "statvfs", lambda path: Lower)
+        await health.watchdog_disk(svc, Run(), {"disk": "/disk"})
+        assert records.paused["reason"] == "patching"
+
+    asyncio.run(body())
 
 
-def test_needs_you_reports_admin_only_cases():
+def test_disk_drill_volume_does_not_trigger_city_disk_actions(monkeypatch, tmp_path):
+    records = FakeRecords()
+    svc = FakeSvc(records)
+    svc.settings.projects_dir = str(tmp_path)
+    svc.settings.previews_dir = str(tmp_path)
+    svc.settings.jobs_cleanup_days = 30
+    svc.settings.jobs_archive_days = 90
+    svc.settings.previews_keep_days = 2
+    cleanups = []
+
+    async def cleanup(_svc, _run):
+        cleanups.append(True)
+
+    class CityDisk:
+        f_blocks = 100
+        f_frsize = 1
+        f_bavail = 50
+
+    class DrillDisk:
+        f_blocks = 100
+        f_frsize = 1
+        f_bavail = 1
+
+    monkeypatch.setattr(health, "disk_cleanup", cleanup)
+    monkeypatch.setattr(health.os, "statvfs", lambda path: DrillDisk if path == "/drill" else CityDisk)
+    asyncio.run(health.watchdog_disk(svc, Run(), {"disk": "/city", "drill volume": "/drill"}))
+    assert not cleanups
+    assert records.paused is None
+
+
+def test_needs_you_reports_job_login_and_all_workers_with_ready_jobs():
     records = FakeRecords()
     records.workers = [
-        {"slug": "codex", "name": "Codex", "status": "error", "last_error": "not signed in",
-         "test_error": "not signed in", "test_result": None, "config": {"enabled": True}},
+        {"id": 1, "slug": "codex", "name": "Codex", "adapter": "codex", "status": "error",
+         "last_error": "worker failed", "test_error": None, "test_result": None, "config": {"enabled": True}},
+        {"id": 2, "slug": "aider", "name": "Aider", "adapter": "aider", "status": "sleeping",
+         "resets_at": datetime(2026, 12, 14, tzinfo=UTC), "config": {"enabled": True}},
     ]
-    records.jobs = [{"status": "ready"}]
+    records.jobs = [
+        {"status": "ready"},
+        {"status": "failed", "worker_id": 1, "last_error": "not signed in with ChatGPT"},
+    ]
     records.reviews = [
         {"status": "failed", "error": "Claude login expired"},
         {"status": "failed", "error": "Claude login expired"},
@@ -199,3 +406,39 @@ def test_needs_you_reports_admin_only_cases():
     assert "all-workers-unavailable" in keys
     assert "planner-reviews-failed" in keys
     assert "patch-failed-twice" in keys
+    assert "2026-12-14" in next(i["text"] for i in items if i["key"] == "all-workers-unavailable")
+    assert records.state == {}
+
+
+def test_needs_you_excludes_drill_workers_and_requires_auth_or_limit_streak():
+    records = FakeRecords()
+    records.workers = [
+        {"id": 1, "slug": "drill-a", "name": "Drill worker", "adapter": "drill", "status": "sleeping",
+         "config": {"enabled": True}},
+    ]
+    records.jobs = [{"status": "ready"}]
+    records.reviews = [
+        {"status": "failed", "error": "build failed"},
+        {"status": "failed", "error": "network failed"},
+        {"status": "failed", "error": "test failed"},
+    ]
+    items = asyncio.run(needs_you(records))
+    assert "all-workers-unavailable" not in {i["key"] for i in items}
+    assert "planner-reviews-failed" not in {i["key"] for i in items}
+
+
+def test_needs_you_catches_a_worker_test_that_says_not_signed_in():
+    records = FakeRecords()
+    records.workers = [
+        {"id": 1, "slug": "codex", "name": "Codex", "status": "idle",
+         "test_error": "not signed in with ChatGPT", "config": {"enabled": True}},
+    ]
+    items = asyncio.run(needs_you(records))
+    assert "worker-login:codex" in {i["key"] for i in items}
+
+
+def test_needs_you_reports_three_pro_limit_runs_even_without_error_text():
+    records = FakeRecords()
+    records.reviews = [{"status": "limit", "error": None} for _ in range(3)]
+    items = asyncio.run(needs_you(records))
+    assert "planner-reviews-failed" in {i["key"] for i in items}

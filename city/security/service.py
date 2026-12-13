@@ -118,6 +118,7 @@ class SecurityService:
     async def do(self, task: dict) -> None:
         kind, options = task["kind"], task.get("options") or {}
         who = task.get("requested_by") or "admin"
+        service = str(options.get("service") or "") if kind == "restart" else ""
         log.info("task %s: %s (%s)", task["id"], kind, who)
         try:
             if kind == "scan":
@@ -133,34 +134,76 @@ class SecurityService:
                 ok = await self.backup() is not None
                 err = None if ok else "the backup failed (see the Security page)"
             elif kind == "restart":
-                service = str(options.get("service") or "")
                 project = self.settings.compose_project
                 found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
                          if service_of(c) == service]
                 if not found:
                     ok, err = False, f"no container for the service {service!r}"
                 else:
-                    for container in found:
-                        await self.docker.restart(container["Id"])
-                    await self.records.state_set("watchdog_unhealthy", {
-                        **((await self.records.state_get("watchdog_unhealthy")) or {}),
-                        service: {
-                            "checks": 0,
-                            "phase": "post_restart",
-                            "restart_requested": True,
-                            "stopped": False,
-                        },
-                    })
-                    await self.records.event(None, None, "service restarted",
-                                             {"service": service, "by": "watchdog unhealthy check"})
                     ok, err = True, None
-                    log.info("watchdog restarted unhealthy service %s once", service)
+                    watchdog = who == "watchdog"
+                    state = (await self.records.state_get("watchdog_unhealthy")) or {}
+                    pending = state.get(service) or {}
+                    if watchdog and pending.get("phase") != "restart_requested":
+                        log.info("watchdog restart skipped: no longer pending for service %s", service)
+                    elif watchdog and not await self._service_unhealthy(found):
+                        await self._watchdog_restart_state(service, None)
+                        log.info("watchdog restart skipped: service %s recovered before the task ran", service)
+                    elif watchdog and service == "planner" and int(pending.get("checks", 0)) < 3 \
+                            and await self._planner_session_active():
+                        await self._watchdog_restart_state(service, "deferred")
+                        log.info("watchdog planner restart deferred: admin session became active")
+                    else:
+                        for container in found:
+                            await self.docker.restart(container["Id"])
+                        if watchdog:
+                            await self._watchdog_restart_state(service, "post_restart")
+                        await self.records.event(None, None, "service restarted",
+                                                 {"service": service, "by": who})
+                        log.info("restarted service %s once (%s)", service, who)
+                if not ok and who == "watchdog":
+                    await self._watchdog_restart_state(service, "restart_failed", err)
             else:
                 ok, err = False, f"unknown task {kind}"
         except Exception as exc:  # noqa: BLE001
             log.exception("task %s failed", task["id"])
             ok, err = False, f"{type(exc).__name__}: {exc}"
+            if kind == "restart" and who == "watchdog":
+                await self._watchdog_restart_state(service, "restart_failed", err)
         await self.records.stask_finish(task["id"], ok, err)
+
+    async def _service_unhealthy(self, containers: list[dict]) -> bool:
+        for container in containers:
+            info = await self.docker.inspect(container["Id"]) or {}
+            state = info.get("State") or {}
+            if state.get("Status") != "running" or (state.get("Health") or {}).get("Status") \
+                    not in ("healthy", None, "starting"):
+                return True
+        return False
+
+    async def _planner_session_active(self) -> bool:
+        from city.tester.health import planner_session_active
+
+        return await planner_session_active(self.settings)
+
+    async def _watchdog_restart_state(self, service: str, phase: str | None, error: str | None = None) -> None:
+        state = (await self.records.state_get("watchdog_unhealthy")) or {}
+        entry = state.get(service)
+        if not entry or entry.get("phase") != "restart_requested":
+            return
+        if phase is None:
+            state.pop(service, None)
+        else:
+            entry.update({"phase": phase, "stopped": phase == "restart_failed"})
+            if phase == "post_restart":
+                entry["checks"] = 0
+                entry["restart_requested"] = True
+            elif phase == "deferred":
+                entry["restart_requested"] = False
+            if error:
+                entry["error"] = error[:500]
+            state[service] = entry
+        await self.records.state_set("watchdog_unhealthy", state)
 
     async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None) -> str:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),

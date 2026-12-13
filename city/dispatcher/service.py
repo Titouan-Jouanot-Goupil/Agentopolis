@@ -1606,7 +1606,7 @@ class Dispatcher:
     async def start_restarts(self) -> None:
         if self.restarts:
             return
-        task = await self.records.stask_claim(("restart",))
+        task = await self.records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
         if task:
             t = asyncio.create_task(self.run_restart(task))
             self.restarts.add(t)
