@@ -1,10 +1,12 @@
 import asyncio
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 from datetime import UTC, datetime
 
 from city.dispatcher.ideas import idea_due, idea_job
+from city.web.routes import projects as projects_route
 from city.web.routes.projects import validate_idea_settings
 from city.web.routes import jobs as jobs_route
 from city.web.routes.jobs import idea_conversion_fields
@@ -26,14 +28,72 @@ def test_idea_settings_reject_invalid_focus():
         validate_idea_settings("09:00", "feature")
 
 
+def test_idea_settings_normalize_topics_and_validate_limits():
+    assert validate_idea_settings("09:00", "improve", "  Design  \n\nAccessibility \n", "3") == [
+        "Design", "Accessibility",
+    ]
+    assert validate_idea_settings("09:00", "both", "", 1) == []
+    with pytest.raises(ValueError, match="no more than 10"):
+        validate_idea_settings("09:00", "both", "\n".join(f"Topic {n}" for n in range(11)), 1)
+    with pytest.raises(ValueError, match="200 characters"):
+        validate_idea_settings("09:00", "both", "x" * 201, 1)
+    for count in ("", "0", "6", "1.5", "-1"):
+        with pytest.raises(ValueError, match="between 1 and 5"):
+            validate_idea_settings("09:00", "both", "", count)
+
+
+def test_project_action_saves_valid_idea_settings_and_rejects_invalid_values(monkeypatch):
+    class Records:
+        saved = None
+
+        async def project_get(self, _project_id):
+            return {"id": 17, "name": "ideas", "status": "paused"}
+
+        async def project_set_ideas(self, *args):
+            self.saved = args
+
+    records = Records()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(records=records)))
+    form = {"enabled": "on", "time": "09:00", "focus": "improve",
+            "topics": "Design\nAccessibility", "ideas_per_day": "3"}
+
+    async def admin(_request):
+        return SimpleNamespace(admin_name="admin")
+
+    async def checked_form(_request, _session):
+        return form
+
+    monkeypatch.setattr(projects_route, "admin", admin)
+    monkeypatch.setattr(projects_route, "checked_form", checked_form)
+    monkeypatch.setattr(projects_route, "go", lambda _request, path: path)
+
+    response = asyncio.run(projects_route.project_action(request, 17, "ideas"))
+    assert response == "/projects/17"
+    assert records.saved == (17, True, "09:00", "improve", ["Design", "Accessibility"], 3)
+
+    records.saved = None
+    form["ideas_per_day"] = "6"
+    response = asyncio.run(projects_route.project_action(request, 17, "ideas"))
+    assert "ideas per day must be between 1 and 5" in unquote(response)
+    assert records.saved is None
+
+
 def test_daily_idea_due_uses_utc_day_and_only_files_once():
     project = {"ideas_enabled": True, "ideas_time": "09:00"}
-    assert not idea_due(project, datetime(2026, 12, 10, 8, 59, tzinfo=UTC), False)
-    assert idea_due(project, datetime(2026, 12, 10, 9, 0, tzinfo=UTC), False)
-    assert not idea_due(project, datetime(2026, 12, 10, 23, 59, tzinfo=UTC), True)
-    assert not idea_due(project, datetime(2026, 12, 11, 0, 0, tzinfo=UTC), False)
-    assert idea_due(project, datetime(2026, 12, 11, 9, 0, tzinfo=UTC), False)
-    assert not idea_due({**project, "ideas_enabled": False}, datetime(2026, 12, 10, 10, tzinfo=UTC), False)
+    assert not idea_due(project, datetime(2026, 12, 10, 8, 59, tzinfo=UTC), 0)
+    assert idea_due(project, datetime(2026, 12, 10, 9, 0, tzinfo=UTC), 0)
+    assert not idea_due(project, datetime(2026, 12, 10, 23, 59, tzinfo=UTC), 1)
+    assert not idea_due(project, datetime(2026, 12, 11, 0, 0, tzinfo=UTC), 0)
+    assert idea_due(project, datetime(2026, 12, 11, 9, 0, tzinfo=UTC), 0)
+    assert not idea_due({**project, "ideas_enabled": False}, datetime(2026, 12, 10, 10, tzinfo=UTC), 0)
+
+
+def test_daily_idea_due_allows_only_the_configured_count():
+    project = {"ideas_enabled": True, "ideas_time": "09:00", "ideas_per_day": 3}
+    now = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    assert idea_due(project, now, 0)
+    assert idea_due(project, now, 2)
+    assert not idea_due(project, now, 3)
 
 
 def test_idea_job_includes_focus_and_existing_titles():
@@ -47,6 +107,16 @@ def test_idea_job_includes_focus_and_existing_titles():
     assert job["capability"] == "research" and job["kind"] == "idea" and job["depends_on"] == []
     assert "Earlier idea" in job["context"]
     assert "Open task" in job["context"]
+
+
+def test_idea_job_targets_topic_and_shortens_only_the_title():
+    topic = "A" * 61
+    job = idea_job({}, datetime(2026, 12, 10, 9, tzinfo=UTC), [], [], topic)
+    assert job["title"] == "Idea: 2026-12-10: " + "A" * 60
+    assert f"on this topic: {topic}." in job["goal"]
+    assert "start by reading README.md there" in job["goal"]
+    assert "Do not change any file and make no commit" in job["goal"]
+    assert job["capability"] == "research" and job["kind"] == "idea"
 
 
 def test_idea_conversion_fields_use_the_report():

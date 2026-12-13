@@ -48,7 +48,11 @@
         <option value="improve"{% if project.ideas_focus == "improve" %} selected{% endif %}>Improve existing</option>
         <option value="both"{% if project.ideas_focus == "both" %} selected{% endif %}>Both</option>
       </select></div>
+      <div><label for="ideas-per-day">Ideas per day (1-5)</label><input id="ideas-per-day" name="ideas_per_day" type="number" min="1" max="5" required value="{{ project.ideas_per_day }}"></div>
     </div>
+    <label for="ideas-topics">Topics (one per line, up to 10; each at most 200 characters)</label>
+    <textarea id="ideas-topics" name="topics" rows="5">{{ project.ideas_topics | join('\n') }}</textarea>
+    <p class="muted small">Leave topics empty to keep using the focus above.</p>
     <button type="submit">Save idea settings</button>
   </form>
 </section>

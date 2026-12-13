@@ -600,13 +600,24 @@ class Dispatcher:
         for project in await self.records.project_list(include_archived=False):
             if not project.get("ideas_enabled"):
                 continue
-            previous, open_jobs = await self.records.idea_context(project["id"])
-            created_today = await self.records.idea_exists_today(project["id"], day_start, day_end)
+            created_today = await self.records.idea_count_today(project["id"], day_start, day_end)
             if not idea_due(project, now, created_today):
                 continue
-            fields = idea_job(project, now, previous, open_jobs)
-            job_id = await self.records.idea_create_once(project["id"], fields, day_start, day_end)
-            if job_id is not None:
+            topics = project.get("ideas_topics") or []
+            for _ in range(project.get("ideas_per_day", 1)):
+                if topics:
+                    fields = []
+                    for topic in topics:
+                        previous, open_jobs = await self.records.idea_context(project["id"], topic)
+                        fields.append(idea_job(project, now, previous, open_jobs, topic))
+                else:
+                    previous, open_jobs = await self.records.idea_context(project["id"])
+                    fields = [idea_job(project, now, previous, open_jobs)]
+                job_id = await self.records.idea_create_once(
+                    project["id"], fields, day_start, day_end, bool(topics)
+                )
+                if job_id is None:
+                    break
                 log.info("project %s: daily idea job %s filed", project["name"], job_id)
 
     def busy(self) -> int:

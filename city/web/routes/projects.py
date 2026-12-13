@@ -23,12 +23,20 @@ OUTPUT_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}")
 IDEA_FOCUSES = ("new", "improve", "both")
 
 
-def validate_idea_settings(time: str, focus: str) -> None:
-    """Reject non-UTC 24-hour HH:MM times and unsupported idea focuses."""
+def validate_idea_settings(time: str, focus: str, topics: str = "", ideas_per_day: str | int = 1) -> list[str]:
+    """Validate daily idea preferences and return normalized non-empty topics."""
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", time):
         raise ValueError("time must be a valid HH:MM time (UTC)")
     if focus not in IDEA_FOCUSES:
         raise ValueError("focus must be new, improve, or both")
+    if not re.fullmatch(r"[1-5]", str(ideas_per_day)):
+        raise ValueError("ideas per day must be between 1 and 5")
+    normalized_topics = [line.strip() for line in topics.splitlines() if line.strip()]
+    if len(normalized_topics) > 10:
+        raise ValueError("enter no more than 10 topics")
+    if any(len(topic) > 200 for topic in normalized_topics):
+        raise ValueError("each topic must be at most 200 characters")
+    return normalized_topics
 
 
 def _records(request: Request):
@@ -211,11 +219,13 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         enabled = str(form.get("enabled", "")) == "on"
         idea_time = str(form.get("time", ""))
         focus = str(form.get("focus", ""))
+        raw_topics = str(form.get("topics", ""))
+        ideas_per_day = str(form.get("ideas_per_day", "1"))
         try:
-            validate_idea_settings(idea_time, focus)
+            topics = validate_idea_settings(idea_time, focus, raw_topics, ideas_per_day)
         except ValueError as exc:
             return back(str(exc))
-        await records.project_set_ideas(project_id, enabled, idea_time, focus)
+        await records.project_set_ideas(project_id, enabled, idea_time, focus, topics, int(ideas_per_day))
     elif action == "jobs":
         return await _job_create(request, session, form, project)
     elif action == "preview":
