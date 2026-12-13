@@ -783,8 +783,34 @@ class Dispatcher:
         else:
             self._warned.discard("claims")
         now = datetime.now(UTC)
-        for w in await self.records.workers_list():
+        workers = sorted(
+            await self.records.workers_list(),
+            key=lambda worker: ((worker.get("config") or {}).get("rank", 50), worker["slug"]),
+        )
+        available_capabilities = []
+        for worker in workers:
+            config = worker.get("config") or {}
+            capabilities = set(worker.get("capabilities") or [])
+            if only is not None:
+                capabilities.intersection_update(only)
+            available = (
+                config.get("enabled") is True
+                and worker["status"] in ("idle", "working")
+                and worker["available_at"] <= now
+                and worker["max_running"] - self.running_for(worker["id"]) > 0
+            )
+            available_capabilities.append(capabilities if available else set())
+
+        deferred: set[tuple[str, str]] = set()
+
+        def log_deferred() -> None:
+            if deferred:
+                entries = ", ".join(f"{slug}={capability}" for slug, capability in sorted(deferred))
+                log.info("workers saved ordinary capabilities for weaker available workers this tick: %s", entries)
+
+        for index, w in enumerate(workers):
             if not await self.local_model_available(w):
+                available_capabilities[index].clear()
                 continue
             if w["status"] == "error" and (w["last_error"] or "").startswith("image "):
                 problem = await self.image_problem(w["image"])
@@ -793,12 +819,15 @@ class Dispatcher:
                         await self.records.worker_set_status(w["id"], "error", problem)
                     if self._is_stale_adapter_problem(problem):
                         await self.request_worker_rebuild(w["image"])
+                    available_capabilities[index].clear()
                     continue
                 await self.records.worker_set_status(w["id"], "idle")    # the image was (re)built since
                 w["status"] = "idle"
             if w["status"] not in ("idle", "working") or w["available_at"] > now:
+                available_capabilities[index].clear()
                 continue
             if w["cost_class"] == "paid" and not await self.paid_may_run(w):
+                available_capabilities[index].clear()
                 continue
             free = w["max_running"] - self.running_for(w["id"])
             while free > 0 and self.busy() < self.settings.max_running:
@@ -807,10 +836,17 @@ class Dispatcher:
                     await self.records.worker_set_status(w["id"], "error", problem)
                     if self._is_stale_adapter_problem(problem):
                         await self.request_worker_rebuild(w["image"])
+                    available_capabilities[index].clear()
                     break
                 if not self.memory_ok():
+                    log_deferred()
                     return
-                caps = [c for c in w["capabilities"] if only is None or c in only]
+                weaker_capabilities = set().union(*available_capabilities[:index]) if index else set()
+                save_for = set((w.get("config") or {}).get("save_for") or [])
+                caps = [c for c in w["capabilities"] if (only is None or c in only)
+                        and (c in save_for or c not in weaker_capabilities)]
+                deferred.update((w["slug"], c) for c in w["capabilities"]
+                                if (only is None or c in only) and c not in save_for and c in weaker_capabilities)
                 if not caps:
                     break
                 job = await self.records.job_claim(w["id"], caps)
@@ -821,6 +857,7 @@ class Dispatcher:
                 self.jobs[job["id"]] = asyncio.create_task(self.run_job(job, w))
                 free -= 1
             await self.refresh_worker_state(w)
+        log_deferred()
 
     async def paid_may_run(self, w: dict) -> bool:
         """Checked again right before every paid start, with fresh values: the sync

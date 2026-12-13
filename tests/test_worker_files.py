@@ -42,7 +42,16 @@ def test_free_worker(tmp_path):
     wf = load_worker_file(write(tmp_path, LOCAL))
     assert wf.errors == []
     assert (wf.cost_class, wf.image, wf.network) == ("free", "city-worker-aider:latest", "models")
+    assert (wf.rank, wf.save_for) == (50, [])
+    assert (wf.config["rank"], wf.config["save_for"]) == (50, [])
     assert file_status(wf, False) == ("idle", None)
+
+
+def test_worker_rank_and_save_for_are_parsed():
+    text = LOCAL.replace('capabilities = ["cheap", "code"]', 'capabilities = ["cheap", "code", "hard"]')
+    text = text.replace("[cost]", 'rank = 90\nsave_for = ["hard"]\n[cost]')
+    wf = load_worker_text("ranked", text)
+    assert wf.errors == [] and (wf.rank, wf.save_for) == (90, ["hard"])
 
 
 def test_optional_quota_values_are_positive_integers(tmp_path):
@@ -88,6 +97,11 @@ def test_paid_file_is_refused_while_any_lock_is_closed(tmp_path):
     (('capabilities = ["cheap", "code"]', 'capabilities = ["everything"]'), "capabilities"),
     (('capabilities = ["cheap", "code"]', 'capabilities = []'), "capabilities"),
     (("max_running = 1", "max_running = 99"), "max_running"),
+    (("enabled = true", "enabled = true\nrank = 0"), "rank must be"),
+    (("enabled = true", "enabled = true\nrank = 101"), "rank must be"),
+    (("enabled = true", "enabled = true\nrank = true"), "rank must be"),
+    (("enabled = true", 'enabled = true\nsave_for = ["research"]'), "save_for must be"),
+    (("enabled = true", 'enabled = true\nsave_for = "code"'), "save_for must be"),
     (('name = "ollama_chat/qwen2.5-coder:3b"', ""), "needs [model] name"),
     (("enabled = true", 'enabled = true\nimage = "Bad Image!"'), "invalid image"),
     (("enabled = true", 'enabled = true\nnetwork = "host"'), "network must be"),
@@ -114,7 +128,8 @@ def test_scan_skips_symlinks_and_other_files(tmp_path):
 # ---------- phase 3: the files the website writes ----------
 
 FORM = {"slug": "local-2", "name": 'Local "two"', "adapter": "aider", "capabilities": ["cheap", "code"],
-        "max_running": 1, "enabled": False, "cost_class": "free", "cost_note": "CPU \\ only\nreally",
+        "rank": 90, "save_for": ["code"], "max_running": 1, "enabled": False, "cost_class": "free",
+        "cost_note": "CPU \\ only\nreally",
         "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434",
         "model_edit_format": "whole", "network": "", "job_minutes": 45}
 
@@ -123,6 +138,8 @@ def test_rendered_file_round_trips():
     text = render_worker_file(FORM)
     wf = load_worker_text("local-2", text)
     assert wf.errors == []
+    assert (wf.rank, wf.save_for) == (90, ["code"])
+    assert 'rank         = 90' in text and 'save_for     = ["code"]' in text
     assert (wf.name, wf.cost_note, wf.network, wf.enabled) == ('Local "two"', "CPU \\ only\nreally", "models", False)
     assert wf.model == {"name": "ollama_chat/qwen2.5-coder:3b", "endpoint": "http://ollama:11434", "edit_format": "whole"}
     assert file_status(wf, False) == ("disabled", None)

@@ -48,7 +48,8 @@
   <tbody>
   {% for row in workers %}
     <tr>
-      <th scope="row"><a href="{{ base_path }}/workers/{{ row.worker.slug }}">{{ row.worker.name }}</a><br><span class="muted">{{ row.worker.slug }}</span></th>
+      <th scope="row"><a href="{{ base_path }}/workers/{{ row.worker.slug }}">{{ row.worker.name }}</a><br>
+        <span class="muted">{{ row.worker.slug }} · rank {{ row.worker.config.rank | default(50) }} · saves {{ (row.worker.config.save_for or []) | join(", ") or "none" }}</span></th>
       {% for cell in row.cells %}
       <td class="capability-cell">
         <label class="choice">
