@@ -1178,11 +1178,14 @@ class Dispatcher:
         if self._issues_checked is not None and now - self._issues_checked < s.issues_check_minutes * 60:
             return
         self._issues_checked = now
-        rs = RunSpec(image=s.git_image, cmd=["python", "-m", "city.issues", s.issues_repo], env={"HOME": "/tmp"},
-                     network=self.net("egress"), memory_mb=128, pids=64, tmpfs_mb=16,
-                     labels={"city.role": "issues"})
         cid = None
         try:
+            rs = RunSpec(image=s.git_image, cmd=["python", "-m", "city.issues", s.issues_repo],
+                         env={"HOME": "/tmp",
+                              "CITY_ISSUE_UPDATED_ATS":
+                                  json.dumps(await self.records.issues_updated_at(s.issues_repo))},
+                         network=self.net("egress"), memory_mb=128, pids=64, tmpfs_mb=16,
+                         labels={"city.role": "issues"})
             cid = await self.docker.create(f"city-issues-{secrets.token_hex(4)}", rs.to_api())
             await self.docker.start(cid)
             await asyncio.wait_for(self.docker.wait(cid), timeout=120)
@@ -1193,7 +1196,7 @@ class Dispatcher:
                 return
             self._warned.discard("issues-fetch")
             pending = await self.records.issues_sync(s.issues_repo, res["issues"])
-            log.info("issue check of %s: %s open issues of its owner, %s waiting for the planner",
+            log.info("issue check of %s: %s issues of its owner, %s waiting for the planner",
                      s.issues_repo, len(res["issues"]), pending)
         except asyncio.CancelledError:
             raise
@@ -1228,7 +1231,10 @@ class Dispatcher:
             cmd = ["issues", "--id", str(rid), "--repo", s.issues_repo, "--project", s.issues_project,
                    "--minutes", str(s.planner_review_timeout_minutes)]
             env["CITY_ISSUES_JSON"] = json.dumps(
-                [{k: i[k] for k in ("number", "title", "body", "url")} for i in issues], ensure_ascii=False)
+                [{**{k: i[k] for k in ("number", "title", "body", "url")},
+                  "state": i["state"], "owner_comments": i["owner_comments"],
+                  "handled_updated_at": i["handled_updated_at"].isoformat() if i["handled_updated_at"] else None}
+                 for i in issues], ensure_ascii=False)
         else:
             cmd = ["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
                    "--minutes", str(s.planner_review_timeout_minutes)]
