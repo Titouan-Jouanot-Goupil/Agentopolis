@@ -19,32 +19,50 @@
 
 {% if v %}
 <div class="map-tools"><span class="muted small">Live city map · {{ v.transmitting }} worker{{ "s" if v.transmitting != 1 }} transmitting · refreshes every 2 seconds</span><button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></div>
-<section class="city-scene" aria-label="City map: services, planner and workers">
-  <div class="service-skyline" aria-label="Services">
-    {% for s in v.services %}
-    <a class="service-building {{ s.color }}" href="{{ base_path }}/services/{{ s.name }}" aria-label="{{ s.name }}: {{ s.word }}">
-      <span class="building-cap"></span><span class="building-windows" aria-hidden="true">{% for _ in range(12) %}<i></i>{% endfor %}</span>
-      <strong>{{ s.name }}</strong><small>{{ s.word }}</small>
+<section class="city-scene" aria-label="City map: projects, planner and workers">
+  <div class="project-district" aria-label="Projects">
+    {% for project in projects %}
+    {% set waiting = project.jobs_ready or 0 %}
+    <a class="project-building" href="{{ base_path }}/projects/{{ project.id }}" aria-label="{{ project.name }}: {{ waiting }} waiting job{{ 's' if waiting != 1 }}">
+      <span class="project-queue queue-level-{{ [waiting, 5] | min }}" data-project-queue data-project-id="{{ project.id }}" data-count="{{ waiting }}" aria-hidden="true">{{ waiting }}</span>
+      <span class="project-windows" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <strong>{{ project.name }}</strong><small>{{ waiting }} waiting job{{ "s" if waiting != 1 }}</small>
     </a>
     {% endfor %}
+    {% if not projects %}<span class="project-empty">No projects yet</span>{% endif %}
   </div>
   <div class="city-centre">
     <div class="planner-block">
       {% set p = v.planner %}
       <a class="planner-tower {{ p.color if p else 'grey' }}{% if p and p.transmitting %} active-run{% endif %}" href="{{ base_path }}/planner" aria-label="Planner: {{ p.word if p else 'unknown' }}">
-        <span class="tower-spire"></span><span class="tower-windows" aria-hidden="true">{% for _ in range(24) %}<i></i>{% endfor %}</span>
+        <span class="tower-spire"></span>
+        <span class="tower-window tower-window-main" aria-hidden="true"></span>
+        <span class="tower-window tower-window-small" aria-hidden="true"></span>
         <strong>Planner</strong><small>{{ p.word if p else "unknown" }}</small>
       </a>
     </div>
     <div class="worker-row" aria-label="Workers">
-      {% for n in v.workers %}<div class="worker-marker {{ n.color }} worker-{{ n.status }}{% if n.working %} worker-is-working{% endif %}{% if n.transmitting %} transmitting{% endif %}" title="{{ n.name }}: {{ n.word }}">
-        <a class="worker-creature" href="{{ base_path }}/workers/{{ n.slug }}" aria-label="{{ n.name }} ({{ n.species }}): {{ n.word }}">
-          <svg class="creature-svg {{ n.species }}" viewBox="0 0 64 48" role="img" aria-hidden="true">
-            {% if n.species == 'fox' %}<path class="tail" d="M45 29 Q61 22 58 10 Q51 15 43 14"/><path class="ear" d="M19 18 17 4 28 13 M38 13 48 4 46 19"/><ellipse class="body" cx="32" cy="31" rx="17" ry="11"/><circle class="head" cx="32" cy="19" r="13"/><path class="muzzle" d="m22 22 10 8 10-8-10-4z"/>
-            {% elif n.species == 'turtle' %}<ellipse class="body shell" cx="32" cy="28" rx="19" ry="14"/><circle class="head" cx="51" cy="25" r="8"/><circle class="leg" cx="18" cy="39" r="4"/><circle class="leg" cx="42" cy="40" r="4"/><path class="shell-line" d="M18 28h28M32 14v28"/>
-            {% else %}<path class="ear" d="M20 17 17 4 29 12 M37 12 48 4 45 18"/><ellipse class="body" cx="32" cy="31" rx="17" ry="11"/><circle class="head" cx="32" cy="19" r="13"/><path class="muzzle" d="M25 25q7 7 14 0"/>
-            {% endif %}<circle class="eye" cx="27" cy="19" r="1.5"/><circle class="eye" cx="37" cy="19" r="1.5"/>
-          </svg>{% if n.status == 'sleeping' %}<span class="sleep-z" aria-hidden="true">z</span>{% endif %}
+      {% for n in v.workers %}<div class="worker-marker {{ n.color }} worker-{{ n.status }}{% if n.working %} worker-is-working{% else %} worker-resting{% endif %}{% if n.transmitting %} transmitting{% endif %}" title="{{ n.name }}: {{ n.word }}">
+        <a class="worker-creature" href="{{ base_path }}/workers/{{ n.slug }}" aria-label="{{ n.name }}: {{ n.word }}">
+          <svg class="robot-svg" viewBox="0 0 64 58" role="img" aria-hidden="true">
+            <path class="robot-antenna" d="M32 8V4"/>
+            <circle class="robot-antenna-tip" cx="32" cy="3" r="2"/>
+            <path class="robot-arm arm-left" d="M18 31 10 38"/>
+            <path class="robot-arm arm-right" d="M46 31 54 38"/>
+            <path class="robot-leg leg-left" d="M25 43 21 51"/>
+            <path class="robot-leg leg-right" d="M39 43 43 51"/>
+            <rect class="robot-body" x="21" y="27" width="22" height="19" rx="4"/>
+            <rect class="robot-head" x="15" y="9" width="34" height="23" rx="8"/>
+            <path class="robot-arm-rest" d="M17 32 40 41"/>
+            <path class="robot-arm-rest" d="M47 32 24 41"/>
+            <path class="robot-leg-rest" d="M24 44 41 52"/>
+            <path class="robot-leg-rest" d="M40 44 23 52"/>
+            <circle class="robot-eye eye-open" cx="25" cy="19" r="2"/>
+            <circle class="robot-eye eye-open" cx="39" cy="19" r="2"/>
+            <path class="robot-eye eye-closed" d="M22 20q3 3 6 0m8 0q3 3 6 0"/>
+            <path class="robot-mouth mouth-smile" d="M26 25q6 5 12 0"/>
+            <circle class="robot-mouth mouth-sleep" cx="32" cy="25" r="2"/>
+          </svg>{% if not n.working %}<span class="sleep-z" aria-hidden="true">z</span>{% endif %}
         </a><strong>{{ n.name[:22] }}</strong><small class="worker-state">{{ n.word }}</small>
         {% if n.jobs %}<span class="worker-activity"><a class="worker-job" href="{{ base_path }}/jobs/{{ n.jobs[0].id }}">#{{ n.jobs[0].id }} · {{ n.jobs[0].title }}</a>{% if n.transmitting %}<small class="worker-traffic">· transmitting</small>{% elif n.quiet %}<small class="worker-traffic">· quiet {{ n.quiet }}</small>{% endif %}</span>{% endif %}
       </div>{% endfor %}

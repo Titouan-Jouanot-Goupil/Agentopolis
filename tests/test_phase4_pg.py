@@ -265,7 +265,12 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
 
     idea = city.call(city.records.job_create, pid, "Idea title", "Improve the page", "Some context", "It works.",
                      capability="cheap", kind="idea")
-    to_review(city, idea, {"summary": "Add a useful page."})
+    summary = ("**Title:** Add a useful page\n"
+               "**Why it helps:** It makes the project easier to use.\n"
+               "**Files involved:** README.md\n"
+               "**Done criteria:** The page explains the feature.\n"
+               "**Size:** S")
+    to_review(city, idea, {"summary": summary})
     assert city.get(f"/city/jobs/{idea}/turn-into-job").status_code == 303
     csrf = admin_session(city)
     assert "Turn into a job" in city.get(f"/city/jobs/{child['id']}").text
@@ -275,7 +280,10 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     assert "Branch" not in page
     assert city.post(f"/city/jobs/{idea}/dismiss").status_code in (400, 403)
     form = city.get(f"/city/jobs/{idea}/turn-into-job").text
-    assert "Add a useful page." in form and 'value="Idea title"' in form
+    assert "Add a useful page" in form and 'value="Add a useful page"' in form
+    assert "It makes the project easier to use." in form
+    assert "README.md" in form and "The page explains the feature." in form
+    assert "Run the project&#39;s tests and report the counts." in form
     assert city.post(f"/city/jobs/{idea}/turn-into-job", data={"csrf": "bad", "title": "x", "goal": "y"}).status_code in (400, 403)
     r = city.post(f"/city/jobs/{idea}/turn-into-job", data={"csrf": csrf, "title": "Real task", "goal": "Build it",
                    "done_criteria": "Tests pass", "context": "Edited context"})
@@ -285,7 +293,7 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     assert source["status"] == "accepted"
     assert (created["title"], created["goal"], created["context"], created["done_criteria"], created["kind"],
             created["status"], created["capability"]) == ("Real task", "Build it", "Edited context", "Tests pass",
-                                                               "work", "ready", "code")
+                                                               "work", "ready", "research")
 
     dismissed = city.call(city.records.job_create, pid, "Another idea", "Goal", kind="idea", capability="cheap")
     to_review(city, dismissed, {"summary": "Not wanted."})

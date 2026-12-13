@@ -42,6 +42,7 @@ BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds u
 JOB_WAIT = 600                  # seconds for running jobs to hand off
 TEST_WAIT = 3600                # seconds to let a running drill or attack scan (claims held for "testing") end
 TEST_POLL = 10
+FLUSH_INTERVAL = 5              # seconds between database snapshots of a running patch
 WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SELF_UPDATE_FILE = WORKDIR / "self-update.json"
 BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
@@ -70,6 +71,8 @@ class PatchRun:
         self.items: list[dict] = []
         self.run_id: int | None = None
         self._flushed = 0.0
+        self._flush_lock = asyncio.Lock()
+        self._flush_task: asyncio.Task | None = None
         self.probe = WebProbe()
         self._self_update: tuple | None = None
         self.self_updating = False      # a helper replaces this container right after the run
@@ -82,10 +85,28 @@ class PatchRun:
         del self.lines[:-3000]
 
     async def flush(self, result: str | None = None, force: bool = False) -> None:
-        if self.run_id is None or (not force and result is None and time.monotonic() - self._flushed < 5):
+        if self.run_id is None:
             return
-        self._flushed = time.monotonic()
-        await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
+        async with self._flush_lock:
+            if not force and result is None and time.monotonic() - self._flushed < FLUSH_INTERVAL:
+                return
+            await self.records.patch_update(self.run_id, self.items, "\n".join(self.lines), result)
+            self._flushed = time.monotonic()
+
+    async def _flush_while_running(self) -> None:
+        while True:
+            await asyncio.sleep(FLUSH_INTERVAL)
+            await self.flush(force=True)
+
+    async def _stop_periodic_flush(self) -> None:
+        if self._flush_task is None:
+            return
+        self._flush_task.cancel()
+        try:
+            await self._flush_task
+        except asyncio.CancelledError:
+            pass
+        self._flush_task = None
 
     async def incident(self, message: str, rollback: str | None = None) -> None:
         report.request("incident", message, rollback)
@@ -99,6 +120,7 @@ class PatchRun:
 
     async def run(self) -> str:
         self.run_id = await self.records.patch_start(self.trigger)
+        self._flush_task = asyncio.create_task(self._flush_while_running())
         result = "failed"
         try:
             result = await self._run()
@@ -111,13 +133,18 @@ class PatchRun:
                                 + (f" (already done: {', '.join(done)})" if done else ""),
                                 "Nothing was replaced after the error; previous images are tagged <image>:previous.")
         finally:
-            self.probe.stop()
-            if any(i.get("candidate") for i in self.items):
-                await self.cleanup()
-            if self.probe.total:
-                self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
-                         f" (longest outage {self.probe.longest:.0f} s)")
-            await self.flush(result)
+            try:
+                self.probe.stop()
+                if any(i.get("candidate") for i in self.items):
+                    await self.cleanup()
+                if self.probe.total:
+                    self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
+                             f" (longest outage {self.probe.longest:.0f} s)")
+            finally:
+                try:
+                    await self._stop_periodic_flush()
+                finally:
+                    await self.flush(result)
         if self._self_update and result == "ok":
             # last of all: the helper stops this container a few seconds later
             await self.self_update(*self._self_update, result)

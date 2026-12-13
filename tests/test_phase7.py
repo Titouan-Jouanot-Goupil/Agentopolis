@@ -15,6 +15,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,6 +44,8 @@ def compose_config(root: Path = ROOT) -> dict:
         "security": built("images/security/Dockerfile", "city-security:latest"),
         "worker-aider": built("images/worker-aider/Dockerfile", "city-worker-aider:latest", profiles=["workers"]),
         "worker-codex": built("images/worker-codex/Dockerfile", "city-worker-codex:latest", profiles=["workers"]),
+        "worker-antigravity": built("images/worker-antigravity/Dockerfile", "city-worker-antigravity:latest",
+                                    profiles=["workers"]),
         "preview": {"image": "city-preview:latest", "profiles": ["workers"],
                     "build": {"context": str(root / "images" / "preview"), "dockerfile": "Dockerfile"}},
         "tester": {"image": "city-security:latest"},
@@ -59,7 +62,7 @@ def compose_config(root: Path = ROOT) -> dict:
 def test_the_catalog_of_city_images():
     cat = images.catalog(compose_config())
     assert [i.name for i in cat] == ["city-db", "city-app", "city-ollama", "city-planner", "city-worker-aider",
-                                     "city-worker-codex", "city-preview", "city-scanner-testssl", "city-scanner-zap",
+                                     "city-worker-codex", "city-worker-antigravity", "city-preview", "city-scanner-testssl", "city-scanner-zap",
                                      "city-scanner-nuclei", "city-security"]
     by = {i.name: i for i in cat}
     assert by["city-app"].services == ["web", "dispatcher"] and by["city-app"].build_service == "web"
@@ -311,6 +314,7 @@ class FakeRecords:
         self.paused = None
         self.pauses = []
         self.open_vulns = open_vulns or {}
+        self.updates = []
 
     async def patch_start(self, trigger):
         rid = len(self.runs) + 1
@@ -321,6 +325,7 @@ class FakeRecords:
         self.runs[rid].update(images=json.loads(json.dumps(items)), log=log, finished=bool(result))
         if result:
             self.runs[rid]["result"] = result
+        self.updates.append((json.loads(json.dumps(items)), log, result))
 
     async def vulns_open(self, component=None, severities=None, limit=500):
         return self.open_vulns.get(component, [])
@@ -423,6 +428,62 @@ def run_patch(docker, records=None, **kw):
     run = patch.PatchRun(docker, records, trigger="test", **kw)
     result = asyncio.run(run.run())
     return result, records.runs[run.run_id], records
+
+
+def test_long_patch_step_flushes_log_and_image_progress_before_finishing(monkeypatch):
+    monkeypatch.setattr(patch, "FLUSH_INTERVAL", 0.01)
+    records = FakeRecords()
+
+    async def long_step(run):
+        run.items.append({"image": "city-app", "result": "building"})
+        run.log("building city-app")
+        await asyncio.sleep(0.04)
+        assert any(items == [{"image": "city-app", "result": "building"}]
+                   and "building city-app" in log and result is None
+                   for items, log, result in records.updates)
+        return "ok"
+
+    async def body():
+        run = patch.PatchRun(None, records, trigger="test")
+        monkeypatch.setattr(run, "_run", lambda: long_step(run))
+        assert await run.run() == "ok"
+
+    asyncio.run(body())
+
+
+def test_running_patch_page_refreshes_image_progress_and_log(client):
+    templates = client.app.app.state.inner.state.templates
+    template = templates.env.get_template("security_run.html")
+    run = {
+        "id": 64, "trigger": "nightly", "started_at": datetime.now(UTC), "finished_at": None, "result": None,
+        "images": [{"image": "city-app", "services": ["web"], "reasons": ["new base"], "result": "building"}],
+        "log": "12:00:00 building city-app",
+    }
+    context = {"admin": "alice", "csrf": "csrf",
+               "request": SimpleNamespace(url=SimpleNamespace(path="/city/security/runs/64")),
+               "results": {}, "run": run}
+
+    page = template.render(**context)
+    assert 'id="patch-run-live" hx-get="/city/security/runs/64"' in page
+    assert 'hx-select="#patch-run-live"' in page and 'hx-trigger="every 5s"' in page
+    assert "building city-app" in page and "building" in page
+
+    run["images"] = [{"image": "city-app", "services": ["web"], "reasons": ["new base"], "result": "testing"}]
+    run["log"] = "12:00:00 building city-app\n12:00:05 candidate passed"
+    refreshed = template.render(**context)
+    assert "candidate passed" in refreshed and "testing" in refreshed
+
+
+def test_security_live_fragment_links_to_unattached_patch_run(client):
+    fragment = client.app.app.state.inner.state.templates.env.get_template("partials/security_live.html").render(
+        base_path="/city", csrf="csrf", v={
+            "paused": None, "runs": [{"id": 64, "result": None}], "tasks_open": [],
+            "task_names": {"scan": "Scan now", "patch": "Patch now", "backup": "Back up now"},
+            "nightly": datetime.now(UTC), "auto_patch": False, "vm": None, "vm_at": None, "tasks": [],
+        })
+    assert 'id="security-live" hx-get="/city/security/live" hx-trigger="every 5s"' in fragment
+    assert 'href="/city/security/runs/64">Follow patch run #64</a>' in fragment
+    assert "Nothing running." not in fragment
 
 
 def ups(calls):
@@ -613,7 +674,7 @@ def test_the_new_security_container_records_its_self_update_when_the_helper_is_d
         async def patch_update(self, rid, images, log, result=None):
             self.run.update(images=images, log=log, result=result or self.run["result"])
 
-        async def stask_claim(self, kinds):
+        async def stask_claim(self, kinds, *, exclude_requested_by=(), only_requested_by=()):
             return None
 
         async def state_get(self, key):

@@ -99,6 +99,7 @@ REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks
 SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
 DEPS_PRUNE_SECONDS = 3600
+WATCHDOG_CLEANUP_KEY = "watchdog_cleanup_now"
 MAX_WORKER_TASKS = 2
 WORKER_TASK_TIMEOUTS = {"test": 600, "login": 900}
 CREDENTIAL_TARGET = "/run/city-git/credential.json"   # where a git container finds its credential
@@ -323,6 +324,25 @@ class Dispatcher:
             await self.records.worker_set_status(worker["id"], "idle")
             worker["status"], worker["last_error"] = "idle", None
         return True
+
+    async def deliver_signin_code(self, tid: int, cid: str) -> bool:
+        """A sign-in code the admin pasted on the Workers page (an adapter whose login
+        reads one, such as antigravity): written to /tmp/signin-code in the running
+        login container, where the adapter types it into the CLI. True once sent."""
+        key = f"signin_code:{tid}"
+        try:
+            pending = await self.records.state_get(key)
+            code = str((pending or {}).get("code") or "")
+            if not code:
+                return False
+            await self.records.state_set(key, {})
+            await self.docker.exec_run(cid, ["python3", "-c", "import sys; open('/tmp/signin-code', 'w').write(sys.argv[1])",
+                                             code], timeout=30)
+            log.info("worker task %s: sign-in code delivered to the login container", tid)
+            return True
+        except Exception as exc:  # noqa: BLE001 - the login goes on; the admin may paste again
+            log.warning("worker task %s: could not deliver the sign-in code: %s", tid, exc)
+            return False
 
     def login_volume(self, slug: str) -> str:
         return f"{self.settings.compose_project}_login-{slug}"
@@ -552,6 +572,7 @@ class Dispatcher:
                 await asyncio.sleep(5)
 
     async def tick(self) -> None:
+        await self.run_watchdog_cleanup()
         await self.sync_workers()
         for job_id in await self.records.jobs_requeue_expired():
             if job_id not in self.jobs:
@@ -1056,8 +1077,8 @@ class Dispatcher:
         if removed:
             log.info("dependency installs removed: %s", ", ".join(removed))
 
-    async def prune_jobs(self) -> None:
-        if time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
+    async def prune_jobs(self, *, force: bool = False) -> None:
+        if not force and time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
             return
         self._jobs_pruned = time.monotonic()
         root = Path(self.settings.projects_dir)
@@ -1092,6 +1113,16 @@ class Dispatcher:
         if deleted or removed_archive:
             log.info("finished jobs removed: %s; archive lines pruned: %s", ", ".join(deleted) or "none",
                      removed_archive)
+
+    async def run_watchdog_cleanup(self) -> None:
+        request = await self.records.state_get(WATCHDOG_CLEANUP_KEY)
+        if not request or not request.get("requested"):
+            return
+        log.info("running requested disk cleanup")
+        await self.prune_jobs(force=True)
+        await self.prune_previews()
+        await self.records.state_delete(WATCHDOG_CLEANUP_KEY)
+        log.info("requested disk cleanup finished")
 
     # ----- automatic reviews -----
 
@@ -1613,7 +1644,7 @@ class Dispatcher:
         cid = await self.docker.create(f"city-{kind}-{w['slug']}-{secrets.token_hex(3)}", rs.to_api())
         if w["cost_class"] == "paid":
             self.job_worker[-tid] = w["id"]          # counts as the paid worker's one run meanwhile
-        cancelled = timed_out = False
+        cancelled = timed_out = code_sent = False
         try:
             await self.docker.start(cid)
             log.info("worker %s: %s container started", w["slug"], kind)
@@ -1625,6 +1656,8 @@ class Dispatcher:
                     break
                 out, err = await self.docker.logs(cid, tail=200)
                 status = await self.records.wtask_output(tid, redact(tail_lines(out + err, 60)))
+                if kind == "login" and not code_sent:
+                    code_sent = await self.deliver_signin_code(tid, cid)
                 if status == "cancelled" and not cancelled:
                     cancelled = True
                     await self.docker.kill(cid)
@@ -1653,7 +1686,7 @@ class Dispatcher:
     async def start_restarts(self) -> None:
         if self.restarts:
             return
-        task = await self.records.stask_claim(("restart",))
+        task = await self.records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
         if task:
             t = asyncio.create_task(self.run_restart(task))
             self.restarts.add(t)

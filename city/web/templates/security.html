@@ -14,10 +14,17 @@
   <button type="button" data-push-test>Send test</button>
   <span data-push-status role="status" class="muted"></span>
 </section>
+{% if v.needs_you %}
+<section class="panel" id="needs-you">
+  <h2>Needs you</h2>
+  <ul>
+    {% for item in v.needs_you %}<li>{{ item.text }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 <div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% include "partials/security_live.html" %}
-</div>
 
 <section class="panel" id="settings-changes">
   <h2>settings.toml changes</h2>

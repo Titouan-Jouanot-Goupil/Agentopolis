@@ -23,7 +23,7 @@ from pathlib import Path
 
 COST_CLASSES = ("free", "included", "paid")
 CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
-ADAPTERS = ("claude", "codex", "aider", "command", "drill")
+ADAPTERS = ("claude", "codex", "antigravity", "aider", "command", "drill")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
 # After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
@@ -55,6 +55,8 @@ ADAPTER_SPECS = {
                          "Aider with a model name and an endpoint: the local model, or a free API tier"),
     "codex": AdapterSpec("city-worker-codex:latest", "egress", True, False,
                          "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
+    "antigravity": AdapterSpec("city-worker-antigravity:latest", "egress", True, False,
+                               "Google Antigravity CLI, signed in with a free Google account (never an API key)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
     # On `models` so a drill can cut a running job's network.
     "drill": AdapterSpec("city-worker-aider:latest", "models", False, False,
@@ -224,6 +226,8 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         network = "none"
     if wf.adapter == "codex" and network != "egress":
         err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
+    if wf.adapter == "antigravity" and network != "egress":
+        err("the antigravity adapter needs network = \"egress\": it reaches Google's servers")
     wf.network = network
 
     limits = data.get("limits", {})
@@ -398,6 +402,80 @@ def set_enabled(text: str, enabled: bool) -> str:
     if data.get("enabled") is not enabled:
         raise ValueError("could not change the enabled line: edit the file by hand")
     return new
+
+
+def set_capabilities(text: str, capabilities: list[str]) -> str:
+    """Replace only the top-level capability array, keeping other file text and comments."""
+    selected = list(dict.fromkeys(capabilities))
+    if not selected or any(capability not in CAPABILITIES for capability in selected):
+        raise ValueError(f"capabilities must be a non-empty list taken from {', '.join(CAPABILITIES)}")
+
+    first_table = _TABLE_RE.search(text)
+    head_end = first_table.start() if first_table else len(text)
+    head = text[:head_end]
+    key = re.search(r"(?m)^([ \t]*capabilities[ \t]*=[ \t]*)\[", head)
+    if key is None:
+        raise ValueError("could not find the top-level capabilities array")
+
+    start = key.end()
+    quoted = False
+    escaped = False
+    comment = False
+    end = None
+    for index in range(start, len(head)):
+        char = head[index]
+        if comment:
+            if char == "\n":
+                comment = False
+            continue
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+            continue
+        if char == "#":
+            comment = True
+        elif char == '"':
+            quoted = True
+        elif char == "]":
+            end = index
+            break
+    if end is None:
+        raise ValueError("could not find the end of the top-level capabilities array")
+
+    contents = head[start:end]
+    comments = []
+    quoted = escaped = False
+    for line in contents.splitlines():
+        for index, char in enumerate(line):
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char == "#":
+                whitespace = line[:index]
+                comments.append(whitespace[len(whitespace.rstrip(" \t")):] + line[index:])
+                break
+        escaped = False
+
+    values = ", ".join(toml_str(capability) for capability in selected)
+    preserved_comments = "".join("\n" + comment_line for comment_line in comments)
+    updated = text[:start] + values + "]" + preserved_comments + text[end + 1:]
+    try:
+        data = tomllib.loads(updated)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"the file would not be valid TOML: {exc}") from None
+    if data.get("capabilities") != selected:
+        raise ValueError("could not change the capabilities array: edit the file by hand")
+    return updated
 
 
 def worker_path(directory: str | Path, slug: str) -> Path:

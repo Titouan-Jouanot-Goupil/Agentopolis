@@ -650,6 +650,84 @@ class Records:
             (include_removed,),
         )
 
+    async def worker_capability_records(self) -> list[dict]:
+        """Finished job history and per-attempt run times by final worker and capability."""
+        return await self._all(
+            "WITH finished_jobs AS ("
+            " SELECT j.*, w.config FROM jobs j JOIN workers w ON w.id = j.worker_id"
+            " WHERE j.attempts > 0 AND j.status IN ('in_review', 'accepted', 'split', 'failed', 'cancelled')"
+            " AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%' AND j.capability <> 'drill'"
+            " AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
+            "), time_jobs AS ("
+            " SELECT * FROM finished_jobs WHERE status <> 'cancelled'"
+            "), attempt_pairs AS ("
+            " SELECT j.id AS job_id, j.worker_id, j.capability, start_event.at AS started_at,"
+            " finish_event.at AS finished_at,"
+            " EXTRACT(EPOCH FROM (finish_event.at - start_event.at))::float8 AS duration_seconds"
+            " FROM time_jobs j"
+            " JOIN events start_event ON start_event.job_id = j.id AND start_event.worker_id = j.worker_id"
+            "   AND start_event.kind = 'started'"
+            " JOIN LATERAL ("
+            "   SELECT e.id, e.at FROM events e"
+            "   WHERE e.job_id = j.id AND e.worker_id = start_event.worker_id"
+            "     AND e.id > start_event.id AND e.kind IN ('report', 'failed')"
+            "     AND NOT EXISTS (SELECT 1 FROM events next_start"
+            "       WHERE next_start.job_id = j.id AND next_start.worker_id = start_event.worker_id"
+            "         AND next_start.kind = 'started' AND next_start.id > start_event.id AND next_start.id < e.id)"
+            "   ORDER BY e.id LIMIT 1"
+            " ) finish_event ON TRUE"
+            "), duration_samples AS ("
+            " SELECT job_id, worker_id, capability, duration_seconds FROM attempt_pairs"
+            " WHERE duration_seconds >= 10"
+            " UNION ALL"
+            " SELECT j.id, j.worker_id, j.capability,"
+            " EXTRACT(EPOCH FROM (j.finished_at - j.started_at))::float8"
+            " FROM time_jobs j"
+            " WHERE j.started_at IS NOT NULL AND j.finished_at IS NOT NULL"
+            "   AND EXTRACT(EPOCH FROM (j.finished_at - j.started_at)) >= 10"
+            "   AND COALESCE(j.report->>'outcome', '') NOT IN ('quota', 'handoff')"
+            "   AND NOT EXISTS (SELECT 1 FROM attempt_pairs p WHERE p.job_id = j.id)"
+            "), history AS ("
+            " SELECT j.worker_id, j.capability, count(*)::int AS runs,"
+            " count(*) FILTER (WHERE j.status = 'accepted')::int AS accepted,"
+            " count(*) FILTER (WHERE j.status = 'accepted' AND j.attempts = 1)::int AS first_try,"
+            " count(*) FILTER (WHERE j.attempts > 1)::int AS came_back,"
+            " count(*) FILTER (WHERE (j.status IN ('split', 'failed')"
+            "   OR (j.status = 'cancelled' AND j.attempts > 0) OR j.report->>'outcome' = 'error')"
+            "   AND COALESCE(j.report->>'outcome', '') NOT IN ('quota', 'handoff'))::int AS failed,"
+            " avg(j.attempts)::float8 AS average_attempts"
+            " FROM finished_jobs j GROUP BY j.worker_id, j.capability"
+            "), worker_times AS ("
+            " SELECT worker_id, capability,"
+            " percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_seconds / 60.0::float8) AS median_minutes,"
+            " count(*)::int AS timed_runs"
+            " FROM duration_samples GROUP BY worker_id, capability"
+            "), capability_times AS ("
+            " SELECT capability,"
+            " percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_seconds / 60.0::float8) AS capability_median_minutes,"
+            " count(DISTINCT worker_id)::int AS workers_with_data"
+            " FROM duration_samples GROUP BY capability"
+            ")"
+            " SELECT h.*, wt.median_minutes, COALESCE(wt.timed_runs, 0)::int AS timed_runs,"
+            " ct.capability_median_minutes, COALESCE(ct.workers_with_data, 0)::int AS workers_with_data,"
+            " COALESCE((w.config->'limits'->>'job_minutes')::float8, 60.0) AS job_minutes"
+            " FROM history h JOIN workers w ON w.id = h.worker_id"
+            " LEFT JOIN worker_times wt ON wt.worker_id = h.worker_id AND wt.capability = h.capability"
+            " LEFT JOIN capability_times ct ON ct.capability = h.capability"
+        )
+
+    async def worker_capability_gaps(self) -> list[dict]:
+        """Queued jobs whose capability no enabled, non-drill worker currently has."""
+        return await self._all(
+            "SELECT j.id, j.capability FROM jobs j"
+            " WHERE j.status IN ('ready', 'retry') AND j.kind <> 'idea' AND j.kind NOT LIKE 'drill%'"
+            " AND j.capability <> 'drill'"
+            " AND NOT EXISTS (SELECT 1 FROM workers w"
+            "   WHERE w.status <> 'removed' AND w.adapter <> 'drill' AND left(w.slug, 6) <> 'drill-'"
+            "     AND w.config->'enabled' = 'true'::jsonb AND w.capabilities @> ARRAY[j.capability])"
+            " ORDER BY j.capability, j.id"
+        )
+
     async def worker_by_slug(self, slug: str) -> dict | None:
         return await self._one(f"SELECT {self.WORKER_COLUMNS} WHERE w.slug = %s", (slug,))
 
@@ -1161,14 +1239,24 @@ class Records:
         )
         return row["id"] if row else None
 
-    async def stask_claim(self, kinds: tuple[str, ...] | list[str]) -> dict | None:
+    async def stask_claim(self, kinds: tuple[str, ...] | list[str], *,
+                          exclude_requested_by: tuple[str, ...] | list[str] = (),
+                          only_requested_by: tuple[str, ...] | list[str] = ()) -> dict | None:
         """The oldest pending task of these kinds (the security service and the
         tester share the queue, each with its own kinds)."""
+        filters = ""
+        params: list = [list(kinds)]
+        if only_requested_by:
+            filters += " AND requested_by = ANY(%s)"
+            params.append(list(only_requested_by))
+        if exclude_requested_by:
+            filters += " AND requested_by <> ALL(%s)"
+            params.append(list(exclude_requested_by))
         return await self._one(
             "UPDATE security_tasks SET status = 'running', started_at = now() WHERE id = ("
             " SELECT id FROM security_tasks WHERE status = 'pending' AND kind = ANY(%s)"
-            " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
-            " RETURNING *", (list(kinds),))
+            + filters + " ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)"
+            " RETURNING *", tuple(params))
 
     async def stask_finish(self, task_id: int, ok: bool, error: str | None = None) -> None:
         await self._exec(
