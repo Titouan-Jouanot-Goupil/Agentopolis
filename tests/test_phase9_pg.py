@@ -271,9 +271,14 @@ def test_restart_tasks_are_run_by_the_dispatcher(pg_dsn, tmp_path):
             await asyncio.gather(*d.restarts)
             row = await records._one("SELECT status, error FROM security_tasks WHERE id = %s", (t2,))
             assert row["status"] == "failed" and "no container" in row["error"]
-            # the security service and the tester never take a restart
-            await records.stask_create("restart", "alice", {"service": "ollama"})
-            assert await records.stask_claim(("scan", "patch", "health", "drills")) is None
+            t_admin = await records.stask_create("restart", "alice", {"service": "ollama"})
+            t_watchdog = await records.stask_create("restart", "watchdog", {"service": "web"})
+            claimed = await records.stask_claim(("restart",), only_requested_by=("watchdog",))
+            assert claimed["id"] == t_watchdog
+            assert (await records._one("SELECT status FROM security_tasks WHERE id = %s", (t_admin,)))["status"] == "pending"
+            await records.stask_finish(t_watchdog, True)
+            admin_restart = await records.stask_claim(("restart",), exclude_requested_by=("watchdog",))
+            assert admin_restart["id"] == t_admin
         finally:
             await pool.close()
 
@@ -307,6 +312,11 @@ def test_worker_minutes_cover_every_worker(pg_dsn, tmp_path):
 
 def test_the_city_page_shows_the_live_state(city9):
     c = city9
+    pid = c.call(c.records.project_create, "map-site", "/srv/city/projects/map-site", None)
+    c.call(c.records.project_set_repo, pid, "ready", "main")
+    c.call(c.records.jobs_create, pid, [
+        {"title": "First waiting job", "goal": "g", "done_criteria": "d"},
+        {"title": "Second waiting job", "goal": "g", "done_criteria": "d"}])
     now = time.time()
     c.call(c.records.live_save, "live", live_snapshot(
         db={"state": "running", "health": "healthy", "moved_at": now, "rx_bps": 1200, "mem": 50 << 20,
@@ -315,7 +325,12 @@ def test_the_city_page_shows_the_live_state(city9):
     r = c.get("/city/")
     assert r.status_code == 200
     page = r.text
-    assert 'hx-get="/city/live"' in c.get("/city/live").text and "<svg" in page and "Planner" in page
+    live = c.get("/city/live").text
+    assert 'hx-get="/city/live"' in live and "<svg" in page and "Planner" in page
+    assert live.count('class="project-building"') == 1
+    assert f'data-project-id="{pid}" data-count="2"' in live and "2 waiting jobs" in live
+    assert 'class="tower-window tower-window-main"' in live and 'class="robot-svg"' in live
+    assert 'data-motion-toggle' in live
     assert "stopped (exit code 137)" in page and "transmitting" in page and "Local" in page
     assert c.get("/city/live").text.count('id="city-live"') == 1
     b = c.get("/city/banner").text
@@ -567,8 +582,13 @@ def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, mon
             w = await records.worker_by_slug("local")
             assert w["status"] == "error" and "other adapter code than the city" in w["last_error"]
             assert (await records.job_get(job_id))["status"] == "ready" and not d.jobs
+            # One forced patch task was filed for city-worker-aider and remembered in city_state
+            open_tasks = await records.stasks_open()
+            assert len(open_tasks) == 1 and open_tasks[0]["kind"] == "patch"
+            assert open_tasks[0]["options"] == {"force": True, "only": ["city-worker-aider"]}
             await d.start_jobs()
             assert docker.probes == 1                                       # one check per image build
+            assert len(await records.stasks_open()) == 1                    # no duplicate task
             # rebuilt from the city's tree: a new image id, the city's code
             docker.image, docker.code = "sha256:new", service.ADAPTER_CODE
             claimed = []
@@ -584,3 +604,49 @@ def test_a_worker_image_with_old_adapter_code_takes_no_job(pg_dsn, tmp_path, mon
             await pool.close()
 
     asyncio.run(body())
+
+
+def test_stale_worker_rebuild_failure_shown_on_workers_page(city9):
+    c = city9
+    (c.tmp / "workers" / "local.toml").write_text(LOCAL)
+    from city.dispatcher import service
+
+    async def setup_stale():
+        d = Dispatcher(c.settings, c.records, None)
+        await d.sync_workers(True)
+        w = await c.records.worker_by_slug("local")
+        await c.records.worker_set_status(
+            w["id"], "error",
+            "image city-worker-aider:latest has other adapter code than the city (built before the last update): "
+            "docker compose --profile workers build",
+        )
+        rid = await c.records.patch_start("asked by dispatcher")
+        await c.records.patch_update(
+            rid, [{"image": "city-worker-aider", "reasons": ["forced"], "result": "rolled_back",
+                   "why": "check failed: /opt/aider/bin/aider --version; the running image stays"}],
+            "build log", "rolled_back",
+        )
+        tid = await c.records.stask_create("patch", "dispatcher", {"force": True, "only": ["city-worker-aider"]})
+        await c.records.stask_finish(tid, True)
+        await c.records.state_set("worker_image_rebuilds", {"images": {
+            "city-worker-aider": {"hash": service.ADAPTER_CODE, "task_id": tid, "status": "failed",
+                                  "error": "check failed: /opt/aider/bin/aider --version; the running image stays",
+                                  "run_id": rid},
+        }})
+        return rid
+
+    rid = c.call(setup_stale)
+    for path in ("/city/workers", "/city/workers/cards", "/city/workers/local", "/city/workers/local/live"):
+        body = c.get(path).text
+        assert "Automatic rebuild failed:" in body, path
+        assert "check failed: /opt/aider/bin/aider --version" in body, path
+        assert f"/city/security/runs/{rid}" in body, path
+
+    # Patch run page also renders cleanly when findings have no 'before' (first build via --image)
+    rid2 = c.call(c.records.patch_start, "asked by cli")
+    c.call(c.records.patch_update, rid2, [
+        {"image": "city-worker-codex", "services": [], "reasons": ["not built yet"],
+         "findings": {"after": {"CRITICAL": 0, "HIGH": 1}}, "result": "rolled_out"}
+    ], "built", "ok")
+    run_page = c.get(f"/city/security/runs/{rid2}")
+    assert run_page.status_code == 200 and "0, 1" in run_page.text

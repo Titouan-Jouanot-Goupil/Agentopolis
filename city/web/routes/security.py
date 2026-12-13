@@ -21,6 +21,8 @@ from city.tester import drills as tester_drills
 from city.tester import service as tester_service
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
+from city.notify_push import push_all, vapid_keys
+from city.web.needs import needs_you
 
 
 def masked_changes(entries: list) -> list:
@@ -119,6 +121,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "nightly": next_nightly(settings.security_nightly_utc, now), "auto_patch": settings.security_auto_patch,
         "severities": SEVERITIES,
         "tests": await tests_view(records, settings, tasks_open),
+        "needs_you": await needs_you(records),
     }
 
 
@@ -157,9 +160,53 @@ async def security_page(request: Request, component: str | None = None, note: st
                         "busy": "One of those is already waiting or running."}.get(note or ""))
 
 
+@router.get("/push/key")
+async def push_key(request: Request):
+    await admin(request)
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"publicKey": (await vapid_keys(request.app.state.records))["public"]},
+                        headers={"cache-control": "no-store"})
+
+
+@router.post("/push/subscribe")
+async def push_subscribe(request: Request):
+    session = await admin(request)
+    form = await checked_form(request, session)
+    try:
+        sub = __import__("json").loads(str(form.get("subscription", "")))
+        endpoint = str(sub["endpoint"])
+        keys = sub["keys"]
+        p256dh, auth_key = str(keys["p256dh"]), str(keys["auth"])
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(400, "invalid push subscription")
+    if not endpoint.startswith("https://") or len(endpoint) > 4096 or len(p256dh) > 256 or len(auth_key) > 256:
+        raise HTTPException(400, "invalid push subscription")
+    await request.app.state.records.push_subscription_add(endpoint, p256dh, auth_key)
+    return {"ok": True}
+
+
+@router.post("/push/unsubscribe")
+async def push_unsubscribe(request: Request):
+    session = await admin(request)
+    form = await checked_form(request, session)
+    endpoint = str(form.get("endpoint", ""))
+    if len(endpoint) > 4096:
+        raise HTTPException(400, "invalid endpoint")
+    await request.app.state.records.push_subscription_delete(endpoint)
+    return {"ok": True}
+
+
+@router.post("/push/test")
+async def push_test(request: Request):
+    session = await admin(request)
+    await checked_form(request, session)
+    await push_all(request.app.state.records, "Agentopolis test", "Phone notifications are working", "/city/security")
+    return {"ok": True}
+
+
 @router.get("/security/live", response_class=HTMLResponse)
 async def security_live(request: Request) -> Response:
-    """What runs now, polled while a task is open."""
+    """What runs now, polled while a task or patch run is open."""
     session = await admin(request)
     return render(request, "partials/security_live.html", session, v=await _view(request, None))
 

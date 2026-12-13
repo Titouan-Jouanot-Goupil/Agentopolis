@@ -20,12 +20,15 @@ from city.security import backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
 from city.security.compose import Compose, clean_clone
+from city.workers.files import WORKER_REBUILD_KEY
+from city.dispatcher.docker import service_of
 
 log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
 KINDS = ("scan", "patch", "rollback", "backup")   # its share of security_tasks; the tester takes the rest
+WATCHDOG_RESTARTS = ("restart",)
 
 
 def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
@@ -54,6 +57,8 @@ class SecurityService:
         # so after it started: look for it on every pass, not only at start.
         await patch.finish_self_update(self.records, log=log.info)
         task = await self.records.stask_claim(KINDS)
+        if not task:
+            task = await self.records.stask_claim(WATCHDOG_RESTARTS, only_requested_by=("watchdog",))
         if task:
             await self.do(task)
             return True
@@ -77,6 +82,7 @@ class SecurityService:
             log.warning("job claims were paused by an interrupted patch run: resumed")
         if n:
             log.warning("closed %d task(s) or run(s) interrupted by a restart", n)
+            await self._fail_interrupted_worker_rebuilds()
         await patch.finish_self_update(self.records, log=log.info)
 
     async def nightly(self) -> None:
@@ -117,13 +123,14 @@ class SecurityService:
     async def do(self, task: dict) -> None:
         kind, options = task["kind"], task.get("options") or {}
         who = task.get("requested_by") or "admin"
+        service = str(options.get("service") or "") if kind == "restart" else ""
         log.info("task %s: %s (%s)", task["id"], kind, who)
         try:
             if kind == "scan":
                 summary = await scan.scan(self.docker, self.records, f"asked by {who}", log=log.info)
                 ok, err = "error" not in summary, summary.get("error")
             elif kind == "patch":
-                result = await self.patch(options, f"asked by {who}")
+                result = await self.patch(options, f"asked by {who}", task_id=task["id"])
                 ok, err = result in ("ok", "nothing", "refused", "rolled_back"), None if result != "failed" else "failed"
             elif kind == "rollback":
                 result = await self.rollback_last(who)
@@ -131,20 +138,93 @@ class SecurityService:
             elif kind == "backup":
                 ok = await self.backup() is not None
                 err = None if ok else "the backup failed (see the Security page)"
+            elif kind == "restart":
+                if who != "watchdog":
+                    ok, err = False, "ordinary service restarts are owned by the dispatcher"
+                    await self.records.stask_finish(task["id"], ok, err)
+                    return
+                project = self.settings.compose_project
+                found = [c for c in await self.docker.list(f"com.docker.compose.project={project}")
+                         if service_of(c) == service]
+                if not found:
+                    ok, err = False, f"no container for the service {service!r}"
+                else:
+                    ok, err = True, None
+                    watchdog = who == "watchdog"
+                    state = (await self.records.state_get("watchdog_unhealthy")) or {}
+                    pending = state.get(service) or {}
+                    if watchdog and pending.get("phase") != "restart_requested":
+                        log.info("watchdog restart skipped: no longer pending for service %s", service)
+                    elif watchdog and not await self._service_unhealthy(found):
+                        await self._watchdog_restart_state(service, None)
+                        log.info("watchdog restart skipped: service %s recovered before the task ran", service)
+                    elif watchdog and service == "planner" and int(pending.get("checks", 0)) < 3 \
+                            and await self._planner_session_active():
+                        await self._watchdog_restart_state(service, "deferred")
+                        log.info("watchdog planner restart deferred: admin session became active")
+                    else:
+                        for container in found:
+                            await self.docker.restart(container["Id"])
+                        if watchdog:
+                            await self._watchdog_restart_state(service, "post_restart")
+                        await self.records.event(None, None, "service restarted",
+                                                 {"service": service, "by": who})
+                        log.info("restarted service %s once (%s)", service, who)
+                if not ok and who == "watchdog":
+                    await self._watchdog_restart_state(service, "restart_failed", err)
             else:
                 ok, err = False, f"unknown task {kind}"
         except Exception as exc:  # noqa: BLE001
             log.exception("task %s failed", task["id"])
             ok, err = False, f"{type(exc).__name__}: {exc}"
+            if kind == "patch":
+                await self._fail_worker_rebuild_task(task["id"], err)
+            if kind == "restart" and who == "watchdog":
+                await self._watchdog_restart_state(service, "restart_failed", err)
         await self.records.stask_finish(task["id"], ok, err)
 
-    async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None) -> str:
+    async def _service_unhealthy(self, containers: list[dict]) -> bool:
+        for container in containers:
+            info = await self.docker.inspect(container["Id"]) or {}
+            state = info.get("State") or {}
+            if state.get("Status") != "running" or (state.get("Health") or {}).get("Status") \
+                    not in ("healthy", None, "starting"):
+                return True
+        return False
+
+    async def _planner_session_active(self) -> bool:
+        from city.tester.health import planner_session_active
+
+        return await planner_session_active(self.settings)
+
+    async def _watchdog_restart_state(self, service: str, phase: str | None, error: str | None = None) -> None:
+        state = (await self.records.state_get("watchdog_unhealthy")) or {}
+        entry = state.get(service)
+        if not entry or entry.get("phase") != "restart_requested":
+            return
+        if phase is None:
+            state.pop(service, None)
+        else:
+            entry.update({"phase": phase, "stopped": phase == "restart_failed"})
+            if phase == "post_restart":
+                entry["checks"] = 0
+                entry["restart_requested"] = True
+            elif phase == "deferred":
+                entry["restart_requested"] = False
+            if error:
+                entry["error"] = error[:500]
+            state[service] = entry
+        await self.records.state_set("watchdog_unhealthy", state)
+
+    async def patch(self, options: dict, trigger: str, initial_log: list[str] | None = None,
+                    *, task_id: int | None = None) -> str:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
                              only=options.get("only") or None, drill_break=options.get("drill_break") or None,
                              require_report=self.settings.security_require_report,
                              keep_canary=bool(options.get("keep_canary")), initial_log=initial_log)
         result = await run.run()
         log.info("patch run %s: %s", run.run_id, result)
+        await self._record_worker_rebuilds(run, result, task_id=task_id)
         if run.self_updating:
             log.info("a helper replaces this container now: the next scan is the next night's")
         elif result in ("ok", "rolled_back"):
@@ -153,6 +233,69 @@ class SecurityService:
             except Exception:  # noqa: BLE001
                 log.exception("scan after the patch run failed")
         return result
+
+    async def _record_worker_rebuilds(self, run: patch.PatchRun, result: str, *, task_id: int | None = None) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        if not images:
+            return
+        by_image = {item.get("image"): item for item in run.items if item.get("image")}
+        changed = False
+        for img_name, entry in list(images.items()):
+            if not isinstance(entry, dict):
+                continue
+            item = by_image.get(img_name)
+            if item is None and not (task_id is not None and entry.get("task_id") == task_id):
+                continue
+            updated = dict(entry)
+            if run.run_id is not None:
+                updated["run_id"] = run.run_id
+            if item and item.get("result") == "rolled_out":
+                updated["status"] = "done"
+                updated.pop("error", None)
+            else:
+                why = ((item or {}).get("why")
+                       or f"patch run #{run.run_id} ended {(item or {}).get('result') or result}")
+                updated["status"] = "failed"
+                updated["error"] = str(why)[:500]
+            if updated != entry:
+                images[img_name] = updated
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+
+    async def _fail_worker_rebuild_task(self, task_id: int, error: str) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        changed = False
+        for img_name, entry in list(images.items()):
+            if isinstance(entry, dict) and entry.get("task_id") == task_id:
+                images[img_name] = {**entry, "status": "failed", "error": str(error)[:500]}
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
+
+    async def _fail_interrupted_worker_rebuilds(self) -> None:
+        if not hasattr(self.records, "state_get"):
+            return
+        state = await self.records.state_get(WORKER_REBUILD_KEY) or {}
+        images = dict(state.get("images") or {})
+        changed = False
+        for img_name, entry in list(images.items()):
+            if not isinstance(entry, dict) or entry.get("status") != "requested":
+                continue
+            tid = entry.get("task_id")
+            task = await self.records.stask_get(int(tid)) if tid and hasattr(self.records, "stask_get") else None
+            if task and task["status"] in ("failed", "cancelled"):
+                images[img_name] = {**entry, "status": "failed",
+                                    "error": str(task.get("error") or "interrupted by a restart")[:500]}
+                changed = True
+        if changed:
+            await self.records.state_set(WORKER_REBUILD_KEY, {"images": images})
 
     async def backup(self):
         return await backups.backup(self.docker, self.records, daily=self.settings.security_keep_backups,

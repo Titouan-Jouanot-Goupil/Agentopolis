@@ -192,17 +192,12 @@ def worker(**kw):
     return w
 
 
-def test_worker_species_uses_adapter_then_model():
-    assert citymap.worker_species("codex") == "fox"
-    assert citymap.worker_species("aider", "ollama_chat/qwen") == "turtle"
-    assert citymap.worker_species("custom", "local-small") == "turtle"
-    assert citymap.worker_species("custom", "remote-model") == "cat"
-    assert citymap.worker_species(None, None) == "cat"
-
-
-def test_worker_map_view_carries_creature_species():
-    v = citymap.city_view(snapshot(), [worker(adapter="codex")], {})
-    assert v["workers"][0]["species"] == "fox"
+def test_a_map_creature_walks_only_while_its_worker_has_a_job():
+    live = snapshot()
+    live["jobs"] = {"12": {"worker": "local"}}
+    resting = citymap.city_view(snapshot(), [worker(status="working", running=1)], {})["workers"][0]
+    working = citymap.city_view(live, [worker(status="working", running=1)], {})["workers"][0]
+    assert not resting["working"] and working["working"]
 
 
 def test_workers_show_their_job_traffic_and_quiet_time():
@@ -590,3 +585,102 @@ def test_the_adapter_code_check_of_an_image():
     assert verdict(ProbeDocker(err="usage: python -m city.adapters [run|test|login] (got 'version')\n")) is False
     assert verdict(ProbeDocker(out="something else\n")) is None          # cannot tell: jobs still run
     assert verdict(ProbeDocker(fail=True)) is None
+
+
+def test_stale_worker_image_requests_one_forced_patch_per_hash(monkeypatch):
+    from city.config import Settings
+    from city.dispatcher import service
+    from city.workers.files import WORKER_REBUILD_KEY
+
+    monkeypatch.setattr(service, "IMAGE_CHECK_SECONDS", 0)
+
+    class Records:
+        def __init__(self):
+            self.state: dict[str, dict] = {}
+            self.running_patch: dict | None = None
+            self.open_patch = False
+            self.tasks: list[tuple[str, str, dict]] = []
+            self.statuses: list[tuple[int, str, str | None]] = []
+            self.workers = [
+                {"id": 1, "slug": "aider-1", "adapter": "aider", "image": "city-worker-aider:latest",
+                 "status": "idle", "last_error": None, "available_at": datetime.now(UTC) - timedelta(seconds=1),
+                 "cost_class": "free", "max_running": 1, "capabilities": ["code"], "config": {"network": "egress"}},
+                {"id": 2, "slug": "aider-2", "adapter": "aider", "image": "city-worker-aider:latest",
+                 "status": "idle", "last_error": None, "available_at": datetime.now(UTC) - timedelta(seconds=1),
+                 "cost_class": "free", "max_running": 1, "capabilities": ["code"], "config": {"network": "egress"}},
+                {"id": 3, "slug": "codex-1", "adapter": "codex", "image": "city-worker-codex:latest",
+                 "status": "idle", "last_error": None, "available_at": datetime.now(UTC) - timedelta(seconds=1),
+                 "cost_class": "free", "max_running": 1, "capabilities": ["code"], "config": {"network": "egress"}},
+            ]
+
+        async def city_paused(self):
+            return None
+
+        async def claims_paused(self):
+            return None
+
+        async def workers_list(self):
+            return self.workers
+
+        async def worker_set_status(self, wid, status, error=None):
+            self.statuses.append((wid, status, error))
+            for w in self.workers:
+                if w["id"] == wid:
+                    w["status"], w["last_error"] = status, error
+
+        async def state_get(self, key):
+            return self.state.get(key)
+
+        async def state_set(self, key, value):
+            self.state[key] = value
+
+        async def patch_running(self):
+            return self.running_patch
+
+        async def stask_create(self, kind, requested_by, options=None):
+            if self.open_patch:
+                return None
+            self.open_patch = True
+            self.tasks.append((kind, requested_by, options))
+            return len(self.tasks)
+
+    class StaleDocker(ProbeDocker):
+        async def image_id(self, image):
+            return f"sha256:{image}"
+
+    records = Records()
+    d = service.Dispatcher(Settings(job_memory_mb=1, memory_reserve_mb=0), records,
+                           StaleDocker(out='CITY-RESULT {"code": "0123456789abcdef"}\n'))
+
+    # 1. First pass: aider-1 queues one forced patch for city-worker-aider; aider-2 shares the image (no duplicate);
+    # codex-1 sees open_patch=True so it waits without recording its hash yet.
+    asyncio.run(d.start_jobs())
+    assert records.tasks == [("patch", "dispatcher", {"force": True, "only": ["city-worker-aider"]})]
+    rebuilds = records.state[WORKER_REBUILD_KEY]["images"]
+    assert list(rebuilds) == ["city-worker-aider"]
+    assert rebuilds["city-worker-aider"]["hash"] == service.ADAPTER_CODE
+
+    # 2. While a patch run is running (even if stask queue cleared), codex-1 still does NOT ask
+    records.open_patch = False
+    records.running_patch = {"id": 99}
+    asyncio.run(d.start_jobs())
+    assert len(records.tasks) == 1
+
+    # 3. Once the patch run finishes, codex-1 queues once; aider still does NOT repeat
+    records.running_patch = None
+    asyncio.run(d.start_jobs())
+    assert len(records.tasks) == 2
+    assert records.tasks[1] == ("patch", "dispatcher", {"force": True, "only": ["city-worker-codex"]})
+
+    # 4. After a failed attempt for the same hash, it STILL does not ask again
+    records.open_patch = False
+    records.state[WORKER_REBUILD_KEY]["images"]["city-worker-aider"]["status"] = "failed"
+    records.state[WORKER_REBUILD_KEY]["images"]["city-worker-codex"]["status"] = "failed"
+    asyncio.run(d.start_jobs())
+    assert len(records.tasks) == 2
+
+    # 5. When the city's adapter code hash changes, it asks again once for the new hash
+    monkeypatch.setattr(service, "ADAPTER_CODE", "fedcba9876543210")
+    asyncio.run(d.start_jobs())
+    assert len(records.tasks) == 3
+    assert records.state[WORKER_REBUILD_KEY]["images"]["city-worker-aider"]["hash"] == "fedcba9876543210"

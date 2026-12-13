@@ -308,7 +308,7 @@ def test_disk_memory_and_restart_findings(tmp_path, monkeypatch):
     monkeypatch.setattr(health.os, "statvfs", lambda path: St)
     pct = health.disk_findings(run, {"drill volume": "/drill-volume"})
     assert pct == {"drill volume": 96.0}
-    assert run.findings[0].key == "disk:/drill-volume" and run.findings[0].severity == "high"
+    assert run.findings[0].key == "disk:/drill-volume" and run.findings[0].severity == "critical"
 
     (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\nMemAvailable: 40000 kB\n")
     assert health.memory_findings(run, str(tmp_path / "meminfo")) == 4

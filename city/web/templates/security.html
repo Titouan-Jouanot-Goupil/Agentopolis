@@ -6,9 +6,25 @@
 <div id="security-page">
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
+<section class="panel" id="phone-notifications" data-base="{{ base_path }}" data-csrf="{{ csrf }}">
+  <h2>Phone notifications</h2>
+  <p>Get security alerts and worker quota hits. On iPhone, add this app to the Home Screen first; Web Push requires iOS 16.4 or later.</p>
+  <button type="button" data-push-enable>Enable</button>
+  <button type="button" data-push-disable>Disable</button>
+  <button type="button" data-push-test>Send test</button>
+  <span data-push-status role="status" class="muted"></span>
+</section>
+{% if v.needs_you %}
+<section class="panel" id="needs-you">
+  <h2>Needs you</h2>
+  <ul>
+    {% for item in v.needs_you %}<li>{{ item.text }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% include "partials/security_live.html" %}
-</div>
 
 <section class="panel" id="settings-changes">
   <h2>settings.toml changes</h2>
@@ -120,3 +136,4 @@
 </section>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ base_path }}/static/push.js" defer></script>{% endblock %}
