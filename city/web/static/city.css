@@ -98,6 +98,24 @@ details.danger summary { color: var(--err); cursor: pointer; }
 .signin { border: 1px solid rgb(46 160 67 / .5); background: rgb(46 160 67 / .12); padding: .6rem 1rem; border-radius: 8px; margin: .6rem 0; }
 .signin p { margin: .4rem 0; }
 .signin-code { font-size: 1.5rem; letter-spacing: .1em; padding: .1rem .5rem; user-select: all; }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem 1rem; border-bottom: 1px solid rgb(127 127 127 / .2); margin: 0 0 1rem; }
+.tabs a { padding: .35rem 0; text-decoration: none; }
+.tabs a[aria-current] { color: var(--fg); font-weight: 700; border-bottom: 2px solid var(--accent); }
+.capability-warning { background: rgb(230 160 0 / .14); border: 1px solid rgb(230 160 0 / .35); border-radius: 8px; padding: .7rem 1rem; margin: 1rem 0; overflow-wrap: anywhere; }
+.capability-warning h2 { margin: 0 0 .3rem; }
+.capability-warning ul { margin: .25rem 0; padding-left: 1.25rem; }
+.capability-legend { background: var(--card); padding: .7rem .9rem; border-radius: 8px; margin: 1rem 0; }
+.capability-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.capability-table { min-width: 68rem; }
+.capability-cell { min-width: 10rem; }
+.capability-cell label.choice { white-space: nowrap; margin: 0 0 .35rem; }
+.capability-record { display: grid; gap: .12rem; font-size: .75rem; color: var(--muted); line-height: 1.35; }
+.badge.reco.good { background: rgb(46 160 67 / .2); color: var(--fg); }
+.badge.reco.bad { background: rgb(192 57 43 / .2); color: var(--fg); }
+.badge.reco.caution { background: rgb(230 160 0 / .25); color: var(--fg); }
+.badge.reco.quiet { background: rgb(127 127 127 / .18); color: var(--muted); }
+.capability-actions form { display: grid; min-width: 11rem; }
+.capability-actions button { margin: .25rem 0; }
 a.button { display: inline-block; padding: .55rem 1.1rem; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; margin-top: 1rem; }
 a.button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button[disabled] { opacity: .5; cursor: default; }
