@@ -134,6 +134,8 @@ def test_worker_capabilities_history_save_apply_and_access(web):
     finished("accepted once", "accepted", 1, "changes")
     finished("accepted after retry", "accepted", 2, "changes")
     finished("error", "failed", 2, "error")
+    finished("error again", "failed", 1, "error")
+    finished("error a third time", "failed", 1, "error")      # 2 accepted of 6 (< 40%): remove
     finished("handoff split", "split", 1, "handoff")
     finished("idea", "accepted", 1, "changes", kind="idea")
     finished("drill", "accepted", 1, "changes", worker_id=drill["id"])
@@ -142,8 +144,8 @@ def test_worker_capabilities_history_save_apply_and_access(web):
 
     page = c.get("/city/workers/capabilities")
     assert page.status_code == 200 and "Worker capabilities" in page.text
-    assert "Runs 4" in page.text and "Accepted 2" in page.text and "Came back 2" in page.text
-    assert "Failed 1" in page.text and "Avg. attempts 1.50" in page.text
+    assert "Runs 6" in page.text and "Accepted 2" in page.text and "Came back 2" in page.text
+    assert "Failed 3" in page.text and "Avg. attempts 1.33" in page.text
     assert "not enough data" in page.text and f"#{waiting_id}" in page.text
     assert "drill-a" not in page.text and "handoff split" not in page.text
     assert re.search(r'name="capabilities" value="code" form="cap-local" checked', page.text)
