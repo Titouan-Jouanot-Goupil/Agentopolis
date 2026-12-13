@@ -265,11 +265,15 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
 
     idea = city.call(city.records.job_create, pid, "Idea title", "Improve the page", "Some context", "It works.",
                      capability="cheap", kind="idea")
-    summary = ("**Title:** Add a useful page\n"
-               "**Why it helps:** It makes the project easier to use.\n"
-               "**Files involved:** README.md\n"
-               "**Done criteria:** The page explains the feature.\n"
-               "**Size:** S")
+    summary = ("Title: Add a useful page\n"
+               "Why it helps:\n"
+               "It makes the project easier to use.\n"
+               "It gives every admin the same context.\n"
+               "Files involved: README.md\n"
+               "Done criteria:\n"
+               "The page explains the feature.\n"
+               "The conversion form preserves the section.\n"
+               "Size: S")
     to_review(city, idea, {"summary": summary})
     assert city.get(f"/city/jobs/{idea}/turn-into-job").status_code == 303
     csrf = admin_session(city)

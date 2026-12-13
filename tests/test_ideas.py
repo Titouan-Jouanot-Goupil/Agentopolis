@@ -80,6 +80,52 @@ def test_idea_conversion_goal_falls_back_when_done_criteria_is_missing():
     assert idea_conversion_fields(summary)["goal"] == summary
 
 
+def test_idea_conversion_fields_accept_plain_headings_and_multiline_values():
+    summary = (
+        "Title: Add usage metrics\n"
+        "Why it helps:\n"
+        "Admins can see trends.\n"
+        "It reduces repeated checks.\n"
+        "Files involved:\n"
+        "city/stats.py\n"
+        "tests/test_stats.py\n"
+        "Done criteria:\n"
+        "Show the weekly totals.\n"
+        "Keep exports working.\n"
+        "Size: S"
+    )
+    assert idea_conversion_fields(summary) == {
+        "title": "Add usage metrics",
+        "goal": "Add usage metrics\n\nAdmins can see trends.\nIt reduces repeated checks.",
+        "context": "city/stats.py\ntests/test_stats.py",
+        "done_criteria": (
+            "Show the weekly totals.\nKeep exports working.\n\n"
+            "Run the project's tests and report the counts."
+        ),
+    }
+
+
+def test_plain_idea_conversion_keeps_fallback_goal_when_done_is_missing():
+    summary = "Title: Add usage metrics\nWhy it helps: Show trends.\nFiles involved: city/stats.py"
+    assert idea_conversion_fields(summary)["goal"] == summary
+
+
+def test_idea_conversion_preserves_markdown_multiline_sections():
+    summary = (
+        "**Title:** Add usage metrics\n"
+        "**Why it helps:**\n"
+        "Admins can see trends.\n"
+        "\n"
+        "It reduces repeated checks.\n"
+        "**Files involved:**\n"
+        "city/stats.py\n"
+        "tests/test_stats.py"
+    )
+    fields = idea_conversion_fields(summary)
+    assert fields["goal"] == summary
+    assert fields["context"] == "city/stats.py\ntests/test_stats.py"
+
+
 def test_turn_into_job_creates_a_research_work_job(monkeypatch):
     class Records:
         created = None

@@ -8,8 +8,9 @@ Convert an idea report into a useful, editable work job instead of copying the i
 
 - Implemented in commit `4a9a25e` (version 0.9.39; the version was not bumped).
 - The conversion form parses report fields into title, goal, context and done criteria. If the title or reason is missing, the full report is used as the goal.
+- Markdown headings and plain-text `Title:` / section headings are both accepted. Multiline values keep their line breaks.
 - The converted job is ready, has kind `work`, uses capability `research`, and the idea is accepted.
-- Full suite: 495 passed, 2 failed, 102 skipped. The failures are the bare-repository ref assertion in `tests/test_autonomy.py` and missing `ssh-keygen` in `tests/test_phase8.py`; the PostgreSQL route test was skipped because PostgreSQL is unavailable here.
+- Full suite after plain-heading support: 498 passed, 2 failed, 102 skipped. The failures are the bare-repository ref assertion in `tests/test_autonomy.py` and missing `ssh-keygen` in `tests/test_phase8.py`; the PostgreSQL route test was skipped because PostgreSQL is unavailable here.
 - No live deployment was part of this change.
 
 ## Test setup
