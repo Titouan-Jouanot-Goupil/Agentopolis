@@ -9,6 +9,7 @@
     <dl class="facts small">
       <dt>File</dt><dd><code>{{ w.slug }}.toml</code> · {{ w.adapter }}</dd>
       <dt>Does</dt><dd>{{ w.capabilities | join(", ") }}</dd>
+      <dt>Rank</dt><dd>{{ w.config.rank | default(50) }} · saves {{ (w.config.save_for or []) | join(", ") or "none" }}</dd>
       <dt>Jobs</dt><dd>{{ w.running }} running of {{ w.max_running }}</dd>
       <dt>Test</dt><dd>{% if w.test_status in ("pending", "running") %}running…{% elif w.test_status == "done" %}<span class="ok">passed</span> <span class="muted">{{ w.test_at | ago }}</span>{% elif w.test_status in ("failed", "cancelled") %}<span class="error">failed</span> <span class="muted">{{ w.test_at | ago }}</span>{% else %}<span class="muted">never run</span>{% endif %}</dd>
       {% if w.config.login %}<dt>Login</dt><dd>{% if w.login_status in ("pending", "running") %}{{ w.login_kind }} running…{% elif w.login_kind == "login" and w.login_status == "done" %}<span class="ok">signed in</span> <span class="muted">{{ w.login_at | ago }}</span>{% elif w.login_kind == "logout" and w.login_status == "done" %}<span class="muted">signed out</span>{% else %}<span class="muted">not signed in</span>{% endif %}</dd>{% endif %}

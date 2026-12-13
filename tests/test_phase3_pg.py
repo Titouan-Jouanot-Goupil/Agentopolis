@@ -46,7 +46,8 @@ PAID = LOCAL.replace('name = "Local"', 'name = "Paid API"').replace(
     'class = "free"', 'class = "paid"\ni_accept_charges = true\nmonthly_cap_eur = 2')
 
 FORM = {"adapter": "aider", "name": "Local two", "slug": "local-2", "cost_class": "free",
-        "capabilities": ["cheap", "code"], "max_running": "1", "job_minutes": "45", "network": "",
+        "capabilities": ["cheap", "code"], "rank": "50", "save_for": [],
+        "max_running": "1", "job_minutes": "45", "network": "",
         "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434",
         "model_edit_format": "whole", "codex_sandbox": "container"}
 

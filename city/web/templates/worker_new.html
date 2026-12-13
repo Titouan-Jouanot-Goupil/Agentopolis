@@ -35,6 +35,10 @@
   <fieldset><legend>Jobs</legend>
     <p class="muted small">Capabilities: the kinds of job it may claim.</p>
     {% for c in capabilities %}<label class="choice inline"><input type="checkbox" name="capabilities" value="{{ c }}"{% if c in v.capabilities %} checked{% endif %}> {{ c }}</label>{% endfor %}
+    <div><label for="rank">Rank <span class="muted">(1-100; higher is stronger)</span></label>
+      <input id="rank" name="rank" type="number" min="1" max="100" value="{{ v.rank }}"></div>
+    <p class="muted small">Save for: always take these capabilities; for other capabilities, wait while a weaker available worker can take them. Choose only capabilities selected above.</p>
+    {% for c in capabilities %}<label class="choice inline"><input type="checkbox" name="save_for" value="{{ c }}"{% if c in v.save_for %} checked{% endif %}> {{ c }}</label>{% endfor %}
     <div class="cols three">
       <div><label for="mr">Jobs at once</label><input id="mr" name="max_running" type="number" min="0" max="8" value="{{ v.max_running }}"></div>
       <div><label for="min">Time limit <span class="muted">(minutes)</span></label><input id="min" name="job_minutes" type="number" min="1" max="1440" value="{{ v.job_minutes }}"></div>

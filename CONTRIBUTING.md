@@ -183,6 +183,7 @@ Claude Code sessions in `/srv/city/app` load them, and the planner gets a copy a
 | You add or change | Update |
 |---|---|
 | A setting | `city/config.py` (default, range check), `settings.example.toml` (when an admin may change it), the Configuration table in README-LARGE. `tests/test_docs.py` fails when a key is missing from the table |
+| A worker-file key | `city/workers/files.py` (default and validation), the Add/Edit forms, README-LARGE's Workers section, and `ops/workers/*.toml` examples |
 | A file or module | The repository layout in README-LARGE, and the short layout in CLAUDE.md for a new folder |
 | A folder under `/srv/city` | `ops/make-secrets.sh`, the `/srv/city` folder table, the compose mounts |
 | A secret | `ops/make-secrets.sh`, the compose `secrets:`, the secrets row of the folder table |
