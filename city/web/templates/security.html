@@ -6,6 +6,14 @@
 <div id="security-page">
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
+<section class="panel" id="phone-notifications" data-base="{{ base_path }}" data-csrf="{{ csrf }}">
+  <h2>Phone notifications</h2>
+  <p>Get security alerts and worker quota hits. On iPhone, add this app to the Home Screen first; Web Push requires iOS 16.4 or later.</p>
+  <button type="button" data-push-enable>Enable</button>
+  <button type="button" data-push-disable>Disable</button>
+  <button type="button" data-push-test>Send test</button>
+  <span data-push-status role="status" class="muted"></span>
+</section>
 {% if v.needs_you %}
 <section class="panel" id="needs-you">
   <h2>Needs you</h2>
@@ -15,15 +23,7 @@
 </section>
 {% endif %}
 
-<section class="panel" id="phone-notifications" data-base="{{ base_path }}" data-csrf="{{ csrf }}">
-  <h2>Phone notifications</h2>
-  <p>Get security alerts and worker quota hits. On iPhone, add this app to the Home Screen first; Web Push requires iOS 16.4 or later.</p>
-  <button type="button" data-push-enable>Enable</button>
-  <button type="button" data-push-disable>Disable</button>
-  <button type="button" data-push-test>Send test</button>
-  <span data-push-status role="status" class="muted"></span>
-</section>
-
+<div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% include "partials/security_live.html" %}
 
 <section class="panel" id="settings-changes">

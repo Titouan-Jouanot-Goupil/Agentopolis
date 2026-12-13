@@ -42,3 +42,26 @@ def test_project_page_saves_idea_settings_and_rejects_bad_values(city):
         assert response.status_code == 303 and "error=" in response.headers["location"]
     project = city.call(city.records.project_get, project_id)
     assert (project["ideas_time"], project["ideas_focus"]) == ("09:45", "new")
+
+
+def test_daily_idea_job_keeps_its_capability(pg_dsn):
+    """idea_create_once once wrote 'cheap' whatever idea_job said, so every idea went
+    to the local 3B model (the only worker with cheap)."""
+    from datetime import UTC, datetime, timedelta
+
+    from city.dispatcher.ideas import idea_job
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        try:
+            project_id = await records.project_create("ideas-cap", "/tmp/ideas-cap", None)
+            now = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
+            start = now.replace(hour=0)
+            fields = idea_job(await records.project_get(project_id), now, [], [])
+            job_id = await records.idea_create_once(project_id, fields, start, start + timedelta(days=1))
+            job = await records.job_get(job_id)
+            assert (job["kind"], job["capability"]) == ("idea", "research")
+        finally:
+            await pool.close()
+
+    asyncio.run(body())

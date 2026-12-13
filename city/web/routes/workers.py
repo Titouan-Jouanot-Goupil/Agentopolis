@@ -393,12 +393,27 @@ async def worker_create(request: Request) -> Response:
 # The sign-in link and one-time code in a running login's output, shown in a box.
 # Only links to the sign-in sites the city knows become clickable.
 SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
+# Copilot: "To authenticate, visit https://github.com/login/device and enter code BD8E-74A3"
+GITHUB_DEVICE_RE = re.compile(r"(https://github\.com/login/device)\b[^\n]*?code ([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 SIGNIN_CODE_RE = re.compile(r"one-time code[^\n]*\n\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b")
 SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
 
 
+# Antigravity: a Google sign-in link; the admin pastes the authorization code back.
+GOOGLE_URL_RE = re.compile(r"https://accounts\.google\.com/o/oauth2/auth\?[A-Za-z0-9._~/?=&%+-]*")
+# A pasted authorization code (4/0Ab...), or the whole antigravity.google callback URL.
+SIGNIN_PASTE_RE = re.compile(r"^[A-Za-z0-9._~/?=&%:+-]{8,2000}$")
+
+
 def signin_prompt(output: str | None) -> dict | None:
     text = strip_ansi(output or "")
+    google = GOOGLE_URL_RE.search(text)
+    if google and "Code received" not in text:
+        return {"kind": "google", "url": google.group(0)}
+    if gh := GITHUB_DEVICE_RE.search(text):
+        if "Signed in successfully" not in text:
+            return {"kind": "github", "url": gh.group(1), "code": gh.group(2), "expires": None}
+        return None
     url, code = SIGNIN_URL_RE.search(text), SIGNIN_CODE_RE.search(text)
     if not (url and code):
         return None
@@ -541,6 +556,19 @@ async def worker_action(request: Request, slug: str, action: str) -> Response:
             return back("This worker needs no login.")
         await records.wtask_create(row["id"], action, session.admin_name)
         return go(request, here)
+    if action == "signin-code":
+        try:
+            task_id = int(str(form.get("task", "")))
+        except ValueError:
+            return back("Unknown task.")
+        task = await records.wtask_get(task_id)
+        if task is None or task["worker_id"] != row["id"] or task["kind"] != "login" or task["status"] != "running":
+            return back("That sign-in is no longer running: press Log in again.")
+        code = str(form.get("code", "")).strip()
+        if not SIGNIN_PASTE_RE.match(code):
+            return back("Paste the authorization code (or the whole address of the page Google sent you to).")
+        await records.state_set(f"signin_code:{task_id}", {"code": code})
+        return back("Code sent: the sign-in finishes in a few seconds.", "note")
     if action == "cancel":
         try:
             task_id = int(str(form.get("task", "")))

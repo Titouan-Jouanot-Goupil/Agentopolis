@@ -21,8 +21,8 @@ from city.tester import drills as tester_drills
 from city.tester import service as tester_service
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
-from city.web.needs import needs_you
 from city.notify_push import push_all, vapid_keys
+from city.web.needs import needs_you
 
 
 def masked_changes(entries: list) -> list:

@@ -1,0 +1,21 @@
+# The Copilot worker: the GitHub Copilot CLI signed in with a GitHub account on the
+# Copilot Free plan, never a token (the adapter refuses GH_TOKEN, GITHUB_TOKEN,
+# COPILOT_GITHUB_TOKEN and custom model providers). Use an account with no payment
+# method, or a Copilot budget of $0, so nothing can ever be billed.
+# Copy it to /srv/city/workers/ to use it; edit it there or on the Workers page.
+# Build its image: docker compose --profile workers build worker-copilot
+# Then on the Workers page: Log in (GitHub device code), Test, Enable.
+name         = "Copilot (GitHub Free)"
+adapter      = "copilot"
+capabilities = ["code", "research"]
+max_running  = 1                   # one job at a time shares one login safely
+enabled      = false               # enable it after Log in and Test
+network      = "egress"            # reaches GitHub's servers
+
+[cost]
+class = "free"                     # free | included | paid (required; missing or unknown means paid)
+note  = "Copilot Free plan, monthly AI-credit allowance (size not published)"
+
+[limits]
+reset       = "backoff"            # the CLI gives no reset time; back off and retry
+job_minutes = 45

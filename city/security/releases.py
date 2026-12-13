@@ -22,6 +22,8 @@ SOURCES = {
     "CLAUDE_VERSION": ("Claude Code", "npm", "@anthropic-ai/claude-code", ""),
     "TTYD_VERSION": ("ttyd", "github", "tsl0922/ttyd", ""),
     "CODEX_VERSION": ("Codex CLI", "github", "openai/codex", "rust-v"),
+    "COPILOT_VERSION": ("Copilot CLI", "npm", "@github/copilot", ""),
+    "ANTIGRAVITY_VERSION": ("Antigravity CLI", "github", "google-antigravity/antigravity-cli", ""),
     "AIDER_VERSION": ("Aider", "pypi", "aider-chat", ""),
     "OLLAMA_VERSION": ("Ollama", "github", "ollama/ollama", "v"),
     "TRIVY_VERSION": ("Trivy", "github", "aquasecurity/trivy", "v"),

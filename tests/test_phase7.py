@@ -44,6 +44,9 @@ def compose_config(root: Path = ROOT) -> dict:
         "security": built("images/security/Dockerfile", "city-security:latest"),
         "worker-aider": built("images/worker-aider/Dockerfile", "city-worker-aider:latest", profiles=["workers"]),
         "worker-codex": built("images/worker-codex/Dockerfile", "city-worker-codex:latest", profiles=["workers"]),
+        "worker-copilot": built("images/worker-copilot/Dockerfile", "city-worker-copilot:latest", profiles=["workers"]),
+        "worker-antigravity": built("images/worker-antigravity/Dockerfile", "city-worker-antigravity:latest",
+                                    profiles=["workers"]),
         "preview": {"image": "city-preview:latest", "profiles": ["workers"],
                     "build": {"context": str(root / "images" / "preview"), "dockerfile": "Dockerfile"}},
         "tester": {"image": "city-security:latest"},
@@ -60,7 +63,8 @@ def compose_config(root: Path = ROOT) -> dict:
 def test_the_catalog_of_city_images():
     cat = images.catalog(compose_config())
     assert [i.name for i in cat] == ["city-db", "city-app", "city-ollama", "city-planner", "city-worker-aider",
-                                     "city-worker-codex", "city-preview", "city-scanner-testssl", "city-scanner-zap",
+                                     "city-worker-codex", "city-worker-copilot", "city-worker-antigravity",
+                                     "city-preview", "city-scanner-testssl", "city-scanner-zap",
                                      "city-scanner-nuclei", "city-security"]
     by = {i.name: i for i in cat}
     assert by["city-app"].services == ["web", "dispatcher"] and by["city-app"].build_service == "web"
