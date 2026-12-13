@@ -6,9 +6,7 @@
 <div id="security-page">
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
 
-<div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% include "partials/security_live.html" %}
-</div>
 
 <section class="panel" id="settings-changes">
   <h2>settings.toml changes</h2>
