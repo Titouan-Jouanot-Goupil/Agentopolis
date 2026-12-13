@@ -19,8 +19,6 @@ from urllib.parse import urlsplit
 
 from city.security.compose import run as run_cmd
 from city.tester.run import SERVICES, TestRun, city_busy, services_state
-from city.dispatcher import cleanup as job_cleanup
-from city.dispatcher.previews import remove_preview
 
 STATUS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status"))
 # The host's disk (any folder of /srv/city mounted here), and the drill's small volume.
@@ -32,6 +30,7 @@ CERT_MIN_DAYS = 14
 RESTARTS_KEY = "tester_restarts"
 UNHEALTHY_KEY = "watchdog_unhealthy"
 DISK_KEY = "watchdog_disk"
+CLEANUP_REQUEST_KEY = "watchdog_cleanup_now"
 ALWAYS_OPEN = (22, 80, 443)          # SSH, HTTP, HTTPS
 # A quick look every 15 minutes; the website check scans all 65535 ports.
 COMMON_PORTS = (21, 23, 25, 53, 110, 111, 135, 139, 143, 445, 465, 587, 993, 995, 1433, 1521, 2049, 2375, 2376,
@@ -104,7 +103,7 @@ async def watchdog_disk(svc, run: TestRun, paths: dict[str, str] | None = None) 
 
 
 async def disk_cleanup(svc, run: TestRun) -> None:
-    """Run existing Docker, preview and old-job cleanup after a bounded call."""
+    """Prune Docker data here and ask the dispatcher to clean its writable mounts."""
     for cmd in (["docker", "image", "prune", "-f"],
                 ["docker", "builder", "prune", "-f", "--max-used-space", "5gb"]):
         try:
@@ -113,35 +112,8 @@ async def disk_cleanup(svc, run: TestRun) -> None:
             run.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
         except Exception as exc:  # noqa: BLE001 - cleanup never stops the health run
             run.log(f"{' '.join(cmd[1:3])}: failed: {type(exc).__name__}: {exc}")
-    try:
-        root = Path(svc.settings.projects_dir)
-        if root.is_dir():
-            jobs = await svc.records.job_list(limit=1_000_000)
-            candidates = job_cleanup.select_jobs(jobs, svc.settings.jobs_cleanup_days)
-            removed = []
-            for job in candidates:
-                current = await svc.records.job_get(job["id"])
-                if current and current.get("status") in job_cleanup.DONE:
-                    removed += await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
-            removed_archive = await asyncio.to_thread(job_cleanup.prune_archive, root,
-                                                       svc.settings.jobs_archive_days)
-            if removed or removed_archive:
-                run.log(f"old jobs cleaned: {len(removed)} folder(s), {removed_archive} archive line(s)")
-        preview_root = Path(svc.settings.previews_dir)
-        if preview_root.is_dir():
-            keep = await svc.records.preview_job_ids()
-            jobs = await svc.records.job_list(limit=1_000_000)
-            expired = job_cleanup.old_preview_ids(jobs, svc.settings.previews_keep_days)
-            removed_previews = 0
-            for entry in preview_root.iterdir():
-                base = entry.name.split(".")[0]
-                if base.isdigit() and (int(base) not in keep or int(base) in expired):
-                    await asyncio.to_thread(remove_preview, preview_root, int(base))
-                    removed_previews += 1
-            if removed_previews:
-                run.log(f"old previews cleaned: {removed_previews}")
-    except Exception as exc:  # noqa: BLE001 - cleanup never stops the health run
-        run.log(f"job/preview cleanup failed: {type(exc).__name__}: {exc}")
+    await svc.records.state_set(CLEANUP_REQUEST_KEY, {"requested": True})
+    run.log("requested immediate expired-job and preview cleanup from the dispatcher")
 
 
 async def planner_session_active(settings) -> bool:

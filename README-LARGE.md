@@ -437,6 +437,8 @@ How it works: the dispatcher (the only service with the Docker socket, besides t
 
 A service down, or a worker in error, for more than `incident_minutes` (1) puts a **banner** on every page, and the tester, which reads the same snapshot every 15 seconds, sends **one incident report per outage** to the status repo. The banner also shows active city image deployments and open security tasks. While a patch run or the tester's drills hold the queue (services go down on purpose), an outage is only reported if it outlasts them. The tester cannot report its own outage: its card still turns red.
 
+At 85% disk use, the tester prunes Docker images and builder cache, then asks the dispatcher to immediately remove expired job folders and previews. The dispatcher owns those writable mounts and applies the existing `jobs_cleanup_days`, `jobs_archive_days` and `previews_keep_days` settings.
+
 ## Task graphs, diffs, previews and questions
 
 - **Task graph:** a project's page draws its jobs as a graph laid out on the server (an SVG, no script): each job sits right of the jobs it waits for, coloured by status; dashed lines lead from a split job to its parts. A node opens the job.
@@ -489,7 +491,7 @@ During a run the service probes the website every second and writes any outage i
 **The Security page** (`/city/security`):
 - a **Needs you** box with the same admin-only cases and one action sentence for each;
 - tester findings for watchdog restarts and disk pressure; a service is restarted once after two unhealthy checks (the planner waits for a third check if its admin session is active), then a red finding stays open and restarts stop if it remains unhealthy for two more checks;
-- at 85% disk use, image and builder pruning plus expired job and preview cleanup run once; at 95%, job claims pause, and resume automatically below 90%;
+- at 85% disk use, the tester prunes Docker images and builder cache and asks the dispatcher to immediately clean expired job folders and previews; at 95%, job claims pause, and resume automatically below 90%;
 - open findings by severity for the VM and each image, with the Critical and High ones listed (a component's name lists all of its findings), and those patched in the last 7 days;
 - the VM's kernel, unattended upgrades and pending reboot;
 - patch runs, each with its own page and log;
@@ -521,16 +523,15 @@ docker compose exec security city-security releases      # checks now and prints
 The `tester` service (`city-tester run`, from the `city-security` image) breaks and probes the city on a schedule, the way a failure or an intruder would. It runs plain scripts with no model, so it gives the same answer every time. Attacks hit only a throwaway copy of the stack. The live site gets passive checks only, marked by their user agent (`agentopolis-tester`). It drives the rootless Docker socket and mounts:
 - the repo, read-only;
 - `/srv/city/tester` and `/srv/city/workers` (its two drill workers);
-- writable `/srv/city/projects` and `/srv/city/previews` mounts for deleting expired job folders (`jobs_cleanup_days`) and expired preview files (`previews_keep_days`) during disk cleanup;
 - the backups and the status clone, read-only;
 - `/srv/city/status/requests`;
 - a 16 MB tmpfs for the disk drill.
 
-Networks: `internal` (database, website) and `egress` (the public site, as a visitor).
+It has no projects or previews mount. At 85% disk use it runs Docker image and builder pruning and stores a cleanup request; the dispatcher immediately applies its existing job and preview retention cleanups. Networks: `internal` (database, website) and `egress` (the public site, as a visitor).
 
 | Test | When (default) | What |
 |---|---|---|
-| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; unhealthy services restart once through the security service after two consecutive checks (the planner waits for a third check if its admin session is active); two unhealthy checks after a restart raise a persistent red finding and stop retries; disk and memory; at 85% disk, Docker image/builder prune and old job/preview cleanup run, at 95% job claims pause, and claims resume below 90%; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
+| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; unhealthy services restart once through the security service after two consecutive checks (the planner waits for a third check if its admin session is active); two unhealthy checks after a restart raise a persistent red finding and stop retries; disk and memory; at 85% disk, Docker image/builder prune runs and a dispatcher request triggers the existing old-job/preview cleanup, at 95% job claims pause, and claims resume below 90%; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports` |
 | Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
 | ZAP baseline | daily at 08:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
 | Attack scan | Sundays at 06:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |

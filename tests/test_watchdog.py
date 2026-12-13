@@ -351,6 +351,44 @@ def test_disk_95_pauses_and_90_resumes(monkeypatch, tmp_path):
     asyncio.run(body())
 
 
+def test_disk_cleanup_prunes_docker_and_requests_dispatcher_cleanup(monkeypatch):
+    records = FakeRecords()
+    svc = FakeSvc(records)
+    calls = []
+
+    async def run_cmd(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return 0, "pruned"
+
+    monkeypatch.setattr(health, "run_cmd", run_cmd)
+    run = Run()
+
+    asyncio.run(health.disk_cleanup(svc, run))
+    assert [call[0][1:3] for call in calls] == [["image", "prune"], ["builder", "prune"]]
+    assert records.state[health.CLEANUP_REQUEST_KEY] == {"requested": True}
+    assert any("dispatcher" in line for line in run.lines)
+
+
+def test_dispatcher_runs_requested_cleanup_immediately(monkeypatch):
+    records = FakeRecords()
+    records.state["watchdog_cleanup_now"] = {"requested": True}
+    dispatcher = object.__new__(Dispatcher)
+    dispatcher.records = records
+    called = []
+
+    async def prune_jobs(*, force=False):
+        called.append(("jobs", force))
+
+    async def prune_previews():
+        called.append(("previews",))
+
+    monkeypatch.setattr(Dispatcher, "prune_jobs", lambda self, *, force=False: prune_jobs(force=force))
+    monkeypatch.setattr(Dispatcher, "prune_previews", lambda self: prune_previews())
+    asyncio.run(dispatcher.run_watchdog_cleanup())
+    assert called == [("jobs", True), ("previews",)]
+    assert "watchdog_cleanup_now" not in records.state
+
+
 def test_disk_threshold_does_not_replace_or_resume_another_pause(monkeypatch, tmp_path):
     records = FakeRecords()
     records.paused = {"reason": "patching", "by": "patch run"}
