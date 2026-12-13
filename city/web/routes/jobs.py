@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
+from city.web.routes.city import preview_url
 
 router = APIRouter()
 
@@ -195,3 +196,16 @@ async def job_preview(request: Request, job_id: int) -> Response:
         return Response("Not found", status_code=404)
     return render(request, "partials/preview.html", session, job=job, preview=await records.preview_get(job_id),
                   project=await records.project_get(job["project_id"]), diff=await records.job_diff_get(job_id))
+
+
+@router.get("/jobs/{job_id}/preview/view", response_class=HTMLResponse)
+async def job_preview_view(request: Request, job_id: int) -> Response:
+    """Show a ready preview inside the signed-in city page."""
+    session = await admin(request)
+    job = await _job(request, job_id)
+    if job is None:
+        return Response("Not found", status_code=404)
+    preview = await request.app.state.records.preview_get(job_id)
+    if not preview or preview.get("status") != "ready":
+        return Response("Not found", status_code=404)
+    return render(request, "job_preview.html", session, job=job, preview_url=preview_url(request, job_id))

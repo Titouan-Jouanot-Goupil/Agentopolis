@@ -455,6 +455,12 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     pid = c.call(c.records.project_create, "site", "/srv/city/projects/site", None)
     job_id = c.call(c.records.job_create, pid, "Change", "g")
     c.call(c.records._exec, "UPDATE jobs SET branch = 'job/1-change' WHERE id = %s", (job_id,))
+    preview_page = f"/city/jobs/{job_id}/preview/view"
+    assert c.get(preview_page).status_code == 404                       # no preview has been built
+    anon = c.__class__(c.app, base_url="https://testserver", follow_redirects=False)
+    r = anon.get(preview_page)
+    assert r.status_code == 303 and r.headers["location"] == "/city/"  # same admin-only access as jobs
+    assert c.get(f"/city/jobs/{job_id + 1}/preview/view").status_code == 404
     page = c.get(f"/city/jobs/{job_id}").text
     assert 'id="preview"' not in page                                      # no preview settings yet
     r = c.post(f"/city/jobs/{job_id}/preview", data={"csrf": c.csrf})
@@ -463,6 +469,7 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     assert 'id="preview"' in c.get(f"/city/jobs/{job_id}").text
     assert c.post(f"/city/jobs/{job_id}/preview", data={"csrf": c.csrf}).status_code == 303
     assert c.call(c.records.preview_get, job_id)["status"] == "pending"
+    assert c.get(preview_page).status_code == 404                       # pending previews are not shown
     assert 'hx-trigger="every 3s"' in c.get(f"/city/jobs/{job_id}/preview").text
 
     site = c.tmp / "previews" / str(job_id)
@@ -472,15 +479,30 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     (site / "app.css").write_text("h1{}")
     (site / "app.mjs").write_text("export const ready = true;")
     (c.tmp / "previews" / "secret.txt").write_text("no")
+    assert c.call(c.records.preview_claim)["job_id"] == job_id
+    c.call(c.records.preview_finish, job_id, True, "done", head="def")
+    in_app = c.get(preview_page)
+    assert in_app.status_code == 200
+    assert f'&larr; Back to job {job_id}' in in_app.text
+    frame = re.search(r"<iframe\b[^>]*>", in_app.text).group(0)
+    assert f'src="/city/preview/{job_id}/"' in frame
+    assert 'sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"' in frame
+    assert "allow-same-origin" not in frame
+    assert re.search(rf'href="/city/preview/{job_id}/\d+-[0-9a-f]{{40}}/" target="_blank"'
+                     r' rel="noopener noreferrer">Open in browser</a>', in_app.text)
     r = c.get(f"/city/preview/{job_id}/")
     assert r.status_code == 303
+    assert r.headers["x-frame-options"] == "SAMEORIGIN"
+    assert "frame-ancestors 'self';" in r.headers["content-security-policy"]
     url = r.headers["location"]
     assert re.fullmatch(rf"/city/preview/{job_id}/\d+-[0-9a-f]{{40}}/", url)
-    anon = c.__class__(c.app, base_url="https://testserver", follow_redirects=False)
     r = anon.get(url)                                                      # no cookie: the token is enough
     assert r.status_code == 200 and r.text == "<h1>preview</h1>"
     assert r.headers["content-security-policy"].startswith("sandbox ")
-    assert r.headers["referrer-policy"] == "no-referrer" and r.headers["x-frame-options"] == "DENY"
+    csp = r.headers["content-security-policy"]
+    assert re.search(r"(?:^|;)\s*frame-ancestors\s+'self'\s*(?:;|$)", csp)
+    assert csp.count("frame-ancestors") == 1
+    assert r.headers["referrer-policy"] == "no-referrer" and r.headers["x-frame-options"] == "SAMEORIGIN"
     for asset, media_type in (("app.css", "text/css"), ("app.mjs", "text/javascript")):
         asset_response = anon.get(url + asset)
         assert asset_response.headers["content-type"].startswith(media_type)
@@ -491,7 +513,10 @@ def test_previews_are_served_behind_the_login_and_sandboxed(city9):
     assert anon.get(url + "missing.html").status_code == 404
     assert anon.get(url + "..%2Fsecret.txt").status_code == 404
     assert anon.get(url.replace(f"/{job_id}/", f"/{job_id + 1}/")).status_code == 403   # another job
-    assert anon.get(f"/city/preview/{job_id}/123-abc/").status_code == 403
+    invalid = anon.get(f"/city/preview/{job_id}/123-abc/")
+    assert invalid.status_code == 403
+    assert invalid.headers["x-frame-options"] == "SAMEORIGIN"
+    assert "frame-ancestors 'self';" in invalid.headers["content-security-policy"]
     # a framework built with $CITY_PREVIEW_BASE: its links get the signed part, binary files stay as they are
     base = f"/city/preview/{job_id}/"
     (site / "index.html").write_text(f'<link href="{base}assets/a.css"><a href="{base}about/">about</a>')
