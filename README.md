@@ -10,7 +10,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Framework | FastAPI, Uvicorn, Jinja, htmx |
 | Database | PostgreSQL 18 |
 | Planner | Claude Code (Pro login only) in tmux, served by ttyd through the website; the city MCP server |
-| Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login |
+| Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login; Antigravity CLI with a free Google login (needs a CPU with PCLMUL and AVX2) |
 | Security | Trivy; nightly rebuilds, rollouts and rollbacks through Docker Compose |
 | Tester | testssl.sh, ZAP, Nuclei, crash drills on the city's own containers |
 | Runtime | Docker Engine with Compose, rootless |
@@ -43,7 +43,7 @@ docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's m
 docker compose exec web city admin create <your-name> --generate
 ```
 
-Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account. Open the Planner page and sign in to Claude Code with your Pro account; keep "extra usage" off in claude.ai so nothing is billed beyond Pro.
+Then add `ops/nginx/city.location.conf` to your nginx server block, run `nginx -t && systemctl reload nginx` as root, and open `https://example.com/city/` (with your own domain). Add more workers on the Workers page: Codex needs one Log in with a free ChatGPT account, Antigravity one with a free Google account. Open the Planner page and sign in to Claude Code with your Pro account; keep "extra usage" off in claude.ai so nothing is billed beyond Pro.
 
 To update the city later, as city: `git pull && ./ops/make-secrets.sh && docker compose build && docker compose --profile workers build && docker compose up -d`. Worker images carry their own copy of the adapters: a worker whose image is older than the city takes no job until it is rebuilt.
 
