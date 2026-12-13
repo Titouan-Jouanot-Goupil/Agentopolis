@@ -5,7 +5,7 @@ import pytest
 
 from city.workers.files import (cap_status, file_status, load_worker_file, load_worker_text, paid_unlocked,
                                 read_worker_text, remove_worker_file, render_worker_file, save_worker_file, scan,
-                                set_enabled, toml_str)
+                                set_capabilities, set_enabled, toml_str)
 
 LOCAL = """
 name = "Local"
@@ -169,6 +169,27 @@ def test_set_enabled_keeps_comments_and_tables():
     assert load_worker_text("w", added).enabled is True and added.index("enabled") < added.index("[cost]")
     with pytest.raises(ValueError):
         set_enabled("name = [broken", True)
+
+
+def test_set_capabilities_keeps_other_keys_and_comments():
+    import tomllib
+
+    text = '''name = "Local"
+adapter = "aider"
+capabilities = [
+  "code", # coding
+  "cheap", # low-cost
+] # worker capabilities
+# Keep this note.
+[cost]
+class = "free"
+'''
+    updated = set_capabilities(text, ["research", "hard"])
+    data = tomllib.loads(updated)
+    assert data["capabilities"] == ["research", "hard"]
+    assert data["name"] == "Local" and data["adapter"] == "aider" and data["cost"]["class"] == "free"
+    assert "# coding" in updated and "# low-cost" in updated and "# worker capabilities" in updated
+    assert "# Keep this note." in updated
 
 
 def test_save_read_remove(tmp_path):
