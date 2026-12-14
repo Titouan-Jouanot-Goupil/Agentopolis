@@ -47,7 +47,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
 | Issue #60 | Free Web Push notifications for security alerts and worker quota hits, enabled from the Security page ([FEATURE-PHONE-NOTIFICATIONS.md](FEATURE-PHONE-NOTIFICATIONS.md)) | Built |
 | Unreleased | Worker capability history, speed medians and explicit recommendations, plus rank-ordered claims and `save_for` reservations ([FEATURE-WORKER-CAPABILITIES.md](FEATURE-WORKER-CAPABILITIES.md)) | Implemented; not released |
-| Unreleased | Shared light/dark website tokens, responsive navigation, form controls and table layouts ([FEATURE-WEBSITE-REDESIGN.md](FEATURE-WEBSITE-REDESIGN.md)) | Built |
+| Unreleased | Shared light/dark website tokens, responsive navigation, forms, tables and page layouts for City, Jobs, job details, Projects and Planner ([FEATURE-WEBSITE-REDESIGN.md](FEATURE-WEBSITE-REDESIGN.md)) | Implemented; viewport check pending |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.

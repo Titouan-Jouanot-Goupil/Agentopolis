@@ -6,7 +6,7 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
 {% if projects %}
-<table class="stack">
+<table class="stack project-table">
   <thead><tr><th>Project</th><th>Source</th><th>Repository</th><th>Status</th><th>Jobs</th></tr></thead>
   <tbody>
   {% for p in projects %}

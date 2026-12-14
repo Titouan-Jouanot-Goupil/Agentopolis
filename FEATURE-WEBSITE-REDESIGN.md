@@ -1,21 +1,23 @@
 # FEATURE-WEBSITE-REDESIGN
 
-Version: 0.9.56 (unchanged).
+Version: 0.9.57 (unchanged).
 
 ## Goal
-Establish a responsive website design system for light and dark themes, with accessible navigation, forms, tables and shared components. Preserve existing routes, form fields, htmx attributes, JavaScript hooks, and the City map drawing. Do not add external fonts, frameworks or CDNs.
+Establish a responsive website design system for light and dark themes, with accessible navigation, forms, tables and shared components. Apply it to City, Jobs, job details, Projects, project details and Planner on desktop and phones. Preserve existing routes, form fields, htmx attributes, JavaScript hooks, and the City map drawing. Do not add external fonts, frameworks or CDNs.
 
 ## Current state
+- Job 189 (2026-12-13) implements the requested page layouts and reusable components. Existing routes, form actions and field names remain; job live updates retain `#live` and its htmx attributes. The Planner keeps its terminal and voice-control hooks.
+- Full suite: 575 passed, 2 failed, 109 skipped (686 collected). The failures are the existing bare-remote push ref test and missing `ssh-keygen`; PostgreSQL page tests skip because no test DSN is configured. All 47 Jinja templates compile.
+- No browser runtime or browser automation package is installed in this checkout, so the requested 360px and 1280px rendered-page checks remain unverified.
+- README-LARGE links this log and describes the responsive page layouts. `pyproject.toml` remains at 0.9.57.
 - Implementation and documentation are present in commit `bbbfe321e9`: `city.css` has shared light/dark tokens, responsive layout and component styles; both base templates render a checkbox-controlled phone drawer, and the Planner review table has a labelled horizontal scroller.
-- `docs/design/STYLE.md`, README-LARGE's style/status descriptions, and the signed-in base-template regression test are present. The CSS parser reports zero syntax errors; the documented text contrast pairs exceed WCAG AA.
-- Targeted website, help and docs tests pass. The full suite reports 573 passed, 2 failed and 109 skipped. The failures are unrelated environment issues: `ssh-keygen` is absent, and the bare-remote push test cannot resolve the pushed ref.
-- The requested nine-page checks at 360px, 768px and 1280px remain unverified: this checkout has no browser runtime or browser automation package. The handoff refers to a job `PROGRESS.md`, but that file is not present in this checkout.
 - Admin direction (2026-12-13): support desktop and phone layouts, avoid horizontal page scrolling at 360px, keep touch targets comfortable, document WCAG AA colors, and do not bump `pyproject.toml`.
 - The request covers the home page, Jobs, a job page, Workers, Security, Usage, Settings, Planner and sign-in at 360px, 768px and 1280px.
 
 ## Test setup
 - Full suite: `python -m pytest -q`.
 - Website rules: `python -m pytest -q tests/test_web.py tests/test_help.py`.
+- Page behavior: `python -m pytest -q tests/test_phase2_pg.py tests/test_phase4_pg.py tests/test_phase9_pg.py tests/test_planner.py`.
 - Visual check: inspect the home page, Jobs, a job page, Workers, Security, Usage, Settings, Planner and sign-in at 360px, 768px and 1280px in a browser.
 
 ## Key facts
@@ -26,6 +28,7 @@ Establish a responsive website design system for light and dark themes, with acc
 ## What works
 - Reuse the current `.stack` table treatment, including the Security and Usage layouts.
 - Keep the City map drawing rules unchanged; adjust only its containing layout if needed.
+- The Jobs and Projects tables switch to labelled phone cards, and job logs keep their existing bounded, scrollable boxes.
 
 ## What didn't work
 - Not tried.

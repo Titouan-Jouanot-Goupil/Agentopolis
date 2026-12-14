@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% from "partials/help.html" import help %}
+<div class="city-home">
 <div class="pagehead">
   <h1>City {{ help("city") }}</h1>
   <div class="row tight">
@@ -14,7 +15,7 @@
 {% include "partials/city_live.html" %}
 
 {% if needs_you %}
-<section class="panel" id="needs-you">
+<section class="panel needs-you" id="needs-you">
   <h2>Needs you</h2>
   <ul>
     {% for item in needs_you %}<li>{{ item.text }}</li>{% endfor %}
@@ -24,14 +25,15 @@
 
 <h2>Projects</h2>
 {% if projects %}
-<ul class="plain">
+<ul class="plain city-project-list">
   {% for p in projects %}
-  <li><a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ p.status }}</span>
+  <li class="city-project-item"><a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ p.status }}</span>
     <span class="muted">{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review</span></li>
   {% endfor %}
 </ul>
 {% else %}
 <p class="muted">No project yet. <a href="{{ base_path }}/projects">Clone a repository or start an empty one.</a></p>
 {% endif %}
+</div>
 {% endblock %}
 {% block scripts %}<script src="{{ base_path }}/static/city-map.js" defer></script>{% endblock %}
