@@ -221,7 +221,8 @@ class SecurityService:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
                              only=options.get("only") or None, drill_break=options.get("drill_break") or None,
                              require_report=self.settings.security_require_report,
-                             keep_canary=bool(options.get("keep_canary")), initial_log=initial_log)
+                             keep_canary=bool(options.get("keep_canary")), initial_log=initial_log,
+                             settings=self.settings)
         result = await run.run()
         log.info("patch run %s: %s", run.run_id, result)
         await self._record_worker_rebuilds(run, result, task_id=task_id)

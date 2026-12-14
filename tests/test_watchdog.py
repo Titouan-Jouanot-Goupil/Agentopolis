@@ -364,7 +364,7 @@ def test_disk_cleanup_prunes_docker_and_requests_dispatcher_cleanup(monkeypatch)
     run = Run()
 
     asyncio.run(health.disk_cleanup(svc, run))
-    assert [call[0][1:3] for call in calls] == [["image", "prune"], ["builder", "prune"]]
+    assert [call[0][1:3] for call in calls if call[0][1:2] != ["buildx"]] == [["image", "prune"], ["builder", "prune"]]
     assert records.state[health.CLEANUP_REQUEST_KEY] == {"requested": True}
     assert any("dispatcher" in line for line in run.lines)
 

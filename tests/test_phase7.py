@@ -405,6 +405,8 @@ def fake_run(monkeypatch, tmp_path):
     async def run(cmd, **kw):            # docker build of the drill's broken image, the cleanup
         fake_run_state["cmds"].append(cmd)
         fake_run_state["containers_then"] = len(docker.checks)
+        if "--help" in cmd:
+            return 0, "  --max-used-space bytes   Keep data up to this amount\n  --keep-storage bytes\n"
         return 0, "Total reclaimed space: 1GB"
 
     monkeypatch.setattr(patch, "run", run)
@@ -497,7 +499,13 @@ def test_nothing_to_patch(fake_run):
     docker, reports, _, _ = fake_run
     result, run, _ = run_patch(docker)
     assert result == "nothing" and run["images"] == [] and not ups(FakeCompose.calls) and not reports
-    assert not fake_run[3]["cmds"]                                   # nothing built: nothing to clean
+    # cleanup always runs: image prune and builder prune, but NOT the docker build / drill commands
+    cleanup_cmds = [c for c in fake_run[3]["cmds"] if c[:2] in (["docker", "image"], ["docker", "builder"],
+                                                                  ["docker", "buildx"])]
+    build_cmds = [c for c in fake_run[3]["cmds"] if c[:2] not in (["docker", "image"], ["docker", "builder"],
+                                                                    ["docker", "buildx"])]
+    assert not build_cmds                                    # nothing built, only cleanup
+    assert any(c[:3] == ["docker", "image", "prune"] for c in cleanup_cmds)
     assert "nothing to patch" in run["log"] and "clean clone of the repo at c0ffeec0ff" in run["log"]
 
 
@@ -521,7 +529,7 @@ def test_an_outdated_base_is_rebuilt_tested_and_rolled_out(fake_run):
     assert [k for k, _ in reports] == ["patch-pre", "patch-post"]
     assert "city-app (newer base image python:3.13-slim) -> web, dispatcher" in reports[0][1]
     assert state["cmds"][-2:] == [["docker", "image", "prune", "-f"],                   # old layers go
-                                  ["docker", "builder", "prune", "-f", "--max-used-space", "5gb"]]
+                                  ["docker", "builder", "prune", "-f", "--max-used-space", "4gb"]]
     assert "image prune: Total reclaimed space: 1GB" in run["log"]
     sec = run["images"][3]
     assert sec["result"] == "self_update_started"
