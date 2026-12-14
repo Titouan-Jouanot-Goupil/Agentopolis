@@ -80,6 +80,17 @@ async def needs_you(records) -> list[dict]:
             "text": "Open the failed patch run on the Security page, fix it, and retry Patch now.",
         })
 
+    disk_low = (await records.state_get("patch_disk_low")) if hasattr(records, "state_get") else None
+    if disk_low and isinstance(disk_low, dict):
+        free = disk_low.get("free_gb", "?")
+        min_gb = disk_low.get("min_gb", 10)
+        items.append({
+            "key": "patch-disk-low",
+            "text": (f"The last patch run was refused: only {free} GB free on the disk "
+                     f"(minimum {min_gb} GB). Free disk space (see Docker images and build cache) "
+                     "and retry Patch now on the Security page, or lower patch_min_free_gb in settings."),
+        })
+
     await notify_needs_you(items)
     return items
 
