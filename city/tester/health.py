@@ -104,16 +104,82 @@ async def watchdog_disk(svc, run: TestRun, paths: dict[str, str] | None = None) 
 
 async def disk_cleanup(svc, run: TestRun) -> None:
     """Prune Docker data here and ask the dispatcher to clean its writable mounts."""
+    cache_gb = getattr(getattr(svc, "settings", None), "docker_build_cache_gb", 4)
+    cache_cap = f"{cache_gb}gb"
+    from city.security.patch import _buildx_prune_flag
+    prune_flag = await _buildx_prune_flag()
     for cmd in (["docker", "image", "prune", "-f"],
-                ["docker", "builder", "prune", "-f", "--max-used-space", "5gb"]):
+                ["docker", "builder", "prune", "-f", prune_flag, cache_cap]):
         try:
             code, out = await run_cmd(cmd, timeout=900)
             last = (out.strip().splitlines() or ["done"])[-1]
             run.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
         except Exception as exc:  # noqa: BLE001 - cleanup never stops the health run
             run.log(f"{' '.join(cmd[1:3])}: failed: {type(exc).__name__}: {exc}")
+    await _prune_old_worker_previous(svc, run)
     await svc.records.state_set(CLEANUP_REQUEST_KEY, {"requested": True})
     run.log("requested immediate expired-job and preview cleanup from the dispatcher")
+
+
+async def _prune_old_worker_previous(svc, run: TestRun) -> None:
+    """Remove :previous worker/scanner images older than 7 days when :latest exists.
+
+    Service images (city-app, city-db, city-planner, city-security…) keep their
+    :previous for rollback.  Images used by running containers are never removed.
+    """
+    docker = getattr(svc, "docker", None)
+    if docker is None:
+        return
+    import time as _time
+    from datetime import UTC as _UTC
+    cutoff = _time.time() - 7 * 86400
+    try:
+        all_images = await docker.images()
+    except Exception:  # noqa: BLE001
+        return
+    # Collect ids of images used by running containers.
+    running_ids: set[str] = set()
+    try:
+        containers = await docker.list("city.managed", all_=False)
+        for c in containers:
+            iid = c.get("ImageID") or c.get("Image") or ""
+            if iid:
+                running_ids.add(iid.split(":")[-1] if ":" in iid else iid)
+    except Exception:  # noqa: BLE001
+        pass
+    tagged: dict[str, dict] = {}
+    for img in all_images:
+        for tag in img.get("RepoTags") or []:
+            tagged[tag] = img
+    for name, img in list(tagged.items()):
+        if not name.endswith(":previous"):
+            continue
+        base = name[: -len(":previous")]
+        if not (base.startswith("city-worker-") or base.startswith("city-scanner-")):
+            continue
+        latest = tagged.get(f"{base}:latest")
+        if latest is None:
+            continue
+        created = img.get("Created") or 0
+        if isinstance(created, str):
+            try:
+                created = datetime.fromisoformat(created.rstrip("Z")).replace(tzinfo=_UTC).timestamp()
+            except Exception:  # noqa: BLE001
+                created = 0
+        if created > cutoff:
+            continue
+        if img["Id"] == latest["Id"]:
+            continue
+        img_short = img["Id"].split(":")[-1] if ":" in img["Id"] else img["Id"]
+        if img_short in running_ids or img["Id"] in running_ids:
+            run.log(f"{name}: in use by a running container, keeping")
+            continue
+        try:
+            removed = await docker.image_remove(name)
+            if removed:
+                run.log(f"{name}: removed (older than 7 days)")
+        except Exception as exc:  # noqa: BLE001
+            run.log(f"{name}: could not remove: {exc}")
 
 
 async def planner_session_active(settings) -> bool:

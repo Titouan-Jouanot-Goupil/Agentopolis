@@ -101,3 +101,11 @@ issues_repo = ""
 issues_project = ""
 issues_check_minutes = 60
 issues_per_run = 5
+
+# Docker build cache cap (GB) kept after every patch run and watchdog disk cleanup.
+# Raise this if builds are slow due to cache misses; lower it to keep the disk smaller.
+docker_build_cache_gb = 4
+# Free GB required on the city's data disk before a patch run starts building.
+# If free space is below this, cleanup runs first; if still below, the run is refused
+# with a message on the Security page and in the Needs-you box.
+patch_min_free_gb = 10
