@@ -419,7 +419,7 @@ def test_header_marks_the_current_page(city):
     pid = ready_project(city)
     project = city.get(f"/city/projects/{pid}").text
     assert '<a href="/city/projects" aria-current="page">Projects</a>' in project
-    assert '<table class="stack job-table">' in city.get("/city/projects").text  # cards on phones
+    assert '<table class="stack project-table">' in city.get("/city/projects").text  # cards on phones
 
 
 def test_planner_terminal_needs_a_session_and_the_same_origin(city):
