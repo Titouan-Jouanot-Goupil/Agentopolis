@@ -8,9 +8,9 @@ Apply the responsive design system to the website pages in three passes. Preserv
 ## Current state
 - Implementation and documentation are present in commit `bbbfe321e9`: `city.css` has shared light/dark tokens, responsive layout and component styles; both base templates render a checkbox-controlled phone drawer, and the Planner review table has a labelled horizontal scroller.
 - `docs/design/STYLE.md`, README-LARGE's style/status descriptions, and the signed-in base-template regression test are present. The CSS parser reports zero syntax errors; the documented text contrast pairs exceed WCAG AA.
-- Job 190 updates Workers and capabilities, Security and patch runs, Usage, Settings, For admins, sign-in and guest pages. The capability matrix scrolls accessibly with a sticky worker column; worker states and sign-in boxes use the shared design tokens; page behaviors and hooks are preserved.
-- Targeted website tests: 52 passed, 13 skipped because PostgreSQL is unavailable. All 47 Jinja templates compile. Full suite: 575 passed, 2 failed, 109 skipped. The two failures are unrelated environment issues: `ssh-keygen` is absent, and the bare-remote push test cannot resolve the pushed ref.
-- Browser check attempt: Playwright and its Chromium build were installed under ignored `.venv`, but Chromium cannot start because the host is missing `libglib-2.0.so.0`. No 360px or 1280px viewport check has been completed.
+- Job 190 is committed as `9f3d91b`; version 0.9.58 is unchanged. Workers, capabilities, Security and patch runs, Usage, Settings, For admins, sign-in and guest pages use the shared design tokens and responsive layouts. The capability matrix has a labelled keyboard-accessible scroller and sticky worker column; existing routes, forms, htmx attributes and JavaScript hooks are preserved.
+- Targeted website tests: 52 passed, 13 skipped because PostgreSQL is unavailable. All 47 Jinja templates compile. Full suite: 575 passed, 2 failed, 109 skipped. The two unrelated failures are `test_push_from_a_clean_copy_never_the_default_branch_never_forced` (bare-remote ref lookup) and `test_github_block_queues_reports_until_it_is_lifted` (`ssh-keygen` is absent).
+- Browser check attempt: Playwright and Chromium were installed under ignored `.venv`, but Chromium cannot start because the host is missing `libglib-2.0.so.0`. The requested 360px and 1280px checks remain unverified.
 - Admin direction (2026-12-13): support desktop and phone layouts, avoid horizontal page scrolling at 360px, keep touch targets comfortable, document WCAG AA colors, and do not bump `pyproject.toml`.
 - Preserve every existing route, form field, htmx attribute and JavaScript hook during page restyling.
 
@@ -29,7 +29,7 @@ Apply the responsive design system to the website pages in three passes. Preserv
 - Keep the City map drawing rules unchanged; adjust only its containing layout if needed.
 
 ## What didn't work
-- Not tried.
+- Chromium could not launch for viewport checks because `libglib-2.0.so.0` is absent from the host.
 
 ## Untested ideas
-- Browser-based viewport checks at the requested widths, when a browser becomes available.
+- Browser-based viewport checks at 360px and 1280px in an environment with Chromium's host libraries.
