@@ -1,0 +1,20 @@
+# The Kiro worker: the Kiro CLI (Amazon) signed in with a free AWS Builder ID (the
+# KIRO FREE plan: a monthly credit allowance), never an API key (the adapter refuses
+# KIRO_API_KEY and AWS credentials). Copy it to /srv/city/workers/ to use it.
+# Build its image: docker compose --profile workers build worker-kiro
+# Then on the Workers page: Log in (open the link, check the code, approve), Test, Enable.
+name         = "Kiro (free Builder ID)"
+adapter      = "kiro"
+capabilities = ["code", "research"]
+max_running  = 1                   # one job at a time shares one login safely
+enabled      = false               # enable it after Log in and Test
+network      = "egress"            # reaches Kiro's servers
+# rank = 50                        # 1-100, higher = stronger; weaker workers claim first
+
+[cost]
+class = "free"                     # free | included | paid (required; missing or unknown means paid)
+note  = "KIRO FREE plan, 50 credits a month"
+
+[limits]
+reset       = "from_error"         # the adapter reads the reset date from `/usage`
+job_minutes = 45

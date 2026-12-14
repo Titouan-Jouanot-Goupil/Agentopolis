@@ -27,7 +27,7 @@ The rules that must never break are in [CLAUDE.md](CLAUDE.md). This file says ho
 | Website, planner API | `city/web/`, `city/records.py`, `city/auth/` | `city-app` | service `web` |
 | Dispatcher | `city/dispatcher/` (`service.py` is the loop) | `city-app` | service `dispatcher`; the only holder of the Docker socket apart from the planner, security and tester |
 | Git work | `city/projects/gittask.py` | `city-app` | short-lived containers started by the dispatcher |
-| Workers | `city/adapters/` (standard library only) | `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-worker-copilot` | one short-lived container per job; each image carries its own copy of the adapters |
+| Workers | `city/adapters/` (standard library only) | `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-worker-copilot`, `city-worker-kiro` | one short-lived container per job; each image carries its own copy of the adapters |
 | Previews, build checks, dependency installs | `city/dispatcher/previews.py`, `deps.py` | `city-preview` (Node.js) | short-lived containers |
 | Planner | `city/planner/`, `city/mcp/`, `images/planner/` | `city-planner` | service `planner`; automatic reviews in short-lived containers from the same image |
 | Security | `city/security/` | `city-security` | service `security`: scans, nightly rebuilds, patch runs, backups |
@@ -112,7 +112,7 @@ What to rebuild:
 | You changed | Rebuild | Restarts |
 |---|---|---|
 | `city/web`, `city/dispatcher`, `city/records.py`, `city/migrations`, `city/projects`, `city/config.py` | `city-app` | web, dispatcher (git containers use it at once) |
-| `city/adapters` | `city-worker-codex`, `city-worker-aider`, `city-worker-antigravity`, `city-worker-copilot` (and `city-app`, which holds the reference copy) | nothing: the next job uses the new image |
+| `city/adapters` | `city-worker-codex`, `city-worker-aider`, `city-worker-antigravity`, `city-worker-copilot`, `city-worker-kiro` (and `city-app`, which holds the reference copy) | nothing: the next job uses the new image |
 | `city/planner`, `city/mcp`, `images/planner/*` | `city-planner` | the planner: its session ends. The planner deploys itself last, after telling the admin |
 | `images/preview` | `city-preview` | nothing |
 | `city/security`, `city/tester` | `city-security` | security (through a helper), tester |
