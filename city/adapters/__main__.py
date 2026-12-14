@@ -40,13 +40,16 @@ PAID_KEYS = {
     # A personal access token or a custom model provider (bring your own key) could bill.
     "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL",
                 "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN"),
+    # An API key is Kiro's paid headless path; AWS credentials could bill an AWS account.
+    "kiro": ("KIRO_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"),
 }
 
 
 def adapters() -> dict:
-    from city.adapters import aider, antigravity, codex, copilot, drill
+    from city.adapters import aider, antigravity, codex, copilot, drill, kiro
 
-    return {"aider": aider, "antigravity": antigravity, "codex": codex, "copilot": copilot, "drill": drill}
+    return {"aider": aider, "antigravity": antigravity, "codex": codex, "copilot": copilot, "drill": drill,
+            "kiro": kiro}
 
 
 def paid_key_set(name: str) -> str | None:
