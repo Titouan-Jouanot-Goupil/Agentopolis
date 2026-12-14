@@ -270,6 +270,11 @@ services:
     build: {context: ., dockerfile: images/worker-antigravity/Dockerfile}
     image: city-worker-antigravity:latest
 
+  worker-grok:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-grok/Dockerfile}
+    image: city-worker-grok:latest
+
   worker-kiro:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-kiro/Dockerfile}

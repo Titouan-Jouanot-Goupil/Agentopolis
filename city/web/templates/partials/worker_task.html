@@ -11,7 +11,10 @@
 {# Kept as is by htmx while the page polls, so a selection or an opened Output stays. #}
 <div id="signin-{{ t.id }}" hx-preserve="true">
 <div class="signin" data-signin-provider="{{ signin.kind }}">
-{% if signin.kind == "google" %}
+{% if signin.kind == "link" %}
+  <p><strong>1.</strong> In a browser where you are signed in to the account for the city, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the sign-in link</a> and approve.</p>
+  <p class="small muted">If the page only shows an install command, the sign-in cannot finish from here: see "Log in (Grok)" in README-LARGE.md for copying the login from your own computer.</p>
+{% elif signin.kind == "google" %}
   <p><strong>1.</strong> Open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the Google sign-in page</a> and sign in with the free Google account made for the city.</p>
   <form method="post" action="{{ base_path }}/workers/{{ slug }}/signin-code">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}">
