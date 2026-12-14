@@ -42,6 +42,13 @@ window.addEventListener('appinstalled', () => {
 });
 
 document.addEventListener('click', async event => {
+  const previewLink = event.target.closest('a[data-preview-standalone]');
+  if (previewLink && isInstalled()) {
+    event.preventDefault();
+    previewLink.removeAttribute('target');
+    window.location.assign(previewLink.dataset.previewStandalone);
+    return;
+  }
   const button = event.target.closest('[data-install-app]');
   if (!button) return;
   event.preventDefault();

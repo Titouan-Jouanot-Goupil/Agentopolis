@@ -3,7 +3,7 @@
   <h2>Preview and build check</h2>
   {% if p and p.requested_by in ("city", "planner") %}<p class="muted small">Built {{ "by the city when the job reached review" if p.requested_by == "city" else "at the planner's request" }}: the planner reads this result as the job's build check.</p>{% endif %}
   {% if p and p.status == "ready" %}
-  <p><a class="button" href="{{ base_path }}/preview/{{ job.id }}/" target="_blank" rel="noopener noreferrer">Open the preview</a>
+  <p><a class="button" href="{{ base_path }}/preview/{{ job.id }}/" data-preview-standalone="{{ base_path }}/jobs/{{ job.id }}/preview/view" target="_blank" rel="noopener noreferrer">Open the preview</a>
     <span class="muted small">built from {{ (p.head or "")[:10] }} {{ p.finished_at | ago }}{% if diff and diff.head and p.head and diff.head != p.head %}; <strong>the branch moved since</strong> ({{ diff.head[:10] }}): build it again{% endif %}. It opens in its own sandbox: it cannot reach the city with your session.</span></p>
   {% elif p and p.status == "failed" %}
   <p class="error">The last build failed: {{ p.error }}</p>

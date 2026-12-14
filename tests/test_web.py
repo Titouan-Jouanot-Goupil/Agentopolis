@@ -173,6 +173,50 @@ def test_login_success_sets_hardened_cookie(client, store):
     assert home.headers["cache-control"] == "no-store"
 
 
+def test_job_preview_view_requires_admin_and_ready_preview(store, clock, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from city.config import Settings
+    from city.web.app import create_app
+    from .conftest import SESSION_KEY
+
+    class PreviewRecords:
+        async def job_get(self, job_id):
+            return {"id": job_id} if job_id in (5, 6) else None
+
+        async def preview_get(self, job_id):
+            return {"status": "ready"} if job_id == 5 else None
+
+    site = tmp_path / "5"
+    site.mkdir()
+    (site / "index.html").write_text("<h1>preview</h1>")
+    app = create_app(Settings(previews_dir=str(tmp_path)), store, SESSION_KEY,
+                     records=PreviewRecords(), clock=clock)
+    add_admin(store)
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
+        page = f"/city/jobs/5/preview/view"
+        r = c.get(page)
+        assert r.status_code == 303 and r.headers["location"] == "/city/"
+        assert login(c).status_code == 303
+        r = c.get(page)
+        assert r.status_code == 200
+        assert "&larr; Back to job 5" in r.text
+        assert 'href="/city/preview/5/' in r.text and ">Open in browser</a>" in r.text
+        frame = re.search(r"<iframe\b[^>]*>", r.text).group(0)
+        assert 'src="/city/preview/5/"' in frame
+        assert 'sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"' in frame
+        assert "allow-same-origin" not in frame
+        assert c.get("/city/jobs/6/preview/view").status_code == 404
+        assert c.get("/city/jobs/99/preview/view").status_code == 404
+
+        r = c.get("/city/preview/5/")
+        assert r.status_code == 303
+        preview = c.get(r.headers["location"])
+        assert preview.status_code == 200 and preview.text == "<h1>preview</h1>"
+        assert "frame-ancestors 'self';" in preview.headers["content-security-policy"]
+        assert preview.headers["x-frame-options"] == "SAMEORIGIN"
+
+
 def test_session_token_not_stored_in_clear(client, store):
     add_admin(store)
     r = login(client)
