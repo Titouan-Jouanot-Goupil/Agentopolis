@@ -10,6 +10,7 @@ Establish a responsive website design system for light and dark themes, with acc
 - Full suite: 575 passed, 2 failed, 109 skipped (686 collected). The failures are the existing bare-remote push ref test and missing `ssh-keygen`; PostgreSQL page tests skip because no test DSN is configured. All 47 Jinja templates compile.
 - No browser runtime or browser automation package is installed in this checkout, so the requested 360px and 1280px rendered-page checks remain unverified.
 - README-LARGE links this log and describes the responsive page layouts. `pyproject.toml` remains at 0.9.57.
+- Job 189 implementation commit: `3b6bdec`.
 - Implementation and documentation are present in commit `bbbfe321e9`: `city.css` has shared light/dark tokens, responsive layout and component styles; both base templates render a checkbox-controlled phone drawer, and the Planner review table has a labelled horizontal scroller.
 - Admin direction (2026-12-13): support desktop and phone layouts, avoid horizontal page scrolling at 360px, keep touch targets comfortable, document WCAG AA colors, and do not bump `pyproject.toml`.
 - The request covers the home page, Jobs, a job page, Workers, Security, Usage, Settings, Planner and sign-in at 360px, 768px and 1280px.
