@@ -18,15 +18,19 @@ def test_guest_pages_are_public_and_contain_only_demo_data(store):
             response = client.get(path)
             assert response.status_code == 200
             assert "/city/guest" in response.text
+            assert '<body class="guest-page">' in response.text
             assert "private-project-name" not in response.text
             assert "real-worker-name" not in response.text
         page = client.get("/city/guest")
+        assert '<section class="panel guest-demo">' in page.text
         assert "demo-shop" in page.text
         assert "fox-1" in page.text and "turtle-1" in page.text
         assert "Add demo product search" in page.text
         assert 'hx-' not in page.text
         for path in ("/city/guest", "/city/guest/readme", "/city/guest/help"):
             assert client.post(path).status_code == 405
+        assert '<pre class="readme">' in client.get("/city/guest/readme").text
+        assert '<section class="panel">' in client.get("/city/guest/help").text
 
 
 def test_guest_does_not_make_non_guest_links(store):

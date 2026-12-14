@@ -1,5 +1,6 @@
-<div hx-get="{{ base_path }}/workers/{{ slug }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
+<div class="worker-live" hx-get="{{ base_path }}/workers/{{ slug }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
 {% if w %}
+<section class="panel worker-summary">
   <p class="state">{% include "partials/worker_state.html" %}{% if waiting %} <span class="muted">· reloading its file…</span>{% endif %}</p>
   {% if w.last_error %}<p class="{{ 'muted' if w.status in ('locked', 'sleeping') else 'error' }}">{{ w.last_error }}</p>{% endif %}
   {% if w.status == "error" and (w.last_error or "").startswith("image ") and rebuild %}
@@ -19,7 +20,7 @@
     <dt>Time limit</dt><dd>{{ w.config.limits.job_minutes }} minutes a job</dd>
     {% if w.resets_at %}<dt>Quota resets</dt><dd>{{ w.resets_at | dt }}</dd>{% endif %}
   </dl>
-  <div class="row actions">
+  <div class="row actions worker-actions">
     {% if not file_missing %}
       {% if w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit"{% if test and test.status in ("pending", "running") %} disabled{% endif %}>Test</button></form>{% endif %}
       {% if w.config.login and w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/login"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary"{% if login and login.status in ("pending", "running") %} disabled{% endif %}>Log in</button></form>{% endif %}
@@ -35,7 +36,8 @@
   {% if w.config.login and login and login.kind == "login" and login.status == "running" and not signin %}
   <p class="note small">Open the link shown above on any device, sign in with the free ChatGPT account made for the city, and enter the code. Device code sign-in must be allowed in that account's security settings.</p>
   {% endif %}
+</section>
 {% else %}
-  <p class="muted"><span class="dot sleeping"></span> The dispatcher has not read this file yet: it does within seconds.</p>
+  <section class="panel worker-summary"><p class="muted"><span class="dot sleeping"></span> The dispatcher has not read this file yet: it does within seconds.</p></section>
 {% endif %}
 </div>

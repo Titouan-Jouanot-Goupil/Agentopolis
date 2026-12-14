@@ -35,6 +35,8 @@ def test_city_slash_shows_login_page(client):
     assert r.status_code == 200
     assert '<form method="post" action="/city/login"' in r.text
     assert 'href="/city/static/city.css"' in r.text
+    assert '<section class="card login-card">' in r.text
+    assert 'data-install-app aria-haspopup="dialog">Install app</button>' in r.text
 
 
 def test_signed_in_base_links_stylesheet_and_renders_phone_menu(client, store):

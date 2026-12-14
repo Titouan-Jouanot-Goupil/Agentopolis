@@ -39,7 +39,7 @@
 </div>
 <p class="muted">Run times use per-attempt event times from <code>started</code> to <code>report</code> or <code>failed</code>, falling back to the job's <code>started_at</code> and <code>finished_at</code> when no attempt events are available. Attempts shorter than 10 seconds and quota, handoff or unreachable stops are excluded.</p>
 
-<div class="capability-table-wrap">
+<div class="capability-table-wrap" role="region" aria-label="Worker capability matrix" tabindex="0">
 <table class="capability-table">
   <thead>
     <tr><th scope="col">Worker</th>{% for capability in capabilities %}<th scope="col"><code>{{ capability }}</code><br><span class="muted">All workers median:
