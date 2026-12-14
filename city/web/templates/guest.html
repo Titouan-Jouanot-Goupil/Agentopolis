@@ -1,5 +1,6 @@
 {% extends "guest_base.html" %}
 {% block content %}
+<section class="panel guest-demo">
 <h1>Demo city</h1>
 <p>This map uses fictional sample data.</p>
 {% set c = v.circle %}
@@ -14,4 +15,5 @@
 <h2>Sample project: {{ project.name }}</h2>
 <ul>{% for job in jobs %}<li>Job #{{ job.id }}: {{ job.title }}</li>{% endfor %}</ul>
 <h2>Workers</h2><ul>{% for worker in workers %}<li>{{ worker.name }} is {{ worker.status }}.</li>{% endfor %}</ul>
+</section>
 {% endblock %}

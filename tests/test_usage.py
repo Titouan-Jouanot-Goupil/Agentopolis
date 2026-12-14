@@ -113,6 +113,7 @@ def test_usage_template_renders_quota_bar_and_unset_hint():
     assert "900 tokens / 24h" in html and "(observed max, 2026-12-10)" in html
     assert "no maximum yet: evaluated at its first quota hit" in html and "[quota] tokens" in html
     assert '<div id="usage-page">' in html
+    assert html.count('<section class="panel">') == 3
     assert html.count('<table class="stack">') == 4
     assert '<th scope="row">Ada</th>' in html and 'data-label="Quota window"' in html
     assert 'data-label="This ISO week"' in html and 'data-label="Unknown jobs"' in html

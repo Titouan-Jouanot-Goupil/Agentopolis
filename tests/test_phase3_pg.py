@@ -203,7 +203,9 @@ def test_add_test_enable_edit_remove_a_worker(web):
     assert (w["status"], w["cost_class"], w["max_running"]) == ("disabled", "free", 1)
     page = c.get("/city/workers/local-2")
     assert "Disabled" in page.text and "/workers/local-2/enable" in page.text and "Log in" not in page.text
-    assert "local-2.toml" in c.get("/city/workers/cards").text
+    assert '<section class="panel worker-summary">' in page.text
+    cards = c.get("/city/workers/cards").text
+    assert 'class="cards worker-cards"' in cards and "local-2.toml" in cards
 
     # Test files a task for the dispatcher; pressing twice keeps one open task.
     assert c.post("/city/workers/local-2/test", data={"csrf": c.csrf}).status_code == 303
@@ -265,6 +267,7 @@ def test_codex_worker_page_offers_login_and_remove_forgets_it(web):
     live = c.get("/city/workers/codex/live").text
     assert '<a href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">' in live
     assert '<code class="signin-code">WXYZ-12345</code>' in live and "(expires in 15 minutes)" in live
+    assert 'class="signin" data-signin-provider="' in live
     assert f'id="signin-{task["id"]}" hx-preserve="true"' in live
     assert "\x1b" not in live and "[90m" not in live and "Open the link shown above" not in live
     r = c.post("/city/workers/codex/cancel", data={"csrf": c.csrf, "task": str(task["id"])})

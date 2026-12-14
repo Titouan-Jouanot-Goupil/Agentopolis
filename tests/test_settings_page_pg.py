@@ -16,6 +16,8 @@ def test_settings_override_save_reset_and_reject_forbidden_key(web):
 
     page = c.get("/city/settings").text
     assert "max_running" in page and "File value" in page and "Applied value" in page
+    assert "Job containers running at once, across all workers" in page
+    assert 'class="muted small setting-help"' in page
     saved = c.post("/city/settings/setting-save", data={
         "csrf": c.csrf, "key": "max_running", "value": "7",
     })

@@ -5,6 +5,7 @@
 <h1>Usage</h1>
 <p>Providers do not expose remaining quota. Totals include jobs with recorded token usage; unknown counts are shown separately.</p>
 <p><a href="https://claude.ai/settings/usage">Claude usage</a></p>
+<section class="panel">
 <h2>Worker tokens</h2>
 <table class="stack"><thead><tr><th>Worker</th><th>Quota window</th><th>Used</th><th>Left</th><th>Reset</th></tr></thead><tbody>
 {% for row in window_workers %}<tr><th scope="row">{{ row.name }}</th><td data-label="Quota window">{% if row.limit is not none %}{{ "{:,}".format(row.limit) }} tokens / {{ row.hours }}h{% if row.limit_observed %} <span class="muted">(observed max, {{ row.observed.at[:10] }})</span>{% endif %}{% else %}no maximum yet: evaluated at its first quota hit{% endif %}
@@ -17,6 +18,8 @@
 <table class="stack"><thead><tr><th>Worker</th><th>Today</th><th>This ISO week</th><th>Last 30 days</th></tr></thead><tbody>
 {% for name, row in workers|dictsort %}<tr><th scope="row">{{ name }}</th><td data-label="Today">{{ row.today }} ({{ row.today_unknown }} unknown)</td><td data-label="This ISO week">{{ row.week }} ({{ row.week_unknown }} unknown)</td><td data-label="Last 30 days">{{ row.total }} ({{ row.total_unknown }} unknown)</td></tr>{% else %}<tr><td colspan="4">No jobs in this period.</td></tr>{% endfor %}
 </tbody></table>
+</section>
+<section class="panel">
 <h2>Worker tokens per day</h2>
 <table class="stack"><thead><tr><th>UTC day</th><th>Worker</th><th>Tokens</th><th>Unknown jobs</th></tr></thead><tbody>
 {% for day in days|reverse %}{% for name, row in daily.get(day, {})|dictsort %}<tr><td class="lead">{{ day }}</td><td data-label="Worker">{{ name }}</td><td data-label="Tokens">{{ row.tokens }}</td><td data-label="Unknown jobs">{{ row.unknown }}</td></tr>{% endfor %}{% endfor %}
@@ -25,11 +28,14 @@
 <table class="stack"><thead><tr><th>UTC day</th><th>Runs</th><th>Total minutes</th></tr></thead><tbody>
 {% for day in days|reverse %}{% set row = planner.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="Runs">{{ row.runs if row else 0 }}</td><td data-label="Total minutes">{{ "%.1f"|format(row.minutes|float) if row else "0.0" }}</td></tr>{% endfor %}
 </tbody></table>
+</section>
+<section class="panel">
 <h2>Planner token estimate</h2>
 <p>Estimate from Claude Code session files. Token counts are estimated from local session records.</p>
 {% if planner_estimate is none %}<p>no estimate yet</p>{% else %}
 <table class="stack"><thead><tr><th>UTC day</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th></tr></thead><tbody>
 {% for day in days|reverse %}{% set row = planner_estimate.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="Input">{{ row.input if row else 0 }}</td><td data-label="Output">{{ row.output if row else 0 }}</td><td data-label="Cache read">{{ row.cache_read if row else 0 }}</td><td data-label="Cache write">{{ row.cache_write if row else 0 }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}
+</section>
 </div>
 {% endblock %}

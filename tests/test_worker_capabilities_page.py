@@ -66,6 +66,8 @@ name = "ollama_chat/qwen2.5-coder:3b"
         assert login(client).status_code == 303
         page = client.get("/city/workers/capabilities")
         assert page.status_code == 200
+        assert ('<div class="capability-table-wrap" role="region" '
+                'aria-label="Worker capability matrix" tabindex="0">') in page.text
         assert "rank 90" in page.text and "saves code" in page.text
         assert "Runs 4" in page.text and "Accepted 2" in page.text and "Avg. attempts 1.50" in page.text
         assert "9.5 min (4 runs)" in page.text and "All workers median:" in page.text and "8.0 min" in page.text
@@ -74,8 +76,10 @@ name = "ollama_chat/qwen2.5-coder:3b"
         assert re.search(r'name="capabilities" value="code" form="cap-local" checked', page.text)
         assert "remove" in page.text
         new_page = client.get("/city/workers/new")
+        assert '<aside class="panel worker-preview">' in new_page.text
         assert 'name="rank"' in new_page.text and 'name="save_for"' in new_page.text
         edit_page = client.get("/city/workers/local/edit")
+        assert '<label for="worker-file">Worker file (TOML)</label>' in edit_page.text
         assert "rank" in edit_page.text and 'save_for = ["code"]' in html.unescape(edit_page.text)
         preview_form = {
             "csrf": csrf_from(new_page), "slug": "new-worker", "name": "New worker", "adapter": "aider",
