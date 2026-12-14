@@ -400,6 +400,8 @@ async def worker_create(request: Request) -> Response:
 # Only links to the sign-in sites the city knows become clickable.
 SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
 # Copilot: "To authenticate, visit https://github.com/login/device and enter code BD8E-74A3"
+# Kiro: "Code: TTMT-DSRC" then "Open this URL: https://view.awsapps.com/start/#/device?user_code=TTMT-DSRC"
+AWS_DEVICE_RE = re.compile(r"(https://view\.awsapps\.com/start/#/device\?user_code=([A-Z0-9]{4}-[A-Z0-9]{4}))")
 GITHUB_DEVICE_RE = re.compile(r"(https://github\.com/login/device)\b[^\n]*?code ([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 SIGNIN_CODE_RE = re.compile(r"one-time code[^\n]*\n\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b")
 SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
@@ -416,6 +418,10 @@ def signin_prompt(output: str | None) -> dict | None:
     google = GOOGLE_URL_RE.search(text)
     if google and "Code received" not in text:
         return {"kind": "google", "url": google.group(0)}
+    if aws := AWS_DEVICE_RE.search(text):
+        if "Logged in" not in text[aws.end():]:
+            return {"kind": "aws", "url": aws.group(1), "code": aws.group(2), "expires": None}
+        return None
     if gh := GITHUB_DEVICE_RE.search(text):
         if "Signed in successfully" not in text:
             return {"kind": "github", "url": gh.group(1), "code": gh.group(2), "expires": None}

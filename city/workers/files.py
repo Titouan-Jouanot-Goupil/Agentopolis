@@ -23,7 +23,7 @@ from pathlib import Path
 
 COST_CLASSES = ("free", "included", "paid")
 CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
-ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill")
+ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill", "kiro")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
 # After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
@@ -57,6 +57,8 @@ ADAPTER_SPECS = {
                          "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
     "antigravity": AdapterSpec("city-worker-antigravity:latest", "egress", True, False,
                                "Google Antigravity CLI, signed in with a free Google account (never an API key)"),
+    "kiro": AdapterSpec("city-worker-kiro:latest", "egress", True, False,
+                        "Kiro CLI (Amazon), signed in with a free AWS Builder ID (never an API key)"),
     "copilot": AdapterSpec("city-worker-copilot:latest", "egress", True, False,
                            "GitHub Copilot CLI, signed in with a GitHub account on Copilot Free (never a token)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
@@ -243,6 +245,8 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         network = "none"
     if wf.adapter == "codex" and network != "egress":
         err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
+    if wf.adapter == "kiro" and network != "egress":
+        err("the kiro adapter needs network = \"egress\": it reaches Kiro's servers")
     if wf.adapter == "copilot" and network != "egress":
         err("the copilot adapter needs network = \"egress\": it reaches GitHub's servers")
     if wf.adapter == "antigravity" and network != "egress":
