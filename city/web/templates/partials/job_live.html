@@ -1,5 +1,5 @@
-<section id="live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
-  <dl class="facts">
+<section id="live" class="job-live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+  <dl class="facts job-state">
     <dt>Status</dt><dd><span class="badge {{ job.status }}">{{ job.status | replace("_", " ") }}</span>{% if job.pause_reason %} <span class="muted">paused: {{ job.pause_reason }}</span>{% endif %}
       {% if job.status in ("ready", "retry") %}<span class="muted"> · waiting for a free worker{% if job.depends_on %} and for jobs {{ job.depends_on | join(", ") }}{% endif %}</span>{% endif %}</dd>
     <dt>Worker</dt><dd>{% if job.worker_name %}<a href="{{ base_path }}/workers/{{ job.worker_slug }}">{{ job.worker_name }}</a> {% with w = {"cost_class": job.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% else %}none yet{% endif %}</dd>
@@ -17,7 +17,7 @@
 
   {% set r = job.report %}
   {% if r %}
-  <section class="panel">
+  <section class="panel job-report">
     <h2>Report</h2>
     <dl class="facts">
       {% if r.outcome %}<dt>Outcome</dt><dd><strong>{{ r.outcome | replace("_", " ") }}</strong>{% if r.handoff_reason %} · {{ {"time": "85% of its time budget used", "tokens": "85% of its token budget used", "stop": "its worker was stopped"}.get(r.handoff_reason, r.handoff_reason) }}{% endif %}{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
@@ -43,7 +43,9 @@
   {% endif %}
 
   {% if job.log_tail %}
-  <h2>{{ "Live log" if job.status == "claimed" else "Log" }} <span class="muted">(last lines)</span></h2>
-  <pre class="log">{{ job.log_tail | plain }}</pre>
+  <section class="job-log">
+    <h2>{{ "Live log" if job.status == "claimed" else "Log" }} <span class="muted">(last lines)</span></h2>
+    <pre class="log">{{ job.log_tail | plain }}</pre>
+  </section>
   {% endif %}
 </section>

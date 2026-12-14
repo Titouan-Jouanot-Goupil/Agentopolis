@@ -13,6 +13,7 @@ def test_admin_notes_page_and_dispatcher_copy(city):
     })
     response = city.get("/city/for-admins")
     assert response.status_code == 200
+    assert '<section class="panel admin-notes">' in response.text
     # A list: Jinja's block.items would be dict.items, not the key (the 0.9.16 crash).
     assert "<li>First item with <code>code</code> continued</li><li>Second</li>" in response.text
     assert '<a href="https://example.com/path"' in response.text

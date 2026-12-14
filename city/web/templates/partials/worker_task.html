@@ -10,7 +10,7 @@
 {% if signin and t.kind == "login" and t.status == "running" %}
 {# Kept as is by htmx while the page polls, so a selection or an opened Output stays. #}
 <div id="signin-{{ t.id }}" hx-preserve="true">
-<div class="signin">
+<div class="signin" data-signin-provider="{{ signin.kind }}">
 {% if signin.kind == "google" %}
   <p><strong>1.</strong> Open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the Google sign-in page</a> and sign in with the free Google account made for the city.</p>
   <form method="post" action="{{ base_path }}/workers/{{ slug }}/signin-code">

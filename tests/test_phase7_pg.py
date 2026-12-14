@@ -174,6 +174,8 @@ def test_the_security_page(city):  # noqa: F811
     csrf = admin_session(city)
     page = city.get("/city/security").text
     assert '<a href="/city/security" aria-current="page">Security</a>' in page
+    assert '<section class="panel security-notifications" id="phone-notifications"' in page
+    assert all(f'data-push-{action}' in page for action in ("enable", "disable", "test"))
     assert "Nothing scanned yet" in page and "No patch run yet" in page and "No backup yet" in page
     assert "next night starts at" in page.lower()
     assert "Agentopolis 9.9.9 available" not in page

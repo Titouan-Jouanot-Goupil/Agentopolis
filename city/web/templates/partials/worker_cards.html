@@ -1,7 +1,7 @@
 {% set live = workers | rejectattr("status", "equalto", "removed") | list %}
 {% set gone = workers | selectattr("status", "equalto", "removed") | list %}
 {% if live %}
-<div class="cards">
+<div class="cards worker-cards">
   {% for w in live %}
   <article class="wcard {{ w.status }}">
     <header><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a> {% include "partials/cost.html" %}</header>

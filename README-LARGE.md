@@ -47,6 +47,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
 | Issue #60 | Free Web Push notifications for security alerts and worker quota hits, enabled from the Security page ([FEATURE-PHONE-NOTIFICATIONS.md](FEATURE-PHONE-NOTIFICATIONS.md)) | Built |
 | Unreleased | Worker capability history, speed medians and explicit recommendations, plus rank-ordered claims and `save_for` reservations ([FEATURE-WORKER-CAPABILITIES.md](FEATURE-WORKER-CAPABILITIES.md)) | Implemented; not released |
+| Unreleased | Shared light/dark website tokens, responsive navigation, forms, tables and page layouts for City, Jobs, job details, Projects and Planner ([FEATURE-WEBSITE-REDESIGN.md](FEATURE-WEBSITE-REDESIGN.md)) | Implemented; viewport check pending |
 | 10 | First project | Not started |
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin), the Claude worker and the `command` adapter.
@@ -58,6 +59,10 @@ The version (`0.<phase>.<fix>` from `pyproject.toml`, and the commit the image w
 ### Phone app
 
 The city website is an installable free web app on Android and iPhone. Use **Install app** in the signed-in navigation or on the sign-in page at any time. Android Chrome, Edge and Samsung browsers use their install prompt when available; otherwise the button shows browser-specific steps. The button is hidden when the site is already running as an installed app. It opens at the City page and keeps its pages live; offline, it shows a short reconnect message. In the installed app, **Open the preview** opens the job's full-screen preview page in the same window, with a link back to the job and an **Open in browser** link. In a normal browser, the preview still opens in a new tab.
+
+### Website style
+
+The shared responsive layout, light and dark color tokens, component rules and contrast ratios are documented in [docs/design/STYLE.md](docs/design/STYLE.md). The sticky header uses a current-page highlight and a phone drawer; tables use stacked rows where their templates support it and a labelled horizontal scroller where their columns need to stay intact.
 
 The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
