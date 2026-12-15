@@ -71,6 +71,7 @@ from pathlib import Path
 
 import httpx
 
+from city import audits
 from city.adapters.common import code_hash, strip_ansi
 from city.config import DEFAULT_SETTINGS_PATH, Settings, apply_overrides
 from city.dispatcher import deps
@@ -304,6 +305,7 @@ class Dispatcher:
         self._ideas_checked = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
+        self._audit_checked = 0.0
         self._issues_checked: float | None = None        # monotonic time of the last GitHub check
         self.settings_path = os.environ.get("CITY_SETTINGS", DEFAULT_SETTINGS_PATH)
 
@@ -585,6 +587,7 @@ class Dispatcher:
         await self.start_previews()
         await self.maybe_check_issues()
         await self.maybe_review()
+        await self.maybe_audit()
         await self.file_ideas()
         await self.prune_deps()
         await self.prune_jobs()
@@ -1230,6 +1233,34 @@ class Dispatcher:
         log.info("automatic review %s: jobs %s in review (new: %s)", rid, ids, new)
         self.review_task = asyncio.create_task(self.run_review(rid, ids, new))
 
+    async def maybe_audit(self) -> None:
+        """Audit days (city/audits.py): on a chosen weekday, once its UTC time has come,
+        start one headless audit run of the planner, when no other planner run is going
+        and the admin's own session is quiet."""
+        if self.review_task is not None or self.docker is None:
+            return
+        if time.monotonic() - self._audit_checked < REVIEW_CHECK_SECONDS:
+            return
+        self._audit_checked = time.monotonic()
+        settings = audits.normalize(await self.records.state_get(audits.STATE_KEY))
+        now = datetime.now(UTC)
+        last = (await self.records.state_get(audits.LAST_KEY) or {}).get("date")
+        if not audits.due(settings, now, last) or await self.records.city_paused():
+            return
+        if not await self.image_ready(self.settings.planner_image):
+            return
+        cid = await self.planner_container()
+        if cid is not None:
+            code, out, _ = await self.docker.exec_run(cid, ["python", "-m", "city.planner", "idle",
+                                                            str(self.settings.planner_idle_minutes)], timeout=60)
+            if code != 0:
+                log.debug("audit waits: %s", out.strip()[-200:])
+                return
+        await self.records.state_set(audits.LAST_KEY, {"date": now.date().isoformat()})
+        rid = await self.records.review_start([], "audit")
+        log.info("audit run %s: %s", rid, ", ".join(settings["areas"]))
+        self.review_task = asyncio.create_task(self.run_review(rid, [], [], audit=settings))
+
     # ----- automatic issue runs (the repo owner's GitHub issues) -----
 
     async def maybe_check_issues(self) -> None:
@@ -1286,12 +1317,16 @@ class Dispatcher:
         self._warned.discard("issues-project")
         return pending
 
-    def review_spec(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None) -> RunSpec:
+    def review_spec(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None,
+                    audit: dict | None = None) -> RunSpec:
         """The automatic review's container: the planner image with its home volume (the Claude
         login), the projects and the planner token. No Docker socket, no city code, no push key."""
         s = self.settings
         env = {"CITY_API": f"http://web:{s.port}{s.base_path}/api/planner"}
-        if issues:              # an issues run: the issues go in the environment, the jobs to issues_project
+        if audit is not None:   # an audit run (audit days): the settings go in the environment
+            cmd = ["audit", "--id", str(rid), "--minutes", str(audit["minutes"])]
+            env["CITY_AUDIT_JSON"] = json.dumps(audit)
+        elif issues:              # an issues run: the issues go in the environment, the jobs to issues_project
             cmd = ["issues", "--id", str(rid), "--repo", s.issues_repo, "--project", s.issues_project,
                    "--minutes", str(s.planner_review_timeout_minutes)]
             env["CITY_ISSUES_JSON"] = json.dumps(
@@ -1318,12 +1353,13 @@ class Dispatcher:
             labels={"city.role": "review", "city.review": str(rid)},
         )
 
-    async def run_review(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None) -> None:
-        minutes = self.settings.planner_review_timeout_minutes
+    async def run_review(self, rid: int, ids: list[int], new: list[int], issues: list[dict] | None = None,
+                         audit: dict | None = None) -> None:
+        minutes = audit["minutes"] if audit else self.settings.planner_review_timeout_minutes
         cid = None
         try:
             cid = await self.docker.create(f"city-review-{rid}-{secrets.token_hex(3)}",
-                                           self.review_spec(rid, ids, new, issues).to_api())
+                                           self.review_spec(rid, ids, new, issues, audit).to_api())
             await self.docker.network_connect(self.net("planner"), cid)      # the city tools reach web here
             await self.docker.start(cid)
             try:
