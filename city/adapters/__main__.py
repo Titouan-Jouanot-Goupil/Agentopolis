@@ -41,15 +41,18 @@ PAID_KEYS = {
     "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL",
                 "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN"),
     # An API key is Kiro's paid headless path; AWS credentials could bill an AWS account.
+    # An xAI/Cursor API key bills; AWS credentials run the CLI's bedrock mode on an AWS account.
+    "grok": ("XAI_API_KEY", "GROK_API_KEY", "CURSOR_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+             "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"),
     "kiro": ("KIRO_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"),
 }
 
 
 def adapters() -> dict:
-    from city.adapters import aider, antigravity, codex, copilot, drill, kiro
+    from city.adapters import aider, antigravity, codex, copilot, drill, grok, kiro
 
     return {"aider": aider, "antigravity": antigravity, "codex": codex, "copilot": copilot, "drill": drill,
-            "kiro": kiro}
+            "grok": grok, "kiro": kiro}
 
 
 def paid_key_set(name: str) -> str | None:
