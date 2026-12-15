@@ -89,3 +89,45 @@ def test_fix_job_carries_the_log():
     job = selfdeploy.fix_job("abcdef1234567890", "line\nFAILED tests/x.py::y")
     assert job["title"] == "Self-deploy failed at abcdef1234: fix"
     assert "FAILED tests/x.py::y" in job["context"] and "FULL suite" in job["done_criteria"]
+
+
+def test_publish_refuses_bad_or_foreign_commits(tmp_path, monkeypatch):
+    from city.projects import gittask
+
+    root = tmp_path / "projects"
+    repo = root / "city-self" / "repo"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "a")
+    git(repo, "checkout", "-qb", "side")
+    side = commit(repo, "b")
+    git(repo, "checkout", "-q", "main")
+    monkeypatch.setattr(gittask, "PROJECTS_ROOT", str(root))
+    spec = {"project_dir": str(root / "city-self"), "url": "https://github.com/owner/repo.git",
+            "allowed_hosts": ["github.com"], "default_branch": "main"}
+    with pytest.raises(gittask.TaskError, match="full commit id"):
+        gittask.op_publish({**spec, "commit": "abc"})
+    with pytest.raises(gittask.TaskError, match="not on the local main"):
+        gittask.op_publish({**spec, "commit": side})
+
+
+def test_open_pull_request_still_refuses_the_default_branch(tmp_path, monkeypatch):
+    from city.projects import gittask
+
+    root = tmp_path / "projects"
+    (root / "p" / "repo").mkdir(parents=True)
+    monkeypatch.setattr(gittask, "PROJECTS_ROOT", str(root))
+    with pytest.raises(gittask.TaskError, match="never pushes the default branch"):
+        gittask.op_push({"project_dir": str(root / "p"), "url": "https://github.com/o/r.git",
+                         "allowed_hosts": ["github.com"], "source": "main", "branch": "agentopolis/main",
+                         "default_branch": "agentopolis/main", "title": "t"})
+
+
+def test_publish_setting_is_validated():
+    from city.config import ConfigError, Settings
+
+    assert Settings(city_self_project="agentopolis-main", city_publish_after_hours=24).city_publish_after_hours == 24
+    with pytest.raises(ConfigError):
+        Settings(city_publish_after_hours=0)
+    with pytest.raises(ConfigError):
+        Settings(city_self_project="../etc")

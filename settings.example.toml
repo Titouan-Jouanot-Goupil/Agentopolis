@@ -61,6 +61,9 @@ city_update_mode = "notify"
 # default branch is fast-forwarded into /srv/city/app and every image is deployed; a failed deploy
 # goes back and files a fix job. Empty: off (the tag-based update above applies instead).
 city_self_project = ""
+# Self-publish: a self-deployed commit that ran this many hours with no failed or rolled-back
+# patch run is pushed to that project's remote default branch (fast-forward only; 1-168).
+city_publish_after_hours = 24
 
 # The tester. public_url is the city's address on the internet, checked from
 # outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.

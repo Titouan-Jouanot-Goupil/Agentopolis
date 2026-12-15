@@ -860,6 +860,11 @@ class Records:
             "SELECT * FROM worker_tasks WHERE worker_id = %s AND kind = ANY(%s) ORDER BY id DESC LIMIT 1",
             (worker_id, list(kinds)))
 
+    async def patch_failures_since(self, since) -> int:
+        row = await self._one("SELECT count(*) AS n FROM patch_runs WHERE started_at >= %s"
+                              " AND result IN ('failed', 'rolled_back')", (since,))
+        return int((row or {}).get("n") or 0)
+
     async def patch_log_last(self) -> str | None:
         row = await self._one("SELECT log FROM patch_runs ORDER BY id DESC LIMIT 1")
         return (row or {}).get("log")

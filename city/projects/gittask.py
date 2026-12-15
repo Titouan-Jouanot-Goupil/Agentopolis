@@ -594,8 +594,53 @@ def op_push(spec: dict) -> dict:
     return out
 
 
+def op_publish(spec: dict) -> dict:
+    """Self-publish (the city's own project only): push one deployed commit to the remote's
+    default branch, fast-forward only (a plain push: the remote refuses anything else; never
+    forced). The commit must be on the local default branch."""
+    d = project_dir(spec)
+    repo = d / "repo"
+    try:
+        url = parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", []))
+    except UrlError as exc:
+        raise TaskError(str(exc)) from None
+    default = checked_branch(spec.get("default_branch") or "main")
+    commit = str(spec.get("commit") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise TaskError("publish needs a full commit id")
+    tip = rev(f"refs/heads/{default}", str(repo))
+    if tip is None:
+        raise TaskError(f"no branch {default} in the project's repository")
+    check = subprocess.run(["git", "merge-base", "--is-ancestor", commit, tip], cwd=str(repo), env=git_env(False),
+                           capture_output=True, timeout=60)
+    if check.returncode != 0:
+        raise TaskError(f"{commit[:10]} is not on the local {default}: refusing to publish it")
+    bare = TMP / "city-publish.git"
+    if bare.exists():
+        shutil.rmtree(bare)
+    git("init", "--quiet", "--bare", str(bare))
+    git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
+    git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{default}:refs/heads/local",
+        cwd=str(bare), timeout=600)
+    cmd = ["git", *NO_HOOKS, "push", "--porcelain", "--", url.url, f"{commit}:refs/heads/{default}"]
+    try:
+        p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=600, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        raise TaskError("git push timed out after 600 s") from None
+    remote = (p.stderr or "") + "\n" + (p.stdout or "")
+    shutil.rmtree(bare, ignore_errors=True)
+    if p.returncode != 0:
+        lines = [ln for ln in remote.splitlines() if ln.strip()][-6:]
+        hint = ""
+        if "non-fast-forward" in remote or "[rejected]" in remote or "fetch first" in remote:
+            hint = " The remote's default branch has commits the city lacks: merge them first. Never forced."
+        raise TaskError("publish failed: " + " / ".join(lines)[-800:] + hint)
+    return {"published": True, "commit": commit, "branch": default}
+
+
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
-       "export": op_export, "push": op_push}
+       "export": op_export, "push": op_push, "publish": op_publish}
 
 
 def run(spec: dict) -> dict:
