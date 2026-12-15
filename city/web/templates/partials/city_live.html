@@ -18,8 +18,8 @@
 {% endif %}
 
 {% if v %}
-<div class="map-tools"><span class="muted small">Live city map · {{ v.transmitting }} worker{{ "s" if v.transmitting != 1 }} transmitting · refreshes every 2 seconds</span><button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></div>
-<section class="city-scene" aria-label="City map: projects, planner and workers">
+<div class="map-tools"><span class="muted small">Live city map · {{ v.transmitting }} worker{{ "s" if v.transmitting != 1 }} transmitting · refreshes every 2 seconds</span><span class="map-buttons">{% if map_designs | length > 1 %}<label class="map-design-picker">Design <select data-map-design aria-label="City map design">{% for d in map_designs %}<option value="{{ d.slug }}" title="{{ d.description }}">{{ d.name }}</option>{% endfor %}</select></label>{% endif %}<button type="button" class="secondary map-motion" data-motion-toggle aria-pressed="false">Animations off</button></span></div>
+<section class="city-scene" data-design="classic" aria-label="City map: projects, planner and workers">
   <div class="project-district" aria-label="Projects">
     {% for project in projects %}
     {% set waiting = project.jobs_ready or 0 %}

@@ -1,0 +1,27 @@
+/* Night city: every rule is scoped to this design. */
+.city-scene[data-design="night"] {
+  --map-ink: #e9f1ff;
+  --map-ground: #10151f;
+  --map-building: #1a2133;
+  --map-building-edge: #3d4a6b;
+  --map-window: #262f45;
+  border-color: #2b3550;
+  background:
+    radial-gradient(circle at 82% 12%, #fdf6c4 0 1.1rem, transparent 1.2rem),
+    radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 34% 8%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 58% 22%, #cfe0ff 50%, transparent 51%),
+    radial-gradient(1px 1px at 71% 6%, #fff 50%, transparent 51%),
+    linear-gradient(180deg, #060914 0%, #11182b 56%, var(--map-ground) 56%, #0b0f17 100%);
+}
+.city-scene[data-design="night"] .project-building { box-shadow: 0 0 0 1px #0007, 0 6px 14px #0009; }
+.city-scene[data-design="night"] .project-windows i { background: #2a3350; border-color: #3d4a6b; }
+/* A project with waiting jobs has lit windows. */
+.city-scene[data-design="night"] .project-building:has(.project-queue:not(.queue-level-0)) .project-windows i { background: #ffd56b; box-shadow: 0 0 6px #ffcf4d; }
+.city-scene[data-design="night"] .project-queue { border-color: #ff4fd8; background: #1a0f24; color: #ff8bea; box-shadow: 0 0 8px #ff4fd8; }
+.city-scene[data-design="night"] .planner-tower { border-color: #4b5d8f; background: linear-gradient(90deg, #121a2e, #24345c 48%, #121a2e); box-shadow: 0 0 18px #3d6bff55; }
+.city-scene[data-design="night"] .planner-tower.active-run { box-shadow: 0 0 22px #4cc9ff; }
+.city-scene[data-design="night"] .tower-window { --tower-window: #ffd56b; border-color: #4b5d8f; }
+.city-scene[data-design="night"] .city-centre, .city-scene[data-design="night"] .project-district { border-bottom-color: #2b3550; }
+.city-scene[data-design="night"] .robot-head, .city-scene[data-design="night"] .robot-body { fill: #7ee0ff; stroke: #0b2a3a; }
+.city-scene[data-design="night"] .robot-antenna-tip { fill: #ff4fd8; }

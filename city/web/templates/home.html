@@ -12,6 +12,7 @@
     {% endif %}
   </div>
 </div>
+{% for d in map_designs %}{% if d.slug != "classic" %}<link rel="stylesheet" href="{{ base_path }}/static/map-designs/{{ d.slug }}/design.css">{% endif %}{% endfor %}
 {% include "partials/city_live.html" %}
 
 {% if needs_you %}
