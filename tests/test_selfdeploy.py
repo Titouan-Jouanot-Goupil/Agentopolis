@@ -1,0 +1,91 @@
+"""Nightly self-deploy: fast-forward /srv/city/app to the city's own project's branch,
+never over local work, never retrying a failed commit; revert; the fix job."""
+
+import asyncio
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from city.security import selfdeploy
+
+HAS_GIT = subprocess.run(["git", "--version"], capture_output=True).returncode == 0
+pytestmark = pytest.mark.skipif(not HAS_GIT, reason="no git")
+ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+       "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+
+def git(cwd: Path, *args: str) -> str:
+    import os
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                          env={**os.environ, **ENV}).stdout.strip()
+
+
+def commit(repo: Path, name: str) -> str:
+    (repo / name).write_text(name)
+    git(repo, "add", name)
+    git(repo, "commit", "-qm", name)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    import os
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+
+    async def run_sync(cmd, *, cwd=None, timeout=600, **_):
+        # Plain subprocess.run: asyncio's child watchers would add threads under the container's pids limit.
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, **ENV})
+        return p.returncode, p.stdout + p.stderr
+
+    monkeypatch.setattr(selfdeploy, "run", run_sync)
+    project = tmp_path / "project"
+    project.mkdir()
+    git(project, "init", "-q", "-b", "main")
+    first = commit(project, "a")
+    app = tmp_path / "app"
+    git(tmp_path, "clone", "-q", str(project), str(app))
+    return project, app, first
+
+
+def ff(project, app, state=None, **kw):
+    return asyncio.run(selfdeploy.fast_forward(project, "main", state, workdir=app, **kw))
+
+
+def test_up_to_date_then_fast_forward_then_revert(repos):
+    project, app, first = repos
+    r = ff(project, app)
+    assert not r.applied and not r.notice and "already runs" in r.lines[-1]
+    second = commit(project, "b")
+    r = ff(project, app)
+    assert r.applied and r.previous == first and r.target == second
+    assert git(app, "rev-parse", "HEAD") == second
+    ok, _ = asyncio.run(selfdeploy.revert(first, workdir=app))
+    assert ok and git(app, "rev-parse", "HEAD") == first
+
+
+def test_failed_commit_is_not_retried(repos):
+    project, app, _ = repos
+    second = commit(project, "b")
+    r = ff(project, app, {"failed": second})
+    assert not r.applied and "failed to deploy before" in r.lines[-1]
+
+
+def test_local_commits_dirty_tree_and_pause_block(repos):
+    project, app, _ = repos
+    commit(project, "b")
+    commit(app, "local")
+    r = ff(project, app)
+    assert not r.applied and "commits that the project's branch lacks" in r.notice
+    git(app, "reset", "-q", "--hard", "HEAD~1")
+    (app / "a").write_text("dirty")
+    assert "uncommitted" in ff(project, app).notice
+    assert not ff(project, app, paused=True).applied and not ff(project, app, patch_running=True).applied
+
+
+def test_fix_job_carries_the_log():
+    job = selfdeploy.fix_job("abcdef1234567890", "line\nFAILED tests/x.py::y")
+    assert job["title"] == "Self-deploy failed at abcdef1234: fix"
+    assert "FAILED tests/x.py::y" in job["context"] and "FULL suite" in job["done_criteria"]

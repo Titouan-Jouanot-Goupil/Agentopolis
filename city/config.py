@@ -72,6 +72,7 @@ class Settings:
     security_require_report: bool = True     # postpone a rollout whose pre-flight report was not pushed
     city_update_repo: str = ""
     city_update_mode: str = "notify"
+    city_self_project: str = ""          # the city's own project: its main is deployed nightly (self-deploy)
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
     public_url: str = ""
@@ -126,6 +127,8 @@ class Settings:
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        if self.city_self_project and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.city_self_project):
+            raise ConfigError("invalid city_self_project (a project name): " + repr(self.city_self_project))
         if self.city_update_mode not in ("notify", "auto"):
             raise ConfigError("invalid city_update_mode (notify or auto): " + repr(self.city_update_mode))
         if self.city_update_repo != "" and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.city_update_repo):

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from city.security import backup as backups
+from city.security import selfdeploy, backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
 from city.security.compose import Compose, clean_clone
@@ -36,6 +36,10 @@ def nightly_due(now: datetime, at: str, last_date: str | None) -> bool:
     start = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     return start <= now < start + NIGHTLY_WINDOW and last_date != start.date().isoformat()
 
+
+
+class _SkipSelfUpdate(Exception):
+    """Self-deploy is on and found nothing to deploy: skip the tag-based self-update."""
 
 class SecurityService:
     def __init__(self, settings, records, docker):
@@ -85,6 +89,43 @@ class SecurityService:
             await self._fail_interrupted_worker_rebuilds()
         await patch.finish_self_update(self.records, log=log.info)
 
+    async def self_deploy(self) -> bool:
+        """Nightly self-deploy (city/security/selfdeploy.py). True when it ran a patch run."""
+        name = self.settings.city_self_project
+        project = await self.records.project_by_name(name)
+        if project is None:
+            await self.records.state_set("city_update_notice", {"message": f"Self-deploy: no project named {name}"})
+            return False
+        state = await self.records.state_get(selfdeploy.STATE_KEY) or {}
+        repo = Path(project["path"]) / "repo"
+        result = await selfdeploy.fast_forward(
+            repo, project.get("default_branch") or "main", state,
+            paused=bool(await self.records.city_paused()), patch_running=bool(await self.records.patch_running()))
+        for line in result.lines:
+            log.info("%s", line)
+        await self.records.state_set("city_update_notice", {"message": result.notice} if result.notice else {})
+        if not result.applied:
+            return False
+        outcome = await self.patch({"force": True}, f"self-deploy {result.target[:10]}", initial_log=result.lines)
+        now = datetime.now(UTC).isoformat()
+        if outcome in ("ok", "nothing"):
+            await self.records.state_set(selfdeploy.STATE_KEY, {**state, "deployed": result.target, "at": now,
+                                                                "result": outcome, "failed": state.get("failed")})
+            return True
+        reverted, out = await selfdeploy.revert(result.previous)
+        tail = await self.records.patch_log_last() or ""
+        job = selfdeploy.fix_job(result.target, tail)
+        job_id = await self.records.job_create(project["id"], job["title"], job["goal"], job["context"],
+                                               job["done_criteria"], capability="research", priority=50)
+        log.warning("self-deploy of %s ended %s; reverted=%s; fix job %s", result.target[:10], outcome, reverted, job_id)
+        await self.records.state_set(selfdeploy.STATE_KEY, {
+            **state, "failed": result.target, "at": now, "result": outcome, "fix_job": job_id,
+            "reverted": reverted})
+        if not reverted:
+            await self.records.state_set("city_update_notice", {
+                "message": f"Self-deploy failed and /srv/city/app could not go back to {result.previous[:10]}: {out[-200:]}"})
+        return True
+
     async def nightly(self) -> None:
         today = datetime.now(UTC).date().isoformat()
         await self.records.state_set(NIGHTLY_KEY, {"date": today, "started": datetime.now(UTC).isoformat()})
@@ -99,6 +140,12 @@ class SecurityService:
                     await step()
                 except Exception:  # noqa: BLE001 - one step failing must not stop the others
                     log.exception("nightly %s failed", name)
+            if self.settings.city_self_project:
+                deployed = await self.self_deploy()
+                if deployed or not self.settings.security_auto_patch:
+                    await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})
+                    return
+                raise _SkipSelfUpdate
             release = await self.records.state_get("city_release") or {}
             update_result = await selfupdate.apply(
                 self.settings.city_update_repo, release, mode=self.settings.city_update_mode,
@@ -109,6 +156,8 @@ class SecurityService:
             if update_result.notice and not self.settings.security_auto_patch:
                 run_id = await self.records.patch_start("nightly city self-update check")
                 await self.records.patch_update(run_id, [], "\n".join(update_result.lines), "nothing")
+        except _SkipSelfUpdate:
+            pass                       # self-deploy is on and found nothing: only the ordinary nightly patch
         except Exception:
             log.exception("nightly city self-update failed")
         if self.settings.security_auto_patch or (update_result and update_result.applied):

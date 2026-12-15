@@ -57,6 +57,10 @@ city_update_repo = ""
 # notify: show releases; auto: after 7 days, fast-forward only if the repo is clean
 # and its HEAD is in the release history; local work requires a manual update.
 city_update_mode = "notify"
+# Self-deploy: the name of the city's own project (for example "agentopolis-main"). Each night its
+# default branch is fast-forwarded into /srv/city/app and every image is deployed; a failed deploy
+# goes back and files a fix job. Empty: off (the tag-based update above applies instead).
+city_self_project = ""
 
 # The tester. public_url is the city's address on the internet, checked from
 # outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.

@@ -860,6 +860,10 @@ class Records:
             "SELECT * FROM worker_tasks WHERE worker_id = %s AND kind = ANY(%s) ORDER BY id DESC LIMIT 1",
             (worker_id, list(kinds)))
 
+    async def patch_log_last(self) -> str | None:
+        row = await self._one("SELECT log FROM patch_runs ORDER BY id DESC LIMIT 1")
+        return (row or {}).get("log")
+
     async def wtask_last_done(self, worker_id: int, kind: str) -> dict | None:
         """The last finished task of this kind that succeeded (a Log in or a Test that passed)."""
         return await self._one(
