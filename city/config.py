@@ -111,6 +111,9 @@ class Settings:
     issues_project: str = ""                 # the city project the jobs go to
     issues_check_minutes: int = 60           # how often the dispatcher asks GitHub
     issues_per_run: int = 5                  # at most this many issues in one planner run
+    # Disk management: Docker build cache cap and minimum free space before a patch run builds.
+    docker_build_cache_gb: int = 4           # GB of build cache kept after a patch run or watchdog cleanup
+    patch_min_free_gb: int = 10              # GB of free disk required before building; cleanup first if below
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
@@ -163,7 +166,8 @@ class Settings:
         for key, low, high in (("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440),
                                ("planner_reviews_per_day", 1, 200), ("planner_idle_minutes", 0, 240),
                                ("planner_review_timeout_minutes", 5, 180), ("issues_check_minutes", 15, 1440),
-                               ("issues_per_run", 1, 20)):
+                               ("issues_per_run", 1, 20), ("docker_build_cache_gb", 1, 100),
+                               ("patch_min_free_gb", 1, 200)):
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.issues_repo, self.issues_project = str(self.issues_repo).strip(), str(self.issues_project).strip()

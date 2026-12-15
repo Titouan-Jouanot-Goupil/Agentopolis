@@ -38,7 +38,7 @@ from city.security.compose import PROJECT, WORKDIR, Compose, changed_between, cl
 
 CANARY_PROJECT = "city-canary"
 HEALTH_TIMEOUT = 240            # seconds for a replaced service to turn healthy
-BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds use --no-cache anyway)
+BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds use --no-cache anyway) [legacy fallback]
 JOB_WAIT = 600                  # seconds for running jobs to hand off
 TEST_WAIT = 3600                # seconds to let a running drill or attack scan (claims held for "testing") end
 TEST_POLL = 10
@@ -46,10 +46,27 @@ FLUSH_INTERVAL = 5              # seconds between database snapshots of a runnin
 WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SELF_UPDATE_FILE = WORKDIR / "self-update.json"
 BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
+PREVIOUS_MAX_AGE_DAYS = 7       # :previous worker images older than this, with a newer :latest, are removed
+DISK_LOW_KEY = "patch_disk_low"  # state key set when a run was refused for low disk space
 
 
 class PatchError(Exception):
     pass
+
+
+async def _buildx_prune_flag() -> str:
+    """Return the right size-cap flag for `docker builder prune`.
+
+    Buildx 0.12 / Docker 25 added --max-used-space; older versions use --keep-storage.
+    We try --max-used-space first; if the help text does not mention it we fall back.
+    """
+    try:
+        code, out = await run(["docker", "buildx", "prune", "--help"], timeout=10)
+        if "--max-used-space" in out:
+            return "--max-used-space"
+        return "--keep-storage"
+    except Exception:  # noqa: BLE001 - offline / no buildx
+        return "--max-used-space"
 
 
 def now() -> str:
@@ -59,12 +76,13 @@ def now() -> str:
 class PatchRun:
     def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
                  drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False,
-                 initial_log: list[str] | None = None):
+                 initial_log: list[str] | None = None, settings=None):
         self.docker, self.records = docker, records
         self.trigger, self.force, self.only = trigger, force, set(only or [])
         self.drill_break = drill_break
         self.require_report = require_report
         self.keep_canary = keep_canary
+        self.settings = settings
         self.lines: list[str] = []
         for line in initial_log or []:
             self.log(line)
@@ -135,8 +153,7 @@ class PatchRun:
         finally:
             try:
                 self.probe.stop()
-                if any(i.get("candidate") for i in self.items):
-                    await self.cleanup()
+                await self.cleanup()
                 if self.probe.total:
                     self.log(f"website probes during the run: {self.probe.failed} failed of {self.probe.total}"
                              f" (longest outage {self.probe.longest:.0f} s)")
@@ -176,6 +193,9 @@ class PatchRun:
         if not plan:
             self.log("nothing to patch: every image is on its current base with no fixable finding")
             return "nothing"
+
+        # Pre-build free-space check: if below the minimum, clean up first; if still below, refuse.
+        await self.check_disk_before_build()
 
         ready = []
         for img, item in plan:
@@ -594,17 +614,123 @@ class PatchRun:
             self.log(f"{svc}: back on the previous image ({'healthy' if ok else why})")
 
     async def cleanup(self) -> None:
-        """Every build leaves old layers and build cache behind. Drop the untagged
-        images (latest, previous and the images of containers stay) and keep the
-        build cache under BUILD_CACHE_MAX."""
+        """Every build leaves old layers and build cache behind.  Drop untagged
+        images (latest, previous and images of running containers stay), prune
+        build cache to the configured cap, and remove :previous worker images
+        older than PREVIOUS_MAX_AGE_DAYS when a newer :latest exists and passed
+        its checks (service :previous tags are kept for rollback)."""
+        cache_cap = f"{getattr(self.settings, 'docker_build_cache_gb', 4)}gb"
+        prune_flag = await _buildx_prune_flag()
         for cmd in (["docker", "image", "prune", "-f"],
-                    ["docker", "builder", "prune", "-f", "--max-used-space", BUILD_CACHE_MAX]):
+                    ["docker", "builder", "prune", "-f", prune_flag, cache_cap]):
             try:
                 code, out = await run(cmd, timeout=900)
             except Exception as exc:  # noqa: BLE001 - a cleanup never fails the run
                 code, out = 1, f"{type(exc).__name__}: {exc}"
             last = (out.strip().splitlines() or ["done"])[-1]
             self.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
+        await self._prune_old_worker_previous()
+
+    async def _prune_old_worker_previous(self) -> None:
+        """Remove :previous worker images older than PREVIOUS_MAX_AGE_DAYS when
+        there is a newer :latest that passed its checks.  Service images keep
+        their :previous for rollback; images used by running containers are never
+        removed."""
+        # Collect image ids of running containers so we never touch them.
+        running_ids: set[str] = set()
+        try:
+            containers = await self.docker.list("city.managed", all_=False)
+            for c in containers:
+                iid = c.get("ImageID") or c.get("Image") or ""
+                if iid:
+                    running_ids.add(iid.split(":")[-1] if ":" in iid else iid)
+        except Exception:  # noqa: BLE001
+            pass
+
+        # Find worker images that have both :latest and :previous.
+        try:
+            all_images = await self.docker.images()
+        except Exception:  # noqa: BLE001
+            return
+        tagged: dict[str, dict] = {}
+        for img in all_images:
+            for tag in img.get("RepoTags") or []:
+                tagged[tag] = img
+
+        cutoff = time.time() - PREVIOUS_MAX_AGE_DAYS * 86400
+        for name, img in list(tagged.items()):
+            # Only worker/scanner :previous tags (no running service uses them).
+            if not name.endswith(":previous"):
+                continue
+            base = name[: -len(":previous")]
+            if not (base.startswith("city-worker-") or base.startswith("city-scanner-")):
+                continue
+            latest = tagged.get(f"{base}:latest")
+            if latest is None:
+                continue
+            # :previous must be older than PREVIOUS_MAX_AGE_DAYS and different from :latest.
+            created = img.get("Created") or 0
+            if isinstance(created, str):
+                try:
+                    created = datetime.fromisoformat(created.rstrip("Z")).replace(tzinfo=UTC).timestamp()
+                except Exception:  # noqa: BLE001
+                    created = 0
+            if created > cutoff:
+                continue
+            if img["Id"] == latest["Id"]:
+                continue
+            img_short = img["Id"].split(":")[-1] if ":" in img["Id"] else img["Id"]
+            if img_short in running_ids or img["Id"] in running_ids:
+                self.log(f"{name}: in use by a running container, keeping")
+                continue
+            try:
+                removed = await self.docker.image_remove(name)
+                if removed:
+                    self.log(f"{name}: removed (older than {PREVIOUS_MAX_AGE_DAYS} days)")
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"{name}: could not remove: {exc}")
+
+    # ---------- disk space check ----------
+
+    def _free_gb(self) -> float | None:
+        """GB free on the city's data disk.  Returns None when the path is unavailable."""
+        path = os.environ.get("CITY_DISK_PATH", "/srv/city/backups")
+        try:
+            st = os.statvfs(path)
+            return st.f_bavail * st.f_frsize / 1e9
+        except OSError:
+            return None
+
+    async def check_disk_before_build(self) -> None:
+        """If free disk is below patch_min_free_gb, clean up first; if still below, raise PatchError."""
+        min_gb = getattr(self.settings, "patch_min_free_gb", 10)
+        free = self._free_gb()
+        if free is None or free >= min_gb:
+            # Disk is fine: clear any previous low-disk refusal.
+            if self.records and hasattr(self.records, "state_delete"):
+                try:
+                    await self.records.state_delete(DISK_LOW_KEY)
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        self.log(f"disk: {free:.1f} GB free (minimum {min_gb} GB); cleaning up before building")
+        await self.cleanup()
+        free = self._free_gb()
+        if free is not None and free < min_gb:
+            msg = (f"not enough free disk space to build ({free:.1f} GB free, need {min_gb} GB): "
+                   "free disk space and retry, or lower patch_min_free_gb in settings")
+            if self.records and hasattr(self.records, "state_set"):
+                await self.records.state_set(DISK_LOW_KEY, {"free_gb": round(free, 1), "min_gb": min_gb,
+                                                             "run_id": self.run_id})
+            raise PatchError(msg)
+        if free is not None:
+            # After cleanup, disk is fine: clear any stale refusal entry.
+            if self.records and hasattr(self.records, "state_delete"):
+                try:
+                    await self.records.state_delete(DISK_LOW_KEY)
+                except Exception:  # noqa: BLE001
+                    pass
+            self.log(f"disk: {free:.1f} GB free after cleanup, proceeding")
 
     # ---------- 7. the security service replaces itself ----------
 

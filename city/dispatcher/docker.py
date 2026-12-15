@@ -142,6 +142,11 @@ class Docker:
 
     # ---------- images (the security service) ----------
 
+    async def images(self) -> list[dict]:
+        """All local images (GET /images/json)."""
+        r = await self._req("GET", "/images/json", timeout=60)
+        return r.json()
+
     async def image_inspect(self, ref: str) -> dict | None:
         r = await self._req("GET", f"/images/{ref}/json", ok=(200, 404))
         return r.json() if r.status_code == 200 else None
