@@ -670,6 +670,8 @@ Since 0.9.13 the admin can ask for a change by opening an issue on GitHub.
 
 ## Workers
 
+Terms of use of each worker, with sources: [docs/WORKER-TERMS.md](docs/WORKER-TERMS.md).
+
 A worker is one TOML file in `/srv/city/workers/`. The **Workers** page (`/city/workers`) writes these files for you, and you can also edit them by hand: either way the dispatcher picks up a new, changed or deleted file within seconds, with no restart (at once when the website saved it, through `NOTIFY`; every 5 seconds otherwise). A deleted file's worker becomes `removed` and keeps its history.
 
 ```toml
