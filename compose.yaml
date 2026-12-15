@@ -271,6 +271,11 @@ services:
     build: {context: ., dockerfile: images/worker-antigravity/Dockerfile}
     image: city-worker-antigravity:latest
 
+  worker-claude:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-claude/Dockerfile}
+    image: city-worker-claude:latest
+
   worker-grok:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-grok/Dockerfile}

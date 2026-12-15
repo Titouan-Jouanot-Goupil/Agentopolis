@@ -1,0 +1,23 @@
+# The Claude (Pro) worker: unmodified Claude Code on the admin's OWN Claude subscription,
+# for audit days only (only_during = "audit"): it spends the allowance that would expire
+# before its reset, on the admin's own projects. Never an API key (the adapter refuses
+# ANTHROPIC_API_KEY and every other provider). See docs/WORKER-TERMS.md.
+# Build its image: docker compose --profile workers build worker-claude
+# Then on the Workers page: Log in (claude.ai link, paste the code back), Test, Enable.
+name         = "Claude (Pro) for audit days"
+adapter      = "claude"
+capabilities = ["code", "research", "hard", "long_context"]
+max_running  = 1
+enabled      = false
+network      = "egress"            # reaches Anthropic's servers
+rank         = 1                   # first in line while the audit window is open
+only_during  = "audit"             # claims jobs only on audit days (from the audit run until midnight UTC)
+
+[cost]
+# equivalent_usd_per_million_tokens = 3.0   # optional: shows a potential cost on the worker page (never a bill)
+class = "included"                 # the admin's subscription: never "paid"
+note  = "Your Claude subscription, audit days only"
+
+[limits]
+reset       = "from_error"         # "resets 3:45pm" in the limit message
+job_minutes = 60

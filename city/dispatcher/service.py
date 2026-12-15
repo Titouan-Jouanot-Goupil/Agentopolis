@@ -814,7 +814,13 @@ class Dispatcher:
                 entries = ", ".join(f"{slug}={capability}" for slug, capability in sorted(deferred))
                 log.info("workers saved ordinary capabilities for weaker available workers this tick: %s", entries)
 
+        audit_open = False
+        if any((w.get("config") or {}).get("only_during") == "audit" for w in workers):
+            audit_open = (await self.records.state_get(audits.LAST_KEY) or {}).get("date") == now.date().isoformat()
         for index, w in enumerate(workers):
+            if (w.get("config") or {}).get("only_during") == "audit" and not audit_open:
+                available_capabilities[index].clear()          # an audit-day worker outside its window
+                continue
             if not await self.local_model_available(w):
                 available_capabilities[index].clear()
                 continue

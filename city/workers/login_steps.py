@@ -32,6 +32,13 @@ LOGIN_STEPS: dict[str, list[str]] = {
         "Sign in with the free AWS Builder ID for the city and approve.",
         "Wait for \"Log in: done\", then press Test.",
     ],
+    "claude": [
+        "Press Log in on this page.",
+        "Open the claude.ai link it shows and sign in with your own Claude account (your subscription, never an API key).",
+        "Copy the code Claude shows, paste it in the box, press Send the code; the long-lived token is saved in this"
+        " worker's own volume and never shown.",
+        "Wait for \"Log in: done\", then press Test. The worker only takes jobs on audit days (only_during = \"audit\").",
+    ],
     "grok": [
         "Press Log in on this page and open the cursor.com link in a browser signed in to the Grok account; approve.",
         "If that page only shows the install command (it did on 2026-12-14), use the fallback: on your own computer run"

@@ -402,6 +402,8 @@ async def worker_create(request: Request) -> Response:
 # Only links to the sign-in sites the city knows become clickable.
 SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
 # Copilot: "To authenticate, visit https://github.com/login/device and enter code BD8E-74A3"
+# Claude Code (`claude setup-token`): a claude.ai link; the admin pastes the code back.
+CLAUDE_URL_RE = re.compile(r"https://claude\.ai/oauth/authorize\?[A-Za-z0-9._~/?=&%+-]*")
 # Grok: a cursor.com sign-in link to approve, no code.
 GROK_LINK_RE = re.compile(r"https://cursor\.com/api/auth/login\?[A-Za-z0-9._~/?=&%+-]*")
 # Kiro: "Code: TTMT-DSRC" then "Open this URL: https://view.awsapps.com/start/#/device?user_code=TTMT-DSRC"
@@ -422,6 +424,8 @@ def signin_prompt(output: str | None) -> dict | None:
     google = GOOGLE_URL_RE.search(text)
     if google and "Code received" not in text:
         return {"kind": "google", "url": google.group(0)}
+    if (claude := CLAUDE_URL_RE.search(text)) and "Code received" not in text:
+        return {"kind": "claude", "url": claude.group(0)}
     if link := GROK_LINK_RE.search(text):
         if "Signed in" not in text[link.end():] and "Logged in" not in text[link.end():]:
             return {"kind": "link", "url": link.group(0)}

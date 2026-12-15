@@ -65,3 +65,14 @@ how_to_add = "Add it here and press Log in; if the approval page only shows the 
 source_url = "https://x.ai/cli/unified/install.sh"
 paid = false
 prefill = { name = "Grok (free)", slug = "grok", adapter = "grok", capabilities = ["cheap"], rank = "35", cost_class = "free", cost_note = "Grok Build free plan, monthly allowance", network = "egress", job_minutes = "45" }
+
+[[proposal]]
+name = "Claude (Pro) for audit days"
+adapter = "claude"
+model = "Claude Code's default model for your plan."
+tier = "Your own Claude subscription (Pro, Max); never an API key"
+limits = "Your plan's usage limits; Claude Code's limits assume ordinary, individual usage. Set only_during = \"audit\" so it only works on audit days."
+how_to_add = "Add it here, set only_during = \"audit\" in its file, press Log in, open the claude.ai link, paste the code back, then Test and Enable."
+source_url = "https://code.claude.com/docs/en/legal-and-compliance"
+paid = false
+prefill = { name = "Claude (Pro) for audit days", slug = "claude-pro", adapter = "claude", capabilities = ["code", "research", "hard", "long_context"], rank = "1", cost_class = "included", cost_note = "Your Claude subscription, audit days only", network = "egress", job_minutes = "60" }
