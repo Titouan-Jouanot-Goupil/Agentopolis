@@ -21,6 +21,7 @@ from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, CO
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
                                 remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
                                 worker_path)
+from city.workers.login_steps import looks_signed_out, steps_for
 
 router = APIRouter()
 
@@ -459,7 +460,15 @@ async def _worker_ctx(request: Request, slug: str) -> dict | None:
     if login and login["kind"] == "login" and login["status"] == "running":
         signin = signin_prompt(login["output"])
     rebuild = (await _rebuild_states(records, [row])).get(row["image"]) if row else None
-    return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin,
+    relogin = None
+    if row and (row["config"] or {}).get("login"):
+        last_login = await records.wtask_last_done(row["id"], "login")
+        last_test = await records.wtask_last_done(row["id"], "test")
+        expired = looks_signed_out(test["error"] if test and test["status"] != "done" else None, row["last_error"])
+        relogin = {"steps": steps_for(row["adapter"]), "expired": expired,
+                   "last_login": last_login["finished_at"] if last_login else None,
+                   "last_test": last_test["finished_at"] if last_test else None}
+    return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin, "relogin": relogin,
             "rebuild": rebuild, "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None,
             "file_missing": text is None, "waiting": waiting}
 

@@ -833,6 +833,12 @@ class Records:
             "SELECT * FROM worker_tasks WHERE worker_id = %s AND kind = ANY(%s) ORDER BY id DESC LIMIT 1",
             (worker_id, list(kinds)))
 
+    async def wtask_last_done(self, worker_id: int, kind: str) -> dict | None:
+        """The last finished task of this kind that succeeded (a Log in or a Test that passed)."""
+        return await self._one(
+            "SELECT * FROM worker_tasks WHERE worker_id = %s AND kind = %s AND status = 'done'"
+            " ORDER BY id DESC LIMIT 1", (worker_id, kind))
+
     async def wtask_claim(self) -> dict | None:
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(

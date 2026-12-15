@@ -119,3 +119,14 @@ def test_kiro_example_worker_file():
     wf = load_worker_text("kiro-free", src.read_text(), str(src))
     assert not wf.errors, wf.errors
     assert wf.adapter == "kiro" and wf.cost_class == "free" and wf.network == "egress"
+
+
+def test_every_adapter_with_a_login_has_relogin_steps():
+    from city.workers.files import ADAPTER_SPECS
+    from city.workers.login_steps import looks_signed_out, steps_for
+
+    for name, spec in ADAPTER_SPECS.items():
+        if spec.login:
+            assert len(steps_for(name)) >= 2, f"no 'How to log in again' steps for {name}"
+    assert looks_signed_out("Kiro is not signed in: press Log in on the Workers page")
+    assert looks_signed_out(None, "Copilot is not signed in") and not looks_signed_out("quota reached", None)
