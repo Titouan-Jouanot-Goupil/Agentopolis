@@ -92,6 +92,7 @@ class WorkerFile:
     cost_note: str = ""
     i_accept_charges: bool = False
     monthly_cap_eur: float | None = None
+    equivalent_usd_per_million_tokens: float | None = None
     model: dict = field(default_factory=dict)
     network: str = "models"
     limits: dict = field(default_factory=dict)
@@ -181,6 +182,12 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     cap = cost.get("monthly_cap_eur")
     if isinstance(cap, (int, float)) and not isinstance(cap, bool) and 0 < cap <= 10_000:
         wf.monthly_cap_eur = float(cap)
+    equiv = cost.get("equivalent_usd_per_million_tokens")
+    if equiv is not None:
+        if isinstance(equiv, (int, float)) and not isinstance(equiv, bool) and equiv >= 0:
+            wf.equivalent_usd_per_million_tokens = float(equiv)
+        else:
+            err("equivalent_usd_per_million_tokens must be a number >= 0")
 
     wf.name = str(data.get("name") or wf.slug)[:80]
     adapter = data.get("adapter")

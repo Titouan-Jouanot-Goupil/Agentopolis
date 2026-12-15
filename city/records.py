@@ -69,6 +69,33 @@ class Records:
             " j.report->>'tokens_used' AS tokens_used FROM jobs j LEFT JOIN workers w ON w.id = j.worker_id"
             " WHERE COALESCE(j.finished_at, j.updated_at) >= %s ORDER BY day, worker", (since,))
 
+    async def worker_token_sums(self, worker_id: int, since_30d: datetime,
+                                since_7d: datetime, since_24h: datetime,
+                                since_reset: datetime | None) -> dict:
+        """Token totals for a single worker over four windows.
+        since_reset is the last_quota_reset_at (or None for all time).
+        Each total counts only jobs whose report includes tokens_used."""
+        rows = await self._all(
+            "SELECT j.report->>'tokens_used' AS tokens_used,"
+            " COALESCE(j.finished_at, j.updated_at) AS at"
+            " FROM jobs j"
+            " WHERE j.worker_id = %s"
+            " AND COALESCE(j.finished_at, j.updated_at) >= %s"
+            " AND j.report->>'tokens_used' IS NOT NULL",
+            (worker_id, since_30d))
+        totals = {"tokens_24h": 0, "tokens_7d": 0, "tokens_30d": 0, "tokens_since_reset": 0}
+        for row in rows:
+            tokens = int(row["tokens_used"])
+            at = row["at"]
+            totals["tokens_30d"] += tokens
+            if at >= since_7d:
+                totals["tokens_7d"] += tokens
+            if at >= since_24h:
+                totals["tokens_24h"] += tokens
+            if since_reset is None or at >= since_reset:
+                totals["tokens_since_reset"] += tokens
+        return totals
+
     async def usage_window_jobs(self, worker_id: int, since: datetime, exclude_job_id: int | None = None) -> list[dict]:
         return await self._all(
             "SELECT j.id, j.started_at, j.report->>'tokens_used' AS tokens_used FROM jobs j"

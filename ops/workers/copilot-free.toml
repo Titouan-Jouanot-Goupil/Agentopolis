@@ -19,6 +19,9 @@ network      = "egress"            # reaches GitHub's servers
 [cost]
 class = "free"                     # free | included | paid (required; missing or unknown means paid)
 note  = "Copilot Free plan, monthly AI-credit allowance (size not published)"
+# Optional: equivalent public API price, to show a potential cost on the worker's page.
+# Never a bill; the worker uses a free login, not an API key.
+# equivalent_usd_per_million_tokens = 0.00   # USD per 1 M tokens, from the provider's pricing page
 
 [limits]
 reset       = "backoff"            # the CLI gives no reset time; back off and retry

@@ -18,6 +18,8 @@
 </section>
 {% endif %}
 
+{% include "partials/worker_billing.html" %}
+
 {% if text is not none %}
 <h2>File <code>/srv/city/workers/{{ slug }}.toml</code></h2>
 <pre class="log toml">{{ text }}</pre>
