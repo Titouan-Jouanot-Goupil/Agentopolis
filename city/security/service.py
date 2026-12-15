@@ -140,7 +140,7 @@ class SecurityService:
                     await step()
                 except Exception:  # noqa: BLE001 - one step failing must not stop the others
                     log.exception("nightly %s failed", name)
-            if self.settings.city_self_project:
+            if getattr(self.settings, "city_self_project", ""):
                 deployed = await self.self_deploy()
                 if deployed or not self.settings.security_auto_patch:
                     await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})
