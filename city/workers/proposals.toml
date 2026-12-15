@@ -9,7 +9,7 @@ limits = "Usage limits vary by plan; check Settings or the usage dashboard."
 how_to_add = "Sign in to ChatGPT in your preferred Codex client and follow that client's setup steps."
 source_url = "https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan"
 paid = false
-prefill = { name = "Codex (free ChatGPT)", slug = "codex-free", adapter = "codex", capabilities = ["code", "cheap"], cost_class = "free", cost_note = "Free ChatGPT plan, Codex limits", network = "egress", job_minutes = "60", model_name = "", model_endpoint = "", model_edit_format = "", codex_sandbox = "container" }
+prefill = { name = "Codex (free ChatGPT)", slug = "codex-free", adapter = "codex", capabilities = ["code", "research", "hard", "long_context"], rank = "90", save_for = ["hard"], cost_class = "free", cost_note = "Free ChatGPT plan, Codex limits", network = "egress", job_minutes = "60", model_name = "", model_endpoint = "", model_edit_format = "", codex_sandbox = "container" }
 
 [[proposal]]
 name = "Aider with Ollama"
@@ -21,3 +21,47 @@ how_to_add = "Install Aider, pull an Ollama model, start the Ollama server, then
 source_url = "https://aider.chat/docs/llms/ollama.html"
 paid = false
 prefill = { name = "Aider with Ollama", slug = "aider-ollama", adapter = "aider", capabilities = ["cheap", "code"], cost_class = "free", cost_note = "Runs a local model through Ollama", model_name = "", model_endpoint = "http://ollama:11434", model_edit_format = "whole", network = "models", job_minutes = "45" }
+
+[[proposal]]
+name = "Antigravity (free Google)"
+adapter = "antigravity"
+model = "Gemini models offered to the free plan (antigravity models lists them)."
+tier = "Free Google account (the $0 individual plan)"
+limits = "Weekly limit; antigravity usage shows what is left and when it resets. Needs a CPU with PCLMUL and AVX2 (VM CPU type host)."
+how_to_add = "Add it here, press Log in, open the Google link, paste the authorization code back, then Test and Enable."
+source_url = "https://antigravity.google/docs/plans/"
+paid = false
+prefill = { name = "Antigravity (free Google)", slug = "antigravity", adapter = "antigravity", capabilities = ["code", "research"], rank = "60", cost_class = "free", cost_note = "Free Google account, Antigravity weekly limit", network = "egress", job_minutes = "60" }
+
+[[proposal]]
+name = "Copilot (GitHub Free)"
+adapter = "copilot"
+model = "Copilot picks the model on the Free plan (auto model selection)."
+tier = "GitHub Copilot Free (no payment method, or a Copilot budget of $0)"
+limits = "Monthly AI-credit allowance, size not published; the worker backs off when it runs out."
+how_to_add = "Add it here, press Log in, open https://github.com/login/device and enter the code, then Test and Enable."
+source_url = "https://github.com/features/copilot/plans"
+paid = false
+prefill = { name = "Copilot (GitHub Free)", slug = "copilot", adapter = "copilot", capabilities = ["code", "research"], rank = "40", cost_class = "free", cost_note = "Copilot Free plan, monthly AI-credit allowance", network = "egress", job_minutes = "45" }
+
+[[proposal]]
+name = "Kiro (free Builder ID)"
+adapter = "kiro"
+model = "Models included in the Kiro Free plan."
+tier = "Free AWS Builder ID (KIRO FREE)"
+limits = "50 credits a month; /usage shows the credits used and the reset date. Small allowance: give it cheap jobs."
+how_to_add = "Add it here, press Log in, open the view.awsapps.com link, check the code, approve, then Test and Enable."
+source_url = "https://kiro.dev/docs/cli/headless/"
+paid = false
+prefill = { name = "Kiro (free Builder ID)", slug = "kiro", adapter = "kiro", capabilities = ["cheap"], rank = "30", cost_class = "free", cost_note = "KIRO FREE plan, 50 credits a month", network = "egress", job_minutes = "45" }
+
+[[proposal]]
+name = "Grok (free)"
+adapter = "grok"
+model = "Grok Build's default model for the free plan."
+tier = "Free Grok (Grok Build) account"
+limits = "Small monthly allowance; grok usage shows the percentage used and the next reset. Give it cheap jobs."
+how_to_add = "Add it here and press Log in; if the approval page only shows the install command, sign in with the Grok CLI on your own computer and give the planner ~/.grok/auth.json (README-LARGE.md, Log in (Grok))."
+source_url = "https://x.ai/cli/unified/install.sh"
+paid = false
+prefill = { name = "Grok (free)", slug = "grok", adapter = "grok", capabilities = ["cheap"], rank = "35", cost_class = "free", cost_note = "Grok Build free plan, monthly allowance", network = "egress", job_minutes = "45" }

@@ -27,7 +27,7 @@ Research read **2026-12-11**. This compares official documentation, repositories
 3. **Login and credential location:** `agy login --no-browser` supports browser OAuth with URL/code fallback over SSH or headless Linux. The CLI authenticates via the system keyring or Google sign-in; current repository docs identify state under `~/.gemini/antigravity-cli/` (including `google_accounts.json`, `state.json`, and token state). This is not a single documented portable file; a container needs a writable/mounted home and the login must be checked in the target keyring environment. [CLI repository](https://github.com/google-antigravity/antigravity-cli), [latest release notes](https://github.com/google-antigravity/antigravity-cli/releases), [headless guide](https://antigravity.google/docs/cli/headless/), read 2026-12-11.
 4. **Quota stop:** `/usage` and `agy usage` expose model quota/reset information; the changelog says reset times are displayed. Docs do not specify a stable machine-readable quota-error exit code or guarantee that every exhaustion error includes a reset timestamp. Adapter work would need to recognize the actual CLI error and sleep conservatively to the documented weekly window when no reset is supplied. [CLI changelog](https://antigravity.google/docs/changelog/?tab=cli), [plans](https://antigravity.google/docs/plans/), read 2026-12-11.
 5. **Install:** Official CLI repository’s latest release read was **1.5.28** (2026-12-10); official install is a shell installer and does not require Node. No SHA-256 checksum for release artifacts was found in the official repository/release material reviewed. The city must pin the release and obtain/record and verify an artifact SHA-256 before building a worker, following the pattern in `images/worker-codex/fetch_codex.py`; do not use an unpinned installer in the worker build. [Repository install instructions](https://github.com/google-antigravity/antigravity-cli#installation), [release 1.5.28](https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.5.28), read 2026-12-11.
-6. **Verdict: NOT VIABLE for the city as documented today.** It is the only candidate here with a current $0 personal account and an officially documented headless single-prompt CLI. However, the official login documentation relies on a system keyring/browser session and does not document a portable credential file or a container-mount workflow; Google publishes no fixed quota number or adapter-facing exhaustion/error contract; and the reviewed release material has no published SHA-256. These leave required city login, quota-sleep and verified-install behavior unestablished. The headless guide explicitly supports scripts/CI, but the reviewed terms do not expressly discuss automated account use. Re-evaluate if Google documents a portable headless login and stable quota stop, and the city can pin a verified artifact hash.
+6. **Verdict (2026-12-11): NOT VIABLE as documented then. Update 2026-12-12: SUPPORTED since 0.9.41.** What made it work: GitHub release assets carry SHA-256 digests (verified install); `antigravity login --no-browser` with a pasted code stores the token in a plain file (`~/.gemini/antigravity-cli/antigravity-oauth-token`), so no keyring is needed; `antigravity usage` gives the weekly limit left and its reset time; the CLI needs a CPU with PCLMUL and AVX2 (VM CPU type host). See city/adapters/antigravity.py.
 
 ## OpenCode
 
@@ -55,6 +55,18 @@ Research read **2026-12-11**. This compares official documentation, repositories
 |---|---|---|
 | Gemini CLI | **NOT VIABLE** | Free personal-account path moved to Antigravity CLI. |
 | Qwen Code | **NOT VIABLE** | Free Qwen OAuth allowance discontinued; current Qwen OAuth requires Plus/Pro. |
-| Google Antigravity CLI | **NOT VIABLE** | Headless CLI and free account exist, but supported portable container credentials, stable quota-stop contract and published checksum are unestablished. |
+| Google Antigravity CLI | **SUPPORTED (0.9.41)** | Headless CLI and free account exist, but supported portable container credentials, stable quota-stop contract and published checksum are unestablished. |
 | OpenCode | **NOT VIABLE** | No sufficiently documented, stable, card-free account/quota/reset/install contract for a hardened worker. |
 | Lovable | **NOT VIABLE** | Free MCP project editing exists, but city-ready headless login and quota-stop behavior are undocumented. |
+
+## GitHub Copilot CLI (supported since 0.9.43)
+
+Copilot Free includes the CLI and its programmatic mode (`copilot -p`) ([plans](https://github.com/features/copilot/plans), read 2026-12-13). Device-code login; the token is kept in a plain file when `settings.json` sets `storeTokenPlaintext`; installed from npm with a SHA-512 lockfile; usage is billed in AI credits, so use an account with no payment method or a $0 budget. See city/adapters/copilot.py.
+
+## Kiro CLI (supported since 0.9.61)
+
+The KIRO FREE plan (AWS Builder ID) includes the CLI with 50 credits a month. Headless mode "can use a stored login or an API key" ([headless](https://kiro.dev/docs/cli/headless/), read 2026-12-15); only API keys need a paid plan. Device-flow login; the login is a SQLite file; checksums come from Kiro's release index; `/usage` shows credits used and the reset date. See city/adapters/kiro.py.
+
+## Grok CLI / Grok Build (supported since 0.9.63)
+
+xAI's Grok Build CLI (the former Cursor CLI) has a free plan with a small monthly allowance; each build has a published .sha256; `grok usage` shows the plan, the percentage used and the next reset. The device sign-in from the server did not finish on 2026-12-14, so the login was copied from the owner's computer (`~/.grok/auth.json`). See city/adapters/grok.py and docs/WORKER-TERMS.md.

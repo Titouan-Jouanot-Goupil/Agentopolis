@@ -218,3 +218,7 @@ The pre-push hook catches secret patterns and instance files. It cannot catch a 
 2. Does README-LARGE describe the new behaviour, and only that? Do README.md and README-LARGE.md still agree?
 3. Run `tests/test_docs.py` (it is in the suite): it checks the Configuration table, the example settings, the planner tool lists, the services and the links between the docs.
 4. Read the staged diff for anything in "Never in the repo".
+
+## Workers
+
+Adding a new kind of worker, or bumping a worker CLI's version: follow [docs/ADDING-A-WORKER.md](docs/ADDING-A-WORKER.md).

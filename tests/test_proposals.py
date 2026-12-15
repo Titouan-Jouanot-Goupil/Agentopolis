@@ -57,3 +57,31 @@ def test_new_worker_query_prefill_uses_only_known_fields():
     assert values["job_minutes"] == 55
     assert "surprise" not in values
     assert set(CAPABILITIES) >= set(values["capabilities"])
+
+
+def test_every_supported_login_adapter_has_a_proposal_that_prefills_a_valid_file():
+    from city.workers.files import load_worker_text, render_worker_file
+
+    proposals = load_proposals()
+    adapters = {p["adapter"] for p in proposals}
+    for name, spec in ADAPTER_SPECS.items():
+        if spec.login:
+            assert name in adapters, f"no proposal for the {name} worker"
+
+    class Params:
+        def __init__(self, prefill):
+            self.prefill = prefill
+
+        def getlist(self, key):
+            value = self.prefill.get(key)
+            if value is None:
+                return []
+            return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+    for p in proposals:
+        if not ADAPTER_SPECS[p["adapter"]].login:
+            continue                     # Aider's proposal leaves the model for the admin to choose
+        values = new_worker_values(Params(p["prefill"]))
+        text = render_worker_file(values)
+        wf = load_worker_text(values["slug"] or "x", text, "x.toml")
+        assert not wf.errors, (p["name"], wf.errors)

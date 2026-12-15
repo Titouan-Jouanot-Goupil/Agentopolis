@@ -66,7 +66,7 @@ The city website is an installable free web app on Android and iPhone. Use **Ins
 
 The shared responsive layout, light and dark color tokens, component rules and contrast ratios are documented in [docs/design/STYLE.md](docs/design/STYLE.md). The sticky header uses a current-page highlight and a phone drawer; tables use stacked rows where their templates support it and a labelled horizontal scroller where their columns need to stay intact.
 
-The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
+The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand-maintained list of setups with public source links. It lists Codex, Aider with Ollama, Antigravity, Copilot, Kiro and Grok; a test fails when a worker that needs a login has no proposal. Its Add links prefill only recognized New worker fields. Paid proposals are hidden while `allow_paid_workers = false`. Update the documented limits and source links when maintaining the list.
 
 ## Technologies
 
@@ -671,6 +671,7 @@ Since 0.9.13 the admin can ask for a change by opening an issue on GitHub.
 ## Workers
 
 Terms of use of each worker, with sources: [docs/WORKER-TERMS.md](docs/WORKER-TERMS.md).
+How to add a new kind of worker or update a worker's CLI: [docs/ADDING-A-WORKER.md](docs/ADDING-A-WORKER.md).
 
 A worker is one TOML file in `/srv/city/workers/`. The **Workers** page (`/city/workers`) writes these files for you, and you can also edit them by hand: either way the dispatcher picks up a new, changed or deleted file within seconds, with no restart (at once when the website saved it, through `NOTIFY`; every 5 seconds otherwise). A deleted file's worker becomes `removed` and keeps its history.
 
