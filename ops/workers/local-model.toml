@@ -16,6 +16,9 @@ network      = "models"            # reaches ollama only, no internet
 [cost]
 class = "free"                     # free | included | paid (required; missing or unknown means paid)
 note  = "Runs on this VM's CPU through the ollama container"
+# Optional: equivalent public API price, to show a potential cost on the worker's page.
+# Never a bill; the worker uses a free login, not an API key.
+# equivalent_usd_per_million_tokens = 0.00   # USD per 1 M tokens, from the provider's pricing page
 
 [model]
 name        = "ollama_chat/qwen2.5-coder:3b"

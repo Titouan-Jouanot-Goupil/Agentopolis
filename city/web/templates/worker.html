@@ -9,12 +9,16 @@
 
 {% include "partials/worker_live.html" %}
 
+{% include "partials/worker_relogin.html" %}
+
 {% if chart %}
 <section class="panel">
   <h2>Last 24 hours</h2>
   {% include "partials/chart.html" %}
 </section>
 {% endif %}
+
+{% include "partials/worker_billing.html" %}
 
 {% if text is not none %}
 <h2>File <code>/srv/city/workers/{{ slug }}.toml</code></h2>

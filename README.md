@@ -10,7 +10,7 @@ Agentopolis splits large projects into small jobs and runs them on many AI worke
 | Framework | FastAPI, Uvicorn, Jinja, htmx |
 | Database | PostgreSQL 18 |
 | Planner | Claude Code (Pro login only) in tmux, served by ttyd through the website; the city MCP server |
-| Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login; Antigravity CLI with a free Google login (needs a CPU with PCLMUL and AVX2); GitHub Copilot CLI with a Copilot Free login |
+| Workers | Aider with a local model served by Ollama (CPU only); Codex CLI with a free ChatGPT login; Antigravity CLI with a free Google login (needs a CPU with PCLMUL and AVX2); GitHub Copilot CLI with a Copilot Free login; Kiro CLI with a free AWS Builder ID; Grok CLI with a free Grok account |
 | Security | Trivy; nightly rebuilds, rollouts and rollbacks through Docker Compose |
 | Tester | testssl.sh, ZAP, Nuclei, crash drills on the city's own containers |
 | Runtime | Docker Engine with Compose, rootless |

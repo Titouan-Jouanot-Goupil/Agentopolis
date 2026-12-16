@@ -18,6 +18,9 @@ network      = "egress"            # reaches Google's servers
 [cost]
 class = "free"                     # free | included | paid (required; missing or unknown means paid)
 note  = "Free Google account, Antigravity weekly limit"
+# Optional: equivalent public API price, to show a potential cost on the worker's page.
+# Never a bill; the worker uses a free login, not an API key.
+# equivalent_usd_per_million_tokens = 0.00   # USD per 1 M tokens, from the provider's pricing page
 
 [limits]
 reset       = "from_error"         # the adapter reads the weekly reset time from `antigravity usage`

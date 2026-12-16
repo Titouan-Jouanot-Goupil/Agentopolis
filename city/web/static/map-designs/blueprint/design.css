@@ -1,0 +1,28 @@
+/* Blueprint: every rule is scoped to this design. */
+.city-scene[data-design="blueprint"] {
+  --map-ink: #e8f2ff;
+  --map-ground: #1d4f91;
+  --map-building: transparent;
+  --map-building-edge: #e8f2ff;
+  --map-window: transparent;
+  border-color: #9cc3f5;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  background:
+    repeating-linear-gradient(0deg, #ffffff14 0 1px, transparent 1px 20px),
+    repeating-linear-gradient(90deg, #ffffff14 0 1px, transparent 1px 20px),
+    #1d4f91;
+}
+.city-scene[data-design="blueprint"] .project-building,
+.city-scene[data-design="blueprint"] .planner-tower { box-shadow: none; background: transparent; border-style: solid; border-width: 1.5px; }
+.city-scene[data-design="blueprint"] .planner-tower { border-color: #e8f2ff; }
+.city-scene[data-design="blueprint"] .planner-tower::before { border-color: #e8f2ff88; background: none; }
+.city-scene[data-design="blueprint"] .project-windows i,
+.city-scene[data-design="blueprint"] .tower-window { background: transparent; border-color: #e8f2ffaa; box-shadow: none; }
+.city-scene[data-design="blueprint"] .project-queue { background: #1d4f91; border-color: #e8f2ff; color: #e8f2ff; box-shadow: none; }
+.city-scene[data-design="blueprint"] .city-centre, .city-scene[data-design="blueprint"] .project-district { border-bottom: 1.5px dashed #e8f2ff88; }
+.city-scene[data-design="blueprint"] .robot-head, .city-scene[data-design="blueprint"] .robot-body { fill: transparent; stroke: #e8f2ff; }
+.city-scene[data-design="blueprint"] .robot-antenna, .city-scene[data-design="blueprint"] .robot-arm,
+.city-scene[data-design="blueprint"] .robot-leg, .city-scene[data-design="blueprint"] .robot-arm-rest,
+.city-scene[data-design="blueprint"] .robot-leg-rest { stroke: #e8f2ff; }
+.city-scene[data-design="blueprint"] .robot-antenna-tip { fill: #e8f2ff; stroke: #e8f2ff; }
+.city-scene[data-design="blueprint"] .robot-eye, .city-scene[data-design="blueprint"] .robot-mouth { fill: #e8f2ff; stroke: #e8f2ff; }

@@ -23,7 +23,7 @@ from pathlib import Path
 
 COST_CLASSES = ("free", "included", "paid")
 CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
-ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill")
+ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill", "kiro", "grok")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
 # After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
@@ -57,6 +57,12 @@ ADAPTER_SPECS = {
                          "Codex CLI, signed in with a free ChatGPT account (never an API key)"),
     "antigravity": AdapterSpec("city-worker-antigravity:latest", "egress", True, False,
                                "Google Antigravity CLI, signed in with a free Google account (never an API key)"),
+    "claude": AdapterSpec("city-worker-claude:latest", "egress", True, False,
+                          "Claude Code on your own Claude subscription (never an API key); for audit days"),
+    "grok": AdapterSpec("city-worker-grok:latest", "egress", True, False,
+                        "Grok CLI (Grok Build by xAI), signed in with a free Grok account (never an API key)"),
+    "kiro": AdapterSpec("city-worker-kiro:latest", "egress", True, False,
+                        "Kiro CLI (Amazon), signed in with a free AWS Builder ID (never an API key)"),
     "copilot": AdapterSpec("city-worker-copilot:latest", "egress", True, False,
                            "GitHub Copilot CLI, signed in with a GitHub account on Copilot Free (never a token)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
@@ -82,12 +88,14 @@ class WorkerFile:
     capabilities: list[str] = field(default_factory=list)
     rank: int = 50
     save_for: list[str] = field(default_factory=list)
+    only_during: str = ""            # "audit": claims jobs only while an audit day's window is open
     max_running: int = 1
     enabled: bool = False
     cost_class: str = "paid"
     cost_note: str = ""
     i_accept_charges: bool = False
     monthly_cap_eur: float | None = None
+    equivalent_usd_per_million_tokens: float | None = None
     model: dict = field(default_factory=dict)
     network: str = "models"
     limits: dict = field(default_factory=dict)
@@ -120,6 +128,7 @@ class WorkerFile:
             "enabled": self.enabled,
             "rank": self.rank,
             "save_for": self.save_for,
+            "only_during": self.only_during,
             "errors": self.errors,
         }
 
@@ -177,6 +186,12 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     cap = cost.get("monthly_cap_eur")
     if isinstance(cap, (int, float)) and not isinstance(cap, bool) and 0 < cap <= 10_000:
         wf.monthly_cap_eur = float(cap)
+    equiv = cost.get("equivalent_usd_per_million_tokens")
+    if equiv is not None:
+        if isinstance(equiv, (int, float)) and not isinstance(equiv, bool) and equiv >= 0:
+            wf.equivalent_usd_per_million_tokens = float(equiv)
+        else:
+            err("equivalent_usd_per_million_tokens must be a number >= 0")
 
     wf.name = str(data.get("name") or wf.slug)[:80]
     adapter = data.get("adapter")
@@ -221,6 +236,11 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         err("save_for must be a list of capabilities in capabilities")
         save_for = [c for c in save_for if isinstance(c, str) and c in wf.capabilities] if isinstance(save_for, list) else []
     wf.save_for = list(dict.fromkeys(save_for))
+    only_during = data.get("only_during", "")
+    if only_during not in ("", "audit"):
+        err('only_during must be "audit" or absent')
+        only_during = "audit"
+    wf.only_during = only_during
 
     mr = data.get("max_running", 1)
     if not isinstance(mr, int) or isinstance(mr, bool) or not 0 <= mr <= 8:
@@ -243,6 +263,14 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         network = "none"
     if wf.adapter == "codex" and network != "egress":
         err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
+    if wf.adapter == "claude" and network != "egress":
+        err("the claude adapter needs network = \"egress\": it reaches Anthropic's servers")
+    if wf.adapter == "claude" and wf.cost_class == "paid":
+        err("the claude adapter runs on the admin's subscription: cost class included, never paid")
+    if wf.adapter == "grok" and network != "egress":
+        err("the grok adapter needs network = \"egress\": it reaches xAI's servers")
+    if wf.adapter == "kiro" and network != "egress":
+        err("the kiro adapter needs network = \"egress\": it reaches Kiro's servers")
     if wf.adapter == "copilot" and network != "egress":
         err("the copilot adapter needs network = \"egress\": it reaches GitHub's servers")
     if wf.adapter == "antigravity" and network != "egress":

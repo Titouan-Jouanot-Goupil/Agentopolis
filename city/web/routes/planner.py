@@ -25,7 +25,8 @@ from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from city.auth.sessions import COOKIE_NAME
-from city.web.pages import admin, render
+from city import audits
+from city.web.pages import admin, checked_form, go, render
 
 router = APIRouter()
 log = logging.getLogger("city.web.planner")
@@ -81,7 +82,26 @@ async def planner_page(request: Request) -> Response:
     return render(request, "planner.html", session, up=planner_up(socket_path(request)),
                   text=size, sizes=list(TEXT_SIZES), font_size=TEXT_SIZES[size],
                   cache_buster=int(asyncio.get_running_loop().time() * 1000),
-                  reviews=await request.app.state.records.reviews_recent(10), s=request.app.state.settings)
+                  reviews=await request.app.state.records.reviews_recent(10), s=request.app.state.settings,
+                  audit=audits.normalize(await request.app.state.records.state_get(audits.STATE_KEY)),
+                  audit_last=(await request.app.state.records.state_get(audits.LAST_KEY) or {}).get("date"),
+                  audit_areas=audits.AREA_LABELS, weekdays=audits.WEEKDAYS,
+                  audit_errors=request.query_params.getlist("audit_error"),
+                  audit_note=request.query_params.get("audit_note"))
+
+
+@router.post("/planner/audit")
+async def save_audit(request: Request) -> Response:
+    """Audit days: the weekdays, time, areas, linked projects and budget floor (city/audits.py)."""
+    session = await admin(request)
+    form = await checked_form(request, session)
+    settings, errors = audits.from_form(form)
+    if errors:
+        from urllib.parse import urlencode
+        return go(request, "/planner?" + urlencode([("audit_error", e) for e in errors]) + "#audits")
+    await request.app.state.records.state_set(audits.STATE_KEY, settings)
+    note = "Audits saved." if settings["enabled"] else "Audits are off."
+    return go(request, "/planner?audit_note=" + note.replace(" ", "+") + "#audits")
 
 
 @router.get("/planner/tty")

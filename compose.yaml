@@ -49,6 +49,7 @@ services:
     build: .
     image: city-app:latest
     command: ["city", "web", "--port", "3032"]
+    init: true                     # reaps orphaned child processes (the test suite runs in this service too)
     # The only published port, on 127.0.0.1 only: nginx with SSL is the one way in.
     ports: ["127.0.0.1:${CITY_PORT:-3032}:3032"]
     environment:
@@ -269,6 +270,21 @@ services:
     profiles: [workers]
     build: {context: ., dockerfile: images/worker-antigravity/Dockerfile}
     image: city-worker-antigravity:latest
+
+  worker-claude:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-claude/Dockerfile}
+    image: city-worker-claude:latest
+
+  worker-grok:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-grok/Dockerfile}
+    image: city-worker-grok:latest
+
+  worker-kiro:
+    profiles: [workers]
+    build: {context: ., dockerfile: images/worker-kiro/Dockerfile}
+    image: city-worker-kiro:latest
 
   worker-copilot:
     profiles: [workers]
