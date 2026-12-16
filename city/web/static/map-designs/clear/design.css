@@ -15,7 +15,7 @@
 .city-scene[data-design="clear"] .worker-marker.transmitting { border-style: double; border-width: 8px; }
 .city-scene[data-design="clear"] .worker-marker strong { font-size: .85rem; }
 .city-scene[data-design="clear"] .worker-marker small { font-size: .75rem; }
-.city-scene[data-design="clear"] .worker-marker::after { content: attr(title); margin-top: .2rem; padding: 0 .25rem; border: 2px solid #000; background: #000; color: #fff; font-size: .72rem; font-weight: 800; }
+.city-scene[data-design="clear"] .worker-marker::after { content: attr(title); margin-top: .2rem; padding: 0 .25rem; border: 2px solid #000; background: #000; color: #fff; font-size: .72rem; font-weight: 800; box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .city-scene[data-design="clear"] .worker-marker.transmitting::after { content: "TRANSMITTING - " attr(title); }
 .city-scene[data-design="clear"] .worker-marker.worker-error::after { content: "ERROR! " attr(title); }
 .city-scene[data-design="clear"] .worker-marker.transmitting .worker-creature::after { border-color: #000; }
@@ -25,4 +25,4 @@
 .city-scene[data-design="clear"] .planner-tower.active-run { border-style: solid; border-width: 8px; box-shadow: none; }
 .city-scene[data-design="clear"] .planner-tower.active-run .tower-window { background: #000; filter: none; }
 .city-scene[data-design="clear"] .planner-tower.red { border-style: dotted; }
-.city-scene[data-design="clear"] .planner-tower::after { content: attr(aria-label); margin-top: auto; padding: .1rem .3rem; border: 2px solid #000; background: #000; color: #fff; font-size: .7rem; font-weight: 800; }
+.city-scene[data-design="clear"] .planner-tower::after { content: attr(aria-label); margin-top: auto; padding: .1rem .3rem; border: 2px solid #000; background: #000; color: #fff; font-size: .7rem; font-weight: 800; box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
