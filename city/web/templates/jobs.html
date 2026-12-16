@@ -11,6 +11,7 @@
   {% endfor %}
 </nav>
 {% set show_project = true %}
+{% set show_dismiss = current == "ideas" %}
 {% include "partials/job_table.html" %}
 <p class="muted">New jobs are created from a project's page.</p>
 {% endblock %}

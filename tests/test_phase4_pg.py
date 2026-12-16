@@ -306,6 +306,28 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     work = city.call(city.records.job_create, pid, "Work", "Goal")
     to_review(city, work, {"summary": "Report"})
     assert city.post(f"/city/jobs/{work}/dismiss", data={"csrf": csrf}).status_code == 400
+    assert city.post(f"/city/jobs/{work}/dismiss", data={"csrf": csrf, "next": "/city/jobs?status=ideas"}).status_code == 400
+
+    # one-click Dismiss on the Ideas tab: back to the tab, count drops, `next` must be local
+    ids = []
+    for n in range(3):
+        i = city.call(city.records.job_create, pid, f"Row idea {n}", "Goal", kind="idea", capability="cheap")
+        to_review(city, i, {"summary": "x"})
+        ids.append(i)
+    tab = city.get("/city/jobs?status=ideas").text
+    before = city.call(city.records.ideas_to_decide_count)
+    assert all(f"/city/jobs/{i}/dismiss" in tab for i in ids)
+    assert "/dismiss" not in city.get("/city/jobs").text and "/dismiss" not in city.get("/city/jobs?status=in_review").text
+    r = city.post(f"/city/jobs/{ids[0]}/dismiss", data={"csrf": csrf, "next": "/city/jobs?status=ideas"})
+    assert (r.status_code, r.headers["location"]) == (303, "/city/jobs?status=ideas")
+    assert city.call(city.records.ideas_to_decide_count) == before - 1
+    for bad, i in zip(("https://example.com/x", "//example.com", "/other", "/city//example.com", "/city/\\example.com"),
+                      ids[1:] + [None] * 3):
+        if i is None:
+            i = city.call(city.records.job_create, pid, "Bad next idea", "Goal", kind="idea", capability="cheap")
+            to_review(city, i, {"summary": "x"})
+        r = city.post(f"/city/jobs/{i}/dismiss", data={"csrf": csrf, "next": bad})
+        assert r.headers["location"] == f"/city/jobs/{i}", bad
     assert city.get(f"/city/jobs/{work}/turn-into-job").status_code == 400
 
 
