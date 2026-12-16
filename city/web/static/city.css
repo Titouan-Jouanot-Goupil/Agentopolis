@@ -692,3 +692,9 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
   #help-btn-paid { anchor-name: --help-paid; } #help-paid { position-anchor: --help-paid; }
   #help-btn-git-credentials { anchor-name: --help-git-credentials; } #help-git-credentials { position-anchor: --help-git-credentials; }
 }
+
+/* Schedule page */
+.schedule-list { margin: 0; }
+.schedule-item { padding: .45rem 0; border-bottom: 1px solid var(--line, #ddd); }
+.schedule-item:last-child { border-bottom: none; }
+.schedule-time { display: inline-block; min-width: 3.2rem; font-variant-numeric: tabular-nums; font-weight: 700; }
