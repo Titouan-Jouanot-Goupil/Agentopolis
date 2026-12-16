@@ -92,7 +92,7 @@ def test_paid_file_is_refused_while_any_lock_is_closed(tmp_path):
 
 @pytest.mark.parametrize("change,needle", [
     (('adapter = "aider"', 'adapter = "magic"'), "adapter must be"),
-    (('adapter = "aider"', 'adapter = "claude"'), "not built yet"),
+    (('adapter = "aider"', 'adapter = "command"'), "not built yet"),
     (('adapter = "aider"', 'adapter = "codex"\nnetwork = "models"'), "needs network = \"egress\""),
     (('capabilities = ["cheap", "code"]', 'capabilities = ["everything"]'), "capabilities"),
     (('capabilities = ["cheap", "code"]', 'capabilities = []'), "capabilities"),

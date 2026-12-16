@@ -103,6 +103,34 @@ Never push with git yourself. Be brief: this run uses the admin's Pro limits.
 """
 MAX_ISSUE_BODY = 4000
 
+AUDIT_PROMPT = """\
+Automatic audit run, started by the city on an audit day the admin chose, not by the admin. Goal: use the admin's
+remaining Claude Pro allowance before its reset to improve the city, then (if enabled) the other projects, by
+filing good jobs. Nobody watches this run and nobody can answer a question. Follow the city's rules
+(/etc/claude-code/CLAUDE.md) and the notes in /srv/city/projects/CLAUDE.md, in particular "City job rules".
+
+The city's code is the project agentopolis-main (main clone /srv/city/projects/agentopolis-main/repo, default branch
+main); the live /srv/city/app is NOT mounted here. Audit these areas, in this order:
+{areas}
+
+For each area:
+1. Look first at list_jobs(project="agentopolis-main"): never file what an open job (ready, retry, claimed, in review)
+   already covers.
+2. Inspect the code, docs and history in the repo (git log, the tests, the templates and CSS, recent job reports with
+   get_report). Note each concrete problem with the file and line.
+3. File the jobs with add_jobs in one batch per area: fewer, bigger, well-specified jobs; each with the files to touch,
+   done criteria a reviewer can check, "run the FULL suite (python -m pytest -q) and report the pass/fail count" in
+   its done criteria, and "Do NOT bump the version in pyproject.toml" in its context. Capability `research` for
+   ordinary work, `hard` for risky or cross-cutting work, `cheap` only for a small fully specified change.
+{projects}
+Budget: the admin wants this run to stop when about {floor}% of the Pro allowance is left. You cannot read the
+allowance directly here: work through the areas in order and stop at the first usage-limit message. Never use an API
+key or extra usage.
+
+End with a summary of at most 10 lines: per area, the job ids filed and the main problems found. Write under
+"## For the admin" in /srv/city/projects/CLAUDE.md only what needs the admin.
+"""
+
 FOR_ADMIN = """\
 How to write "## For the admin" in /srv/city/projects/CLAUDE.md (the website shows it on the For admins page):
 only what the admin must do. One item per action: a bold line saying what to do, one sentence saying why, then
@@ -276,6 +304,26 @@ def issues(argv: list[str]) -> int:
         return result("failed", error="no issue, repository or project to work on")
     prompt = ISSUES_PROMPT.format(repo=repo, project=project, issues=text) + "\n" + FOR_ADMIN
     return locked_run(rid, prompt, minutes, f"issues {numbers} of {repo}")
+
+
+def audit(argv: list[str]) -> int:
+    """One audit run (audit days): the settings come in CITY_AUDIT_JSON."""
+    from city.audits import AREAS, normalize
+
+    args = dict(zip(argv[::2], argv[1::2]))
+    rid = int(args.get("--id", "0")) if args.get("--id", "0").isdigit() else 0
+    try:
+        settings = normalize(json.loads(os.environ.get("CITY_AUDIT_JSON") or "{}"))
+    except ValueError:
+        settings = normalize({})
+    if not settings["areas"]:
+        return result("failed", error="no area to audit")
+    areas = "\n".join(f"{n}. {AREAS[a]}" for n, a in enumerate(settings["areas"], 1))
+    projects = ("Then, if the allowance lasts, do the same for the other active projects (list_projects), one batch"
+                " per project, in the project's language and conventions (see their notes).\n"
+                if settings["projects"] else "Audit the city only.\n")
+    prompt = AUDIT_PROMPT.format(areas=areas, projects=projects, floor=settings["floor"]) + "\n" + FOR_ADMIN
+    return locked_run(rid, prompt, settings["minutes"], f"audit of {', '.join(settings['areas'])}")
 
 
 def locked_run(rid: int, prompt: str, minutes: int, what: str) -> int:

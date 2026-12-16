@@ -1,0 +1,37 @@
+"""Live City map designs are plug-in folders: every one is complete, scoped to itself,
+and shown in the selector."""
+
+import re
+from pathlib import Path
+
+from city.web.map_designs import DESIGNS_DIR, discover
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_every_design_folder_is_complete_and_discovered():
+    folders = [p for p in DESIGNS_DIR.iterdir() if p.is_dir() and not p.name.startswith("_")]
+    found = {d["slug"] for d in discover()}
+    for folder in folders:
+        assert (folder / "design.json").is_file() and (folder / "design.css").is_file(), folder
+        assert folder.name in found, folder
+    assert {"classic", "night", "blueprint"} <= found
+    assert discover()[0]["slug"] == "classic"
+    assert (DESIGNS_DIR / "_template" / "design.css").is_file() and "_template" not in found
+
+
+def test_design_rules_are_scoped_to_their_design():
+    for folder in DESIGNS_DIR.iterdir():
+        if not folder.is_dir() or folder.name.startswith("_"):
+            continue
+        css = re.sub(r"/\*.*?\*/", "", (folder / "design.css").read_text(), flags=re.S)
+        for selector_group in re.findall(r"([^{}]+)\{", css):
+            for selector in selector_group.split(","):
+                assert f'.city-scene[data-design="{folder.name}"]' in selector, (folder.name, selector.strip())
+
+
+def test_selector_and_script_use_the_designs():
+    live = (ROOT / "city/web/templates/partials/city_live.html").read_text()
+    assert "data-map-design" in live and 'data-design="classic"' in live
+    js = (ROOT / "city/web/static/city-map.js").read_text()
+    assert "city-map-design" in js and "scene.dataset.design" in js and "htmx:afterSwap" in js

@@ -258,6 +258,8 @@ def test_codex_worker_page_offers_login_and_remove_forgets_it(web):
     assert w["status"] == "disabled" and w["config"]["login"] is True and w["config"]["network"] == "egress"
     page = c.get("/city/workers/codex")
     assert "Log in" in page.text and "Also delete its saved login" in page.text
+    assert "How to log in again" in page.text and "auth.openai.com" in page.text
+    assert "Last successful Log in: never recorded" in page.text
     assert c.post("/city/workers/codex/login", data={"csrf": c.csrf}).status_code == 303
     task = c.portal.call(c.records.wtask_latest, w["id"], ("login", "logout"))
     assert task["kind"] == "login"

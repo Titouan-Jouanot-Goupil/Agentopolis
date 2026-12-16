@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tomllib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -21,6 +22,7 @@ from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, CO
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
                                 remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
                                 worker_path)
+from city.workers.login_steps import looks_signed_out, steps_for
 
 router = APIRouter()
 
@@ -400,6 +402,8 @@ async def worker_create(request: Request) -> Response:
 # Only links to the sign-in sites the city knows become clickable.
 SIGNIN_URL_RE = re.compile(r"https://auth\.openai\.com/[A-Za-z0-9._~/?=&%-]*")
 # Copilot: "To authenticate, visit https://github.com/login/device and enter code BD8E-74A3"
+# Claude Code (`claude setup-token`): a claude.ai link; the admin pastes the code back.
+CLAUDE_URL_RE = re.compile(r"https://claude\.ai/oauth/authorize\?[A-Za-z0-9._~/?=&%+-]*")
 # Grok: a cursor.com sign-in link to approve, no code.
 GROK_LINK_RE = re.compile(r"https://cursor\.com/api/auth/login\?[A-Za-z0-9._~/?=&%+-]*")
 # Kiro: "Code: TTMT-DSRC" then "Open this URL: https://view.awsapps.com/start/#/device?user_code=TTMT-DSRC"
@@ -420,6 +424,8 @@ def signin_prompt(output: str | None) -> dict | None:
     google = GOOGLE_URL_RE.search(text)
     if google and "Code received" not in text:
         return {"kind": "google", "url": google.group(0)}
+    if (claude := CLAUDE_URL_RE.search(text)) and "Code received" not in text:
+        return {"kind": "claude", "url": claude.group(0)}
     if link := GROK_LINK_RE.search(text):
         if "Signed in" not in text[link.end():] and "Logged in" not in text[link.end():]:
             return {"kind": "link", "url": link.group(0)}
@@ -459,9 +465,108 @@ async def _worker_ctx(request: Request, slug: str) -> dict | None:
     if login and login["kind"] == "login" and login["status"] == "running":
         signin = signin_prompt(login["output"])
     rebuild = (await _rebuild_states(records, [row])).get(row["image"]) if row else None
-    return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin,
+    relogin = None
+    if row and (row["config"] or {}).get("login"):
+        last_login = await records.wtask_last_done(row["id"], "login")
+        last_test = await records.wtask_last_done(row["id"], "test")
+        expired = looks_signed_out(test["error"] if test and test["status"] != "done" else None, row["last_error"])
+        relogin = {"steps": steps_for(row["adapter"]), "expired": expired,
+                   "last_login": last_login["finished_at"] if last_login else None,
+                   "last_test": last_test["finished_at"] if last_test else None}
+    billing = None
+    if row and row["status"] != "removed":
+        billing = await _billing_ctx(request, row, text)
+    return {"slug": slug, "w": row, "text": text, "test": test, "login": login, "signin": signin, "relogin": relogin,
             "rebuild": rebuild, "spec": ADAPTER_SPECS.get(row["adapter"]) if row else None,
-            "file_missing": text is None, "waiting": waiting}
+            "file_missing": text is None, "waiting": waiting, "billing": billing}
+
+
+async def _billing_ctx(request: Request, row: dict, text: str | None) -> dict:
+    """Token usage and billing facts for one worker's panel."""
+    records = _records(request)
+    now = request.app.state.clock().astimezone(UTC)
+    since_30d = now - timedelta(days=30)
+    since_7d = now - timedelta(days=7)
+    since_24h = now - timedelta(hours=24)
+
+    # last_quota_reset_at is None if the worker has never been woken from a quota stop.
+    last_reset = row.get("last_quota_reset_at")
+    if last_reset is not None and not isinstance(last_reset, datetime):
+        try:
+            last_reset = datetime.fromisoformat(str(last_reset).replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            last_reset = None
+    if last_reset is not None and last_reset.tzinfo is None:
+        last_reset = last_reset.replace(tzinfo=UTC)
+
+    token_sums = await records.worker_token_sums(
+        row["id"], since_30d, since_7d, since_24h,
+        last_reset.astimezone(UTC) if last_reset else None,
+    )
+
+    # Last quota stop time and when the quota resets (from the worker DB row)
+    quota_stop_at = None
+    resets_at = row.get("resets_at")
+    if resets_at is not None and not isinstance(resets_at, datetime):
+        try:
+            resets_at = datetime.fromisoformat(str(resets_at).replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            resets_at = None
+    if resets_at is not None and resets_at.tzinfo is None:
+        resets_at = resets_at.replace(tzinfo=UTC)
+
+    # The last quota_hit event gives us the quota stop time.
+    quota_hits = await records.quota_hits_history(row["id"])
+    if quota_hits:
+        last_hit = quota_hits[-1]
+        quota_stop_at = last_hit.get("at")
+        if quota_stop_at is not None and not isinstance(quota_stop_at, datetime):
+            try:
+                quota_stop_at = datetime.fromisoformat(str(quota_stop_at).replace("Z", "+00:00"))
+            except (ValueError, TypeError):
+                quota_stop_at = None
+        if quota_stop_at is not None and quota_stop_at.tzinfo is None:
+            quota_stop_at = quota_stop_at.replace(tzinfo=UTC)
+
+    # Weekly left for antigravity: from the latest Test result
+    weekly_left = None
+    if row.get("adapter") == "antigravity" and row.get("test_result"):
+        weekly_left = row["test_result"].get("weekly_left")
+
+    # equivalent_usd_per_million_tokens from the worker file
+    equiv_usd = None
+    if text is not None:
+        try:
+            import tomllib as _tomllib
+            data = _tomllib.loads(text)
+            cost_data = data.get("cost", {})
+            if isinstance(cost_data, dict):
+                val = cost_data.get("equivalent_usd_per_million_tokens")
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 0:
+                    equiv_usd = float(val)
+        except Exception:
+            pass
+
+    # Potential cost calculation
+    tokens_30d = token_sums["tokens_30d"]
+    potential_cost_30d = None
+    if equiv_usd is not None and tokens_30d > 0:
+        potential_cost_30d = (tokens_30d / 1_000_000) * equiv_usd
+
+    return {
+        "tokens_24h": token_sums["tokens_24h"],
+        "tokens_7d": token_sums["tokens_7d"],
+        "tokens_30d": tokens_30d,
+        "tokens_since_reset": token_sums["tokens_since_reset"],
+        "last_reset": last_reset,
+        "quota_stop_at": quota_stop_at,
+        "resets_at": resets_at if row.get("status") == "sleeping" else None,
+        "weekly_left": weekly_left,
+        "equiv_usd": equiv_usd,
+        "potential_cost_30d": potential_cost_30d,
+        "adapter": row.get("adapter", ""),
+        "cost_class": row.get("cost_class", ""),
+    }
 
 
 @router.get("/workers/{slug}", response_class=HTMLResponse)

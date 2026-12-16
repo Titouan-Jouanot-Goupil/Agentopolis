@@ -34,7 +34,8 @@ from city.adapters.common import AdapterError, progress
 # Environment variables that would make a CLI bill an API instead of using a
 # free login or the Pro subscription. The adapter refuses to start when one is set.
 PAID_KEYS = {
-    "claude": ("ANTHROPIC_API_KEY",),
+    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+               "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"),
     "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI"),
     # A personal access token or a custom model provider (bring your own key) could bill.
@@ -49,10 +50,10 @@ PAID_KEYS = {
 
 
 def adapters() -> dict:
-    from city.adapters import aider, antigravity, codex, copilot, drill, grok, kiro
+    from city.adapters import aider, antigravity, claude, codex, copilot, drill, grok, kiro
 
-    return {"aider": aider, "antigravity": antigravity, "codex": codex, "copilot": copilot, "drill": drill,
-            "grok": grok, "kiro": kiro}
+    return {"aider": aider, "antigravity": antigravity, "claude": claude, "codex": codex, "copilot": copilot,
+            "drill": drill, "grok": grok, "kiro": kiro}
 
 
 def paid_key_set(name: str) -> str | None:

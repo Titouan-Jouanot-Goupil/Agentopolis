@@ -20,6 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from city.web import citymap
+from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
 from city.web.pages import admin, checked_form, fmt_ago, go, render
 
@@ -34,7 +35,8 @@ PREVIEW_CSP = ("sandbox allow-scripts allow-forms allow-popups allow-modals allo
 async def home_context(request: Request) -> dict:
     records = request.app.state.records
     if records is None:
-        return {"v": None, "counts": {}, "projects": [], "questions": [], "city_paused": None}
+        return {"v": None, "counts": {}, "projects": [], "questions": [], "city_paused": None,
+                "map_designs": map_designs()}
     workers = await records.workers_list(include_removed=False)
     claimed = await records.job_list(status="claimed", limit=100)
     titles = {j["id"]: (j["title"], j.get("log_tail") or "") for j in claimed}
@@ -42,7 +44,7 @@ async def home_context(request: Request) -> dict:
     claims, city = await records.claims_paused(), await records.city_paused()
     v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
                           + counts.get("retry", 0), claims=claims, city=city)
-    return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city,
+    return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city, "map_designs": map_designs(),
             "projects": await records.project_list(include_archived=False),
             "questions": await records.job_list(status="waiting_input", limit=50),
             "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"],

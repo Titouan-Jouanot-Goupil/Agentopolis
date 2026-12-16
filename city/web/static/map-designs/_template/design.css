@@ -1,0 +1,16 @@
+/* Copy this folder to map-designs/<slug>/ (slug: a-z, 0-9 and -), then edit.
+   Scope EVERY rule to your design, or it will change the other designs:
+     .city-scene[data-design="<slug>"] ...
+   The scene's custom properties (defined in city.css): */
+.city-scene[data-design="_template"] {
+  --map-ink: #303842;            /* text and lines */
+  --map-ground: #c7d4be;         /* the ground band */
+  --map-building: #f7f1df;       /* project building walls */
+  --map-building-edge: #56636c;  /* building outlines */
+  --map-window: #d7e5df;         /* project windows */
+  background: linear-gradient(180deg, #eaf0ef 0%, #dce8e7 56%, var(--map-ground) 56%);
+}
+/* Elements you can restyle: .project-building, .project-windows i, .project-queue
+   (waiting-jobs badge; .queue-level-0..5), .planner-tower (.active-run while the planner
+   runs), .tower-window, .tower-spire, .city-centre, .project-district, the worker robots
+   (.robot-head, .robot-body, .robot-arm, .robot-leg, .robot-antenna-tip, .robot-eye). */
