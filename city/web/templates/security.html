@@ -9,6 +9,7 @@
 <section class="panel security-notifications" id="phone-notifications" data-base="{{ base_path }}" data-csrf="{{ csrf }}">
   <h2>Phone notifications</h2>
   <p>Get security alerts and worker quota hits. On iPhone, add this app to the Home Screen first; Web Push requires iOS 16.4 or later.</p>
+  <p class="small">{% if v.push_phones %}{{ v.push_phones }} phone{{ "s" if v.push_phones != 1 }} registered.{% else %}<strong>No phone registered yet:</strong> on your phone, open this page (on iPhone in the Home Screen app) and press Enable.{% endif %}</p>
   <div class="actions push-actions">
     <button type="button" data-push-enable>Enable</button>
     <button type="button" data-push-disable>Disable</button>
@@ -43,6 +44,10 @@
     </li>
     {% endfor %}
   </ol>
+  <form method="post" action="{{ base_path }}/security/settings-changes/clear" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="secondary">Clear this list</button> <span class="muted small">(you have seen these changes; the city keeps watching the file)</span>
+  </form>
   {% else %}<p class="muted">No settings.toml changes recorded.</p>{% endif %}
   <p class="muted small">The dispatcher checks at startup and once a minute. Changes are reported here; settings take effect when the relevant service is recreated. Values are shown only for paid, provider and cost settings; API keys, tokens and passwords show as (hidden).</p>
 </section>

@@ -114,6 +114,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "backups": await records.backups_recent(14),
         "releases": releases,
         "city_release": city_release, "city_update_mode": settings.city_update_mode,
+        "push_phones": len(await records.push_subscriptions()),
         "self_project": settings.city_self_project, "self_deploy": await records.state_get("self_deploy") or {},
         "self_publish": await records.state_get("self_publish") or {}, "publish_hours": settings.city_publish_after_hours,
         "city_update_notice": (await records.state_get("city_update_notice") or {}).get("message"),
@@ -198,12 +199,30 @@ async def push_unsubscribe(request: Request):
     return {"ok": True}
 
 
+@router.post("/security/settings-changes/clear")
+async def clear_settings_changes(request: Request):
+    """The admin has seen the settings.toml changes: empty the list (the watch goes on)."""
+    session = await admin(request)
+    await checked_form(request, session)
+    await request.app.state.records.state_set("settings_changes", {"entries": []})
+    from city.web.pages import go
+    return go(request, "/security#settings-changes")
+
+
 @router.post("/push/test")
 async def push_test(request: Request):
     session = await admin(request)
     await checked_form(request, session)
-    await push_all(request.app.state.records, "Agentopolis test", "Phone notifications are working", "/city/security")
-    return {"ok": True}
+    res = await push_all(request.app.state.records, "Agentopolis test", "Phone notifications are working",
+                         "/city/security")
+    res = res if isinstance(res, dict) else {"phones": 0, "sent": 0, "failed": 0, "error": None}
+    if not res["phones"]:
+        message = "No phone is registered: open this page on your phone (in the installed app on iPhone) and press Enable first."
+    elif res["sent"]:
+        message = f"Test sent to {res['sent']} phone(s)." + (f" {res['failed']} failed: {res['error']}" if res["failed"] else "")
+    else:
+        message = f"Sending failed for all {res['phones']} phone(s): {res['error'] or 'unknown error'}"
+    return {"ok": bool(res["sent"]), "message": message, **{k: res[k] for k in ("phones", "sent", "failed")}}
 
 
 @router.get("/security/live", response_class=HTMLResponse)

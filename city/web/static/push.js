@@ -13,17 +13,25 @@
   };
   const b64 = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
   const tell = text => { status.textContent = text; };
+  const withTimeout = (promise, ms, message) => Promise.race([promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms))]);
   box.querySelector('[data-push-enable]').addEventListener('click', async () => {
     try {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
-        throw new Error('Push notifications are not supported by this browser.');
+        throw new Error('Push notifications are not supported here. On iPhone, open the city from its Home Screen app (iOS 16.4 or later).');
+      tell('Asking for permission...');
       const permission = await Notification.requestPermission();
-      if (permission !== 'granted') throw new Error('Notification permission was not granted.');
-      const registration = await navigator.serviceWorker.ready;
+      if (permission !== 'granted') throw new Error(permission === 'denied'
+        ? 'Notifications are blocked for this site: allow them in the browser or phone settings, then press Enable again.'
+        : 'Notification permission was not granted.');
+      tell('Preparing the service worker...');
+      const registration = await withTimeout(navigator.serviceWorker.ready, 10000,
+        'The service worker is not active yet: reload the page, then press Enable again.');
+      tell('Registering this phone...');
       const {publicKey} = await (await fetch(`${base}/push/key`, {credentials: 'same-origin'})).json();
       const subscription = await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64(publicKey)});
       await formPost('/push/subscribe', {subscription: JSON.stringify(subscription)});
-      tell('Notifications enabled.');
+      tell('Notifications enabled on this phone. Press "Send test" to check.');
     } catch (error) { tell(error.message); }
   });
   box.querySelector('[data-push-disable]').addEventListener('click', async () => {
@@ -38,7 +46,7 @@
     } catch (error) { tell(error.message); }
   });
   box.querySelector('[data-push-test]').addEventListener('click', async () => {
-    try { await formPost('/push/test'); tell('Test notification sent.'); }
+    try { const r = await formPost('/push/test'); tell(r.message || 'Test sent.'); }
     catch (error) { tell(error.message); }
   });
 })();
