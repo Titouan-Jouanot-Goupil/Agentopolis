@@ -47,7 +47,9 @@ HELP: dict[str, tuple[str, str]] = {
         "A job is one task for one worker. ready: waiting for a worker. claimed: a container runs it. "
         "in review: a report is in. Then accepted, retry (sent back with feedback), split (replaced by "
         "smaller jobs), failed (no report) or cancelled. waiting input: it holds questions for you. "
-        "A job starts once the jobs it depends on are accepted. Jobs are never deleted.",
+        "A job starts once the jobs it depends on are accepted. Jobs are never deleted. "
+        "The search box matches a title or an exact job number; the project menu narrows the list; "
+        "both combine with the status tabs.",
     ),
     "job": (
         "A job",
