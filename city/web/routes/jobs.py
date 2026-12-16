@@ -61,13 +61,17 @@ async def jobs(request: Request) -> Response:
     session = await admin(request)
     status = request.query_params.get("status")
     records = request.app.state.records
+    q = request.query_params.get("q", "").strip()[:200]
+    pid = request.query_params.get("project", "")
+    project_id = int(pid) if pid.isdigit() and len(pid) < 18 else None
     if status == "ideas":                       # ideas written by a worker, waiting for the admin's decision
         rows = await records.ideas_to_decide()
     else:
         if status not in STATUSES:
             status = None
-        rows = await records.job_list(status=status)
+        rows = await records.job_list(status=status, project_id=project_id, q=q or None)
     return render(request, "jobs.html", session, jobs=rows, current=status, statuses=STATUSES,
+                  q=q, project_id=project_id, projects=await records.project_list(),
                   counts=await records.job_counts(), ideas_count=await records.ideas_to_decide_count())
 
 

@@ -3,11 +3,21 @@
 {% block content %}
 {% from "partials/help.html" import help %}
 <h1>Jobs {{ help("jobs") }}</h1>
+{% set keep = ("&q=" ~ (q | urlencode) if q else "") ~ ("&project=" ~ project_id if project_id else "") %}
+<form method="get" action="{{ base_path }}/jobs" class="job-search">
+  {% if current %}<input type="hidden" name="status" value="{{ current }}">{% endif %}
+  <input type="search" name="q" value="{{ q }}" placeholder="Search title or id" aria-label="Search jobs">
+  <select name="project" aria-label="Project">
+    <option value="">All projects</option>
+    {% for p in projects %}<option value="{{ p.id }}"{% if p.id == project_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+  </select>
+  <button type="submit">Filter</button>
+</form>
 <nav class="filters job-filters" aria-label="Filter jobs by status">
-  <a href="{{ base_path }}/jobs"{% if not current %} aria-current="page"{% endif %}>All</a>
-  <a href="{{ base_path }}/jobs?status=ideas"{% if current == "ideas" %} aria-current="page"{% endif %}>Ideas for you <span class="muted">{{ ideas_count }}</span></a>
+  <a href="{{ base_path }}/jobs{% if keep %}?{{ keep[1:] }}{% endif %}"{% if not current %} aria-current="page"{% endif %}>All</a>
+  <a href="{{ base_path }}/jobs?status=ideas{{ keep }}"{% if current == "ideas" %} aria-current="page"{% endif %}>Ideas for you <span class="muted">{{ ideas_count }}</span></a>
   {% for s in statuses %}
-  <a href="{{ base_path }}/jobs?status={{ s }}"{% if current == s %} aria-current="page"{% endif %}>{{ s | replace("_", " ") }} <span class="muted">{{ counts.get(s, 0) }}</span></a>
+  <a href="{{ base_path }}/jobs?status={{ s }}{{ keep }}"{% if current == s %} aria-current="page"{% endif %}>{{ s | replace("_", " ") }} <span class="muted">{{ counts.get(s, 0) }}</span></a>
   {% endfor %}
 </nav>
 {% set show_project = true %}

@@ -377,12 +377,19 @@ class Records:
         row = await self._one("SELECT count(*) AS n FROM jobs WHERE kind = 'idea' AND status = 'in_review'")
         return int((row or {}).get("n") or 0)
 
-    async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
+    async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200,
+                       q: str | None = None) -> list[dict]:
+        """Jobs, newest first. q: case-insensitive match on the title (% and _ are literal),
+        or the exact id when q is a number."""
+        q = (q or "").strip()
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" if q else None
+        job_id = int(q) if q.isdigit() and len(q) < 18 else None
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM}"
             " WHERE (%(p)s::bigint IS NULL OR j.project_id = %(p)s) AND (%(s)s::text IS NULL OR j.status = %(s)s)"
+            " AND (%(like)s::text IS NULL OR j.title ILIKE %(like)s OR j.id = %(jid)s::bigint)"
             " ORDER BY j.id DESC LIMIT %(n)s",
-            {"p": project_id, "s": status, "n": limit},
+            {"p": project_id, "s": status, "n": limit, "like": like, "jid": job_id},
         )
 
     async def job_counts(self) -> dict[str, int]:
