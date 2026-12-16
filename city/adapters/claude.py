@@ -17,9 +17,12 @@ Usage limits: "You've hit your session limit · resets 3:45pm" style messages ar
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import pty
+import struct
+import termios
 import re
 import secrets
 import select
@@ -171,6 +174,26 @@ def test() -> dict:
     return out
 
 
+def find_token(screen: str) -> str:
+    """The token Claude Code prints, even when its screen wrapped it over lines inside a box:
+    the line holding "sk-ant-oat", then the next lines while they hold nothing but token characters."""
+    if m := re.search(r"sk-ant-oat[0-9A-Za-z_-]+", screen):
+        lines = [re.sub(r"^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$", "", ln) for ln in screen.replace("\r", "\n").split("\n")]
+        for i, line in enumerate(lines):
+            if "sk-ant-oat" not in line:
+                continue
+            token = re.search(r"sk-ant-oat[0-9A-Za-z_-]*", line).group(0)
+            if line.endswith(token):                      # the token may go on over the next lines
+                for more in lines[i + 1:]:
+                    if not re.fullmatch(r"[0-9A-Za-z_-]+", more):
+                        break
+                    token += more
+            if TOKEN_RE.fullmatch(token):
+                return token
+        return m.group(0) if TOKEN_RE.fullmatch(m.group(0)) else ""
+    return ""
+
+
 def login(wait_seconds: float = 840) -> dict:
     """`claude setup-token` under a pseudo-terminal: print the claude.ai link, type the pasted
     code, save the token it prints to the login volume (never shown)."""
@@ -186,6 +209,8 @@ def login(wait_seconds: float = 840) -> dict:
     pid, fd = pty.fork()
     if pid == 0:                                             # the child: Claude Code's sign-in screen
         os.execvpe(CLAUDE[0], [*CLAUDE, "setup-token"], env)
+    # A very wide terminal: Claude Code wraps the link and the token at the screen's width.
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))
     print("Starting the Claude sign-in. Open the claude.ai link below, sign in with your Claude account, then"
           " paste the code it shows into the box on this page.", flush=True)
     buf, shown_url, sent, token = "", False, False, ""
@@ -204,8 +229,7 @@ def login(wait_seconds: float = 840) -> dict:
             if not shown_url and (m := URL_RE.search(clean)):
                 print(m.group(0), flush=True)
                 shown_url = True
-            if m := TOKEN_RE.search(clean):
-                token = m.group(0)
+            token = find_token(clean)
         if shown_url and not sent and CODE_FILE.exists():
             code = CODE_FILE.read_text(errors="replace").strip()
             CODE_FILE.unlink(missing_ok=True)
