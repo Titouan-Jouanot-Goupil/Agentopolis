@@ -367,6 +367,16 @@ class Records:
     async def job_delete(self, job_id: int) -> bool:
         return await self._exec("DELETE FROM jobs WHERE id = %s", (job_id,)) == 1
 
+    async def ideas_to_decide(self, limit: int = 200) -> list[dict]:
+        """Ideas a worker has written, waiting for the admin: Turn into a job or Dismiss."""
+        return await self._all(
+            f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.kind = 'idea' AND j.status = 'in_review'"
+            " ORDER BY j.id DESC LIMIT %(n)s", {"n": limit})
+
+    async def ideas_to_decide_count(self) -> int:
+        row = await self._one("SELECT count(*) AS n FROM jobs WHERE kind = 'idea' AND status = 'in_review'")
+        return int((row or {}).get("n") or 0)
+
     async def job_list(self, project_id: int | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM}"

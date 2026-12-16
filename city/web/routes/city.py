@@ -41,6 +41,7 @@ async def home_context(request: Request) -> dict:
     claimed = await records.job_list(status="claimed", limit=100)
     titles = {j["id"]: (j["title"], j.get("log_tail") or "") for j in claimed}
     counts = await records.job_counts()
+    counts["ideas"] = await records.ideas_to_decide_count()
     claims, city = await records.claims_paused(), await records.city_paused()
     v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
                           + counts.get("retry", 0), claims=claims, city=city)

@@ -3,7 +3,7 @@
 {% elif claims_paused %}<p class="note warn">Job claims are paused: {{ claims_paused.reason }} ({{ claims_paused.by }}).</p>{% endif %}
 
 <section class="stats">
-  {% for s, label in [("ready", "Ready"), ("waiting_input", "Questions"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"), ("failed", "Failed")] %}
+  {% for s, label in [("ready", "Ready"), ("waiting_input", "Questions"), ("claimed", "Running"), ("in_review", "In review"), ("ideas", "Ideas for you"), ("accepted", "Accepted"), ("failed", "Failed")] %}
   <a class="stat" href="{{ base_path }}/jobs?status={{ s }}"><strong>{{ counts.get(s, 0) }}</strong><span>{{ label }}</span></a>
   {% endfor %}
 </section>

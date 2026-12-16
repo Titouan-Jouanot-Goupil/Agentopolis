@@ -5,6 +5,7 @@
 <h1>Jobs {{ help("jobs") }}</h1>
 <nav class="filters job-filters" aria-label="Filter jobs by status">
   <a href="{{ base_path }}/jobs"{% if not current %} aria-current="page"{% endif %}>All</a>
+  <a href="{{ base_path }}/jobs?status=ideas"{% if current == "ideas" %} aria-current="page"{% endif %}>Ideas for you <span class="muted">{{ ideas_count }}</span></a>
   {% for s in statuses %}
   <a href="{{ base_path }}/jobs?status={{ s }}"{% if current == s %} aria-current="page"{% endif %}>{{ s | replace("_", " ") }} <span class="muted">{{ counts.get(s, 0) }}</span></a>
   {% endfor %}
