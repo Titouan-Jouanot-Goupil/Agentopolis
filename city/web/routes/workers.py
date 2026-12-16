@@ -416,7 +416,7 @@ SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
 # Antigravity: a Google sign-in link; the admin pastes the authorization code back.
 GOOGLE_URL_RE = re.compile(r"https://accounts\.google\.com/o/oauth2/auth\?[A-Za-z0-9._~/?=&%+-]*")
 # A pasted authorization code (4/0Ab...), or the whole antigravity.google callback URL.
-SIGNIN_PASTE_RE = re.compile(r"^[A-Za-z0-9._~/?=&%:+-]{8,2000}$")
+SIGNIN_PASTE_RE = re.compile(r"^[A-Za-z0-9._~/?=&%:+#-]{8,2000}$")   # Claude's codes contain "#"
 
 
 def signin_prompt(output: str | None) -> dict | None:
