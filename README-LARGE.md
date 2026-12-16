@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.72 | Ollama's memory cap is 6 GB (was 4 GB) so a 7B coder model fits with an 8k context; the live city's local worker now runs qwen2.5-coder:7b | Built |
 | 9.69 | Claude (Pro) worker for audit days: the `claude` adapter and `city-worker-claude` image (Claude Code pinned like the planner's) on the admin's own subscription via `claude setup-token`; `only_during = "audit"` worker key (job 206) | Built |
 | 9.68 | Self-publish: a self-deployed commit that ran `city_publish_after_hours` without a failed patch run is pushed to the city project's remote default branch, fast-forward only (job 154) | Built |
 | 9.67 | Self-deploy: with `city_self_project` set, the nightly run fast-forwards /srv/city/app to the city project's main and deploys every image; a failed deploy goes back and files a fix job (job 153) | Built |
@@ -236,6 +237,7 @@ Ollama and its local-model worker are optional. To enable the local worker, star
 ```bash
 docker compose --profile local-model up -d ollama
 docker compose exec ollama ollama pull qwen2.5-coder:3b   # the local worker's model (1.9 GB)
+docker compose exec ollama ollama pull qwen2.5-coder:7b   # better, if the CPU has AVX2 (4.7 GB; about 3 tokens/s on 4 cores): set [model] name to ollama_chat/qwen2.5-coder:7b
 ```
 
 To turn the local model off and free its downloaded model space, stop Ollama, then remove its volume and image:

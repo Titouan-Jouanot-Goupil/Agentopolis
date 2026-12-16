@@ -130,7 +130,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
-    mem_limit: 4g
+    # 6 GB: a 7B coder model (Q4, ~4.7 GB) plus an 8k context; the model is unloaded after
+    # 10 idle minutes (OLLAMA_KEEP_ALIVE): loading it takes minutes, so back-to-back jobs keep it.
+    mem_limit: 6g
     cpus: 4
 
   # The planner: Claude Code in tmux, served to the Planner page by ttyd on a unix
