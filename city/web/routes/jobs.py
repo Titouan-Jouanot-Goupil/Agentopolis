@@ -139,8 +139,10 @@ async def turn_into_job_form(request: Request, job_id: int) -> Response:
 
 def _local_next(request: Request, value: object) -> str | None:
     """A `next` form value as a path under the base path (without it), or None if it is not one."""
+    if not isinstance(value, str) or not value:
+        return None
     base = request.app.state.settings.base_path
-    if not isinstance(value, str) or not value.startswith(base + "/") or value.startswith(base + "//"):
+    if not value.startswith(base + "/") or value.startswith(base + "//"):
         return None
     if "\\" in value or any(ord(c) < 32 for c in value) or "://" in value:
         return None
