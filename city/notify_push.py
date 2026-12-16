@@ -40,18 +40,24 @@ def _send(subscription: dict, payload: str, private_key: str) -> None:
             vapid_claims={"sub": "mailto:admin@localhost"}, timeout=10)
 
 
-async def push_all(records, title: str, body: str, url: str) -> None:
-    """Send to every saved endpoint. Delivery failures never escape this helper."""
+async def push_all(records, title: str, body: str, url: str) -> dict:
+    """Send to every saved endpoint. Delivery failures never escape this helper.
+    Returns {"phones": n, "sent": n, "failed": n, "error": last error or None}."""
+    result = {"phones": 0, "sent": 0, "failed": 0, "error": None}
     try:
         subscriptions = await records.push_subscriptions()
+        result["phones"] = len(subscriptions)
         if not subscriptions:
-            return
+            return result
         keys = await vapid_keys(records)
         payload = json.dumps({"title": title, "body": body, "url": url})
         for sub in subscriptions:
             try:
                 await asyncio.to_thread(_send, sub, payload, keys["private"])
+                result["sent"] += 1
             except Exception as exc:  # noqa: BLE001
+                result["failed"] += 1
+                result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 if status in (404, 410):
                     try:
@@ -60,5 +66,7 @@ async def push_all(records, title: str, body: str, url: str) -> None:
                         log.exception("could not remove expired Web Push subscription")
                 else:
                     log.warning("Web Push delivery failed: %s: %s", type(exc).__name__, exc)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         log.exception("Web Push notifications failed")
+        result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+    return result
