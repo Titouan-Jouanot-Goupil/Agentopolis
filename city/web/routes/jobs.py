@@ -60,12 +60,15 @@ def idea_conversion_fields(summary: str) -> dict[str, str]:
 async def jobs(request: Request) -> Response:
     session = await admin(request)
     status = request.query_params.get("status")
-    if status not in STATUSES:
-        status = None
     records = request.app.state.records
-    rows = await records.job_list(status=status)
+    if status == "ideas":                       # ideas written by a worker, waiting for the admin's decision
+        rows = await records.ideas_to_decide()
+    else:
+        if status not in STATUSES:
+            status = None
+        rows = await records.job_list(status=status)
     return render(request, "jobs.html", session, jobs=rows, current=status, statuses=STATUSES,
-                  counts=await records.job_counts())
+                  counts=await records.job_counts(), ideas_count=await records.ideas_to_decide_count())
 
 
 async def _job(request: Request, job_id: int):
