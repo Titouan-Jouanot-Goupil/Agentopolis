@@ -36,3 +36,4 @@ that ignore `html.animations-off`. No images, fonts or scripts from outside: pla
 - `classic`: the base styles in `city.css` (its design.css is empty).
 - `night`: Night city: dark sky, moon and stars, lit windows where jobs wait, neon badges.
 - `blueprint`: a technical drawing, white lines on a blue grid, monospace labels.
+- `clear`: high contrast; worker and planner status shown by outline style (dashed resting, thick solid working, dotted sleeping or error) and a text badge, not by colour.

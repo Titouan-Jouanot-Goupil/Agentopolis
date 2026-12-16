@@ -15,7 +15,7 @@ def test_every_design_folder_is_complete_and_discovered():
     for folder in folders:
         assert (folder / "design.json").is_file() and (folder / "design.css").is_file(), folder
         assert folder.name in found, folder
-    assert {"classic", "night", "blueprint"} <= found
+    assert {"classic", "night", "blueprint", "clear"} <= found
     assert discover()[0]["slug"] == "classic"
     assert (DESIGNS_DIR / "_template" / "design.css").is_file() and "_template" not in found
 
@@ -35,3 +35,8 @@ def test_selector_and_script_use_the_designs():
     assert "data-map-design" in live and 'data-design="classic"' in live
     js = (ROOT / "city/web/static/city-map.js").read_text()
     assert "city-map-design" in js and "scene.dataset.design" in js and "htmx:afterSwap" in js
+
+
+def test_clear_design_is_discovered_with_name_and_description():
+    clear = next(d for d in discover() if d["slug"] == "clear")
+    assert clear["name"] and clear["description"]
