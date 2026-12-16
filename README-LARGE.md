@@ -676,7 +676,7 @@ With `city_self_project` set in settings.toml (the city's own project, for examp
 
 ### Ideas for you
 
-Ideas a worker has written wait in review for the admin. The **Ideas for you** tab of the Jobs page (`/city/jobs?status=ideas`) and the tile of the same name on the City page list only those, newest first; each one opens on its job page with **Turn into a job** and **Dismiss**.
+Ideas a worker has written wait in review for the admin. The **Ideas for you** tab of the Jobs page (`/city/jobs?status=ideas`) and the tile of the same name on the City page list only those, newest first; each one opens on its job page with **Turn into a job** and **Dismiss**. The tab also has a **Dismiss** button on each row that cancels the idea and returns to the tab.
 
 ### The Schedule page
 
