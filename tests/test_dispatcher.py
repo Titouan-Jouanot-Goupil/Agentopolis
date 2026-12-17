@@ -53,6 +53,11 @@ def test_local_model_worker_is_unavailable_without_models_network():
     w = {"id": 7, "status": "idle", "config": {"network": "models"}}
     assert asyncio.run(d.local_model_available(w)) is False
     assert records.changed == (7, "error", "worker unavailable: local model service is not running")
+    # A disabled or removed worker is skipped but keeps its status.
+    records.changed = None
+    for status in ("disabled", "removed"):
+        assert asyncio.run(d.local_model_available({**w, "status": status})) is False
+    assert records.changed is None
 
 
 def test_local_model_worker_recovers_when_models_network_returns():
