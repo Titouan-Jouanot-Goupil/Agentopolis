@@ -66,8 +66,8 @@ ADAPTER_SPECS = {
     "copilot": AdapterSpec("city-worker-copilot:latest", "egress", True, False,
                            "GitHub Copilot CLI, signed in with a GitHub account on Copilot Free (never a token)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
-    # On `models` so a drill can cut a running job's network.
-    "drill": AdapterSpec("city-worker-aider:latest", "models", False, False,
+    # On `egress` (always present) so a drill can cut a running job's network.
+    "drill": AdapterSpec("city-worker-aider:latest", "egress", False, False,
                          "Crash drills only: no model; commits a few steps (the tester's drill-a and drill-b)"),
 }
 BUILT_ADAPTERS = tuple(ADAPTER_SPECS)

@@ -80,7 +80,7 @@ adapter      = "drill"
 capabilities = ["drill"]
 max_running  = {max_running}
 enabled      = {enabled}
-network      = "models"            # a drill cuts it
+network      = "egress"            # a drill cuts it
 
 [cost]
 class = "free"
@@ -360,7 +360,7 @@ class Drills:
         job_id = await self.new_job("cut a worker's network", steps=4, step_seconds=8, check_network="yes")
         j = await self.wait_step(job_id, 1)
         victim_id = j["worker_id"]
-        network = f"{self.settings.compose_project}_models"
+        network = f"{self.settings.compose_project}_egress"
         await self.docker.network_disconnect(network, j["container_id"])
         started = time.monotonic()
         self.log(f"job #{job_id}'s container cut off {network} ({self.slug_of(victim_id)})")

@@ -219,6 +219,21 @@ def test_drill_lost_network_is_unreachable(job_dirs):
     assert r["outcome"] == "unreachable" and "cannot reach" in r["unreachable_message"] and r["handoff"]
 
 
+@needs_git
+def test_drill_network_check_looks_for_an_interface(job_dirs, tmp_path):
+    # Without CITY_DRILL_PING the drill checks for a network interface: only lo means cut.
+    work, logs, fake = job_dirs
+    nets = tmp_path / "net"
+    (nets / "lo").mkdir(parents=True)
+    drill_job(logs, "steps: 2\nstep_seconds: 0\ncheck_network: yes")
+    run_adapter(work, logs, fake, CITY_ADAPTER="drill", CITY_DRILL_NET_DIR=str(nets))
+    r = report_of(logs)
+    assert r["outcome"] == "unreachable" and "only lo" in r["unreachable_message"]
+    (nets / "eth0").mkdir()
+    run_adapter(work, logs, fake, CITY_ADAPTER="drill", CITY_DRILL_NET_DIR=str(nets))
+    assert report_of(logs)["outcome"] == "changes"
+
+
 def test_unreachable_lines_are_trusted_only_when_the_cli_failed():
     lines = ["litellm.APIConnectionError: OllamaException - [Errno 111] Connection refused"]
     assert common.unreachable_fields(lines, 1)["unreachable"] is True
@@ -232,7 +247,7 @@ def test_unreachable_lines_are_trusted_only_when_the_cli_failed():
 def test_drill_workers_are_free_and_take_drill_jobs_only():
     wf = load_worker_text("drill-a", 'adapter = "drill"\ncapabilities = ["drill"]\nenabled = true\n'
                                      '[cost]\nclass = "free"\n')
-    assert wf.errors == [] and wf.capabilities == ["drill"] and wf.network == "models"
+    assert wf.errors == [] and wf.capabilities == ["drill"] and wf.network == "egress"
     assert wf.image == "city-worker-aider:latest"
     wf = load_worker_text("drill-a", 'adapter = "drill"\ncapabilities = ["code"]\n[cost]\nclass = "free"\n')
     assert any("only capabilities" in e for e in wf.errors) and wf.capabilities == ["drill"]
