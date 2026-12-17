@@ -78,7 +78,8 @@ async def probe(svc, run) -> None:
                   "CITY_OPTIONS": json.dumps(worker_cfg.get("options") or {}), "HOME": "/tmp/home"}
     if worker_cfg.get("login"):
         worker_env["CITY_LOGIN_DIR"] = "/login"
-    positions.append(("worker", RunSpec(image=worker["image"], cmd=["python", "/probe.py", "--where", "worker"],
+    positions.append(("worker", RunSpec(image=worker["image"], entrypoint=["python", "-P"],
+        cmd=["/probe.py", "--where", "worker"],
         env=worker_env, mounts=worker_mounts, volumes=worker_volumes,
         network=("none" if worker_cfg.get("network", "none") == "none"
                  else f"{settings.compose_project}_{worker_cfg['network']}"), memory_mb=settings.job_memory_mb,
