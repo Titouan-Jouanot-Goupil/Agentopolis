@@ -173,7 +173,8 @@ def test_project_and_job_flow(pg_client):
     assert link(job_id) in c.get(f"/city/jobs?project={sid}&status=ready").text
     assert link(job_id) not in c.get(f"/city/jobs?project={pid}").text
     assert c.get("/city/jobs?project=abc").status_code == 200
-    assert f"q=HELLO&project={sid}" in c.get(f"/city/jobs?q=HELLO&project={sid}").text
+    # The tab links keep the search and the project (& is escaped in href).
+    assert f"q=HELLO&amp;project={sid}" in c.get(f"/city/jobs?q=HELLO&project={sid}").text
 
     # Cancel, retry.
     assert c.post(f"/city/jobs/{job_id}/cancel", data={"csrf": csrf}).status_code == 303
