@@ -29,3 +29,14 @@ def test_admin_notes_page_and_dispatcher_copy(city):
     dispatcher = Dispatcher(city.settings, city.records, None)
     city.call(dispatcher.read_admin_notes)
     assert city.call(city.records.state_get, "admin_notes")["section"] == "Please review."
+
+
+@needs_pg
+def test_state_read_back_can_be_written_again(city):
+    # The watchdog reads a state (state_get adds "at", a datetime) and writes it back.
+    city.call(city.records.state_set, "watchdog_unhealthy", {"web": {"checks": 1}})
+    value = city.call(city.records.state_get, "watchdog_unhealthy")
+    value["web"]["checks"] = 2
+    city.call(city.records.state_set, "watchdog_unhealthy", value)
+    again = city.call(city.records.state_get, "watchdog_unhealthy")
+    assert again["web"] == {"checks": 2}

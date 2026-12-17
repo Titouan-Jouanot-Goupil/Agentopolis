@@ -981,6 +981,10 @@ class Records:
         return {**row["value"], "at": row["updated_at"]} if row else None
 
     async def state_set(self, key: str, value: dict) -> None:
+        # state_get adds the row's updated_at as "at" (a datetime): drop it when a read value is
+        # written back, or Jsonb cannot serialize it.
+        if isinstance(value.get("at"), datetime):
+            value = {k: v for k, v in value.items() if k != "at"}
         await self._exec(
             "INSERT INTO city_state (key, value) VALUES (%s, %s)"
             " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
