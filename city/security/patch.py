@@ -46,7 +46,7 @@ FLUSH_INTERVAL = 5              # seconds between database snapshots of a runnin
 WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SELF_UPDATE_FILE = WORKDIR / "self-update.json"
 BREAK_ENTRYPOINT = ["sh", "-c", "echo 'drill: a deliberately broken image' >&2; exit 1"]
-PREVIOUS_MAX_AGE_DAYS = 7       # :previous worker images older than this, with a newer :latest, are removed
+PREVIOUS_MAX_AGE_DAYS = 0       # :previous worker images with a newer :latest are removed after each run (0: at once)
 DISK_LOW_KEY = "patch_disk_low"  # state key set when a run was refused for low disk space
 
 
@@ -686,7 +686,7 @@ class PatchRun:
             try:
                 removed = await self.docker.image_remove(name)
                 if removed:
-                    self.log(f"{name}: removed (older than {PREVIOUS_MAX_AGE_DAYS} days)")
+                    self.log(f"{name}: removed (a newer :latest passed its checks)")
             except Exception as exc:  # noqa: BLE001
                 self.log(f"{name}: could not remove: {exc}")
 
