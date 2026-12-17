@@ -131,3 +131,16 @@ def test_publish_setting_is_validated():
         Settings(city_publish_after_hours=0)
     with pytest.raises(ConfigError):
         Settings(city_self_project="../etc")
+
+
+def test_git_failure_is_not_reported_as_uncommitted(repos, monkeypatch):
+    project, app, _ = repos
+
+    async def failing(cmd, *, cwd=None, timeout=600, **_):
+        return 128, "fatal: detected dubious ownership in repository"
+
+    monkeypatch.setattr(selfdeploy, "run", failing)
+    r = ff(project, app)
+    assert not r.applied and "git cannot read" in r.notice and "uncommitted" not in r.notice
+    assert selfdeploy.GIT[:3] == ["git", "-c", "safe.directory=*"]
+
