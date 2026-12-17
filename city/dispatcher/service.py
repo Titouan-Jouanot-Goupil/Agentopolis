@@ -318,6 +318,8 @@ class Dispatcher:
         """Keep local-model jobs unclaimed when the optional models network is absent."""
         if (worker.get("config") or {}).get("network") != "models":
             return True
+        if worker["status"] in STOP_WHEN:                 # disabled or removed: never turned into an error
+            return False
         available = await self.docker.network_exists(self.net("models"))
         reason = "worker unavailable: local model service is not running"
         if not available:
