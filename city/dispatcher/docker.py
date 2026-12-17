@@ -280,6 +280,7 @@ class RunSpec:
     # read-only node_modules (they must exist in it, as empty folders).
     tmpfs_extra: dict[str, int] = field(default_factory=dict)
     tmpfs_exec: bool = False          # /tmp allows exec (Claude Code runs helpers it unpacks there)
+    entrypoint: list[str] | None = None  # replaces the image's ENTRYPOINT (worker images run city.adapters)
 
     def to_api(self) -> dict[str, Any]:
         mem = self.memory_mb * 1024 * 1024
@@ -289,6 +290,7 @@ class RunSpec:
             "Env": [f"{k}={v}" for k, v in sorted(self.env.items())],
             "Labels": {"city.managed": "1", **self.labels},
             "AttachStdin": False, "Tty": False, "OpenStdin": False,
+            **({"Entrypoint": self.entrypoint} if self.entrypoint is not None else {}),
             "HostConfig": {
                 "Binds": [m.bind() for m in self.mounts],
                 "NetworkMode": self.network,
