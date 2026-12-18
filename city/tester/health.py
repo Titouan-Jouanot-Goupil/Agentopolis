@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from city.security.compose import run as run_cmd
-from city.tester.run import SERVICES, TestRun, city_busy, services_state
+from city.tester.run import OPTIONAL_SERVICES, SERVICES, TestRun, city_busy, services_state
 
 STATUS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status"))
 # The host's disk (any folder of /srv/city mounted here), and the drill's small volume.
@@ -276,7 +276,7 @@ def memory_findings(run: TestRun, meminfo: str = "/proc/meminfo") -> int | None:
 
 def restart_findings(run: TestRun, state: dict[str, dict], before: dict) -> dict:
     now = {svc: s["restarts"] for svc, s in state.items()}
-    for svc in SERVICES:
+    for svc in SERVICES + tuple(o for o in OPTIONAL_SERVICES if o in state):
         s = state.get(svc)
         if not s:
             run.find(f"service:{svc}", "high", f"Service {svc} has no container")
