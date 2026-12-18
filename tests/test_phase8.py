@@ -340,6 +340,12 @@ def test_disk_memory_and_restart_findings(tmp_path, monkeypatch):
     now = health.restart_findings(run, state, {"dispatcher": 2})
     keys = {f.key for f in run.findings}
     assert keys == {"restart-loop:dispatcher", "service:web", "service:tester"} and now["dispatcher"] == 7
+    # ollama (compose profile local-model) is not required, but checked while it has a container.
+    assert "service:ollama" not in keys
+    run = Run()
+    health.restart_findings(run, {**state, "tester": state["db"], "ollama": {"status": "exited", "health": None,
+                                                                             "restarts": 0, "exit": 1}}, {})
+    assert "service:ollama" in {f.key for f in run.findings}
 
 
 def test_open_ports_finds_a_listener():
