@@ -373,6 +373,12 @@ class Records:
             f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.kind = 'idea' AND j.status = 'in_review'"
             " ORDER BY j.id DESC LIMIT %(n)s", {"n": limit})
 
+    async def ideas_open_count(self) -> int:
+        """Ideas not finished yet, all projects: waiting to run, running or in review."""
+        row = await self._one("SELECT count(*) AS n FROM jobs WHERE kind = 'idea'"
+                              " AND status NOT IN ('accepted', 'cancelled', 'failed', 'split')")
+        return int((row or {}).get("n") or 0)
+
     async def ideas_to_decide_count(self) -> int:
         row = await self._one("SELECT count(*) AS n FROM jobs WHERE kind = 'idea' AND status = 'in_review'")
         return int((row or {}).get("n") or 0)

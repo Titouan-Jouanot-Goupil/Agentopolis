@@ -193,3 +193,26 @@ def test_multiple_untargeted_ideas_keep_the_existing_focus_and_count_is_race_saf
             await pool.close()
 
     asyncio.run(body())
+
+
+def test_ideas_open_count_counts_unfinished_ideas_only(pg_dsn):
+    from datetime import UTC, datetime, timedelta
+
+    from city.dispatcher.ideas import idea_job
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        try:
+            before = await records.ideas_open_count()
+            project_id = await records.project_create("ideas-open", "/tmp/ideas-open", None)
+            now = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
+            start = now.replace(hour=0)
+            fields = [idea_job(await records.project_get(project_id), now, [], [])]
+            job_id = await records.idea_create_once(project_id, fields, start, start + timedelta(days=1))
+            assert await records.ideas_open_count() == before + 1
+            await records.job_cancel(job_id)
+            assert await records.ideas_open_count() == before
+        finally:
+            await pool.close()
+
+    asyncio.run(body())

@@ -108,6 +108,7 @@ issues_repo = ""
 issues_project = ""
 issues_check_minutes = 60
 issues_per_run = 5
+ideas_max_open = 7          # no new daily idea while this many wait, all projects together
 
 # Docker build cache cap (GB) kept after every patch run and watchdog disk cleanup.
 # Raise this if builds are slow due to cache misses; lower it to keep the disk smaller.

@@ -605,6 +605,7 @@ class Dispatcher:
         now = datetime.now(UTC)
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
+        cap = getattr(self.settings, "ideas_max_open", 7)
         for project in await self.records.project_list(include_archived=False):
             if not project.get("ideas_enabled"):
                 continue
@@ -613,6 +614,9 @@ class Dispatcher:
                 continue
             topics = project.get("ideas_topics") or []
             for _ in range(project.get("ideas_per_day", 1)):
+                if await self.records.ideas_open_count() >= cap:
+                    log.info("daily ideas: %d ideas already open (ideas_max_open), none filed", cap)
+                    return
                 if topics:
                     fields = []
                     for topic in topics:

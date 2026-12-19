@@ -256,3 +256,30 @@ def test_job_runs_in_its_own_container_and_writes_a_report(pg_dsn, tmp_path):
             await pool.close()
 
     asyncio.run(body())
+
+
+def test_daily_ideas_stop_at_ideas_max_open():
+    """No new daily idea while ideas_max_open ideas are already open, all projects together."""
+    class Records:
+        created = 0
+
+        async def project_list(self, include_archived=False):
+            return [{"id": 1, "name": "p", "ideas_enabled": True, "ideas_per_day": 3, "ideas_time": "00:00"}]
+
+        async def idea_count_today(self, project_id, start, end):
+            return 0
+
+        async def ideas_open_count(self):
+            return 6 + self.created
+
+        async def idea_context(self, project_id, topic=None):
+            return [], []
+
+        async def idea_create_once(self, project_id, fields, start, end, targeted=False):
+            self.created += 1
+            return 100 + self.created
+
+    records = Records()
+    d = Dispatcher(Settings(ideas_max_open=7), records, object())
+    asyncio.run(d.file_ideas())
+    assert records.created == 1          # 6 open + 1 filed = 7: the other two are not filed

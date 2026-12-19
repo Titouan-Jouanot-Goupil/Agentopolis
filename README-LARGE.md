@@ -342,6 +342,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `issues_project` | empty | The city project the issue runs file their jobs in |
 | `issues_check_minutes` | 60 | How often the dispatcher reads the issues (15 to 1440) |
 | `issues_per_run` | 5 | At most this many issues in one issue run (1 to 20) |
+| `ideas_max_open` | 7 | No new daily idea is filed while this many ideas (waiting to run, running or in review) are open, all projects together (1 to 50) |
 | `docker_build_cache_gb` | 4 | Docker build cache kept after every patch run and watchdog disk cleanup (1 to 100 GB). Raise it if builds are slow due to cache misses; lower it to keep the disk smaller |
 | `patch_min_free_gb` | 10 | GB free on the city's data disk required before a patch run starts building. If below, cleanup runs first; if still below, the run is refused with a message on the Security page and in the Needs-you box (1 to 200) |
 | `incident_minutes` | 1 | A service down, or a worker in error, this long: a banner on every page and one incident report |

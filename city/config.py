@@ -113,6 +113,7 @@ class Settings:
     issues_project: str = ""                 # the city project the jobs go to
     issues_check_minutes: int = 60           # how often the dispatcher asks GitHub
     issues_per_run: int = 5                  # at most this many issues in one planner run
+    ideas_max_open: int = 7                  # no new daily idea while this many ideas wait, city-wide
     # Disk management: Docker build cache cap and minimum free space before a patch run builds.
     docker_build_cache_gb: int = 4           # GB of build cache kept after a patch run or watchdog cleanup
     patch_min_free_gb: int = 10              # GB of free disk required before building; cleanup first if below
@@ -172,7 +173,7 @@ class Settings:
         for key, low, high in (("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440),
                                ("planner_reviews_per_day", 1, 200), ("planner_idle_minutes", 0, 240),
                                ("planner_review_timeout_minutes", 5, 180), ("issues_check_minutes", 15, 1440),
-                               ("issues_per_run", 1, 20), ("docker_build_cache_gb", 1, 100),
+                               ("issues_per_run", 1, 20), ("ideas_max_open", 1, 50), ("docker_build_cache_gb", 1, 100),
                                ("patch_min_free_gb", 1, 200)):
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
@@ -223,7 +224,7 @@ EDITABLE = frozenset({
     "preview_memory_mb", "preview_minutes",
     "incident_minutes", "deps_keep", "build_on_review", "planner_auto_review",
     "planner_review_minutes", "planner_reviews_per_day", "planner_idle_minutes",
-    "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run",
+    "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run", "ideas_max_open",
 })
 
 SETTING_HELP: dict[str, str] = {
@@ -246,6 +247,7 @@ SETTING_HELP: dict[str, str] = {
     "issues_project": "City project where issue runs file their jobs.",
     "issues_check_minutes": "How often the dispatcher reads issues, in minutes (15 to 1440).",
     "issues_per_run": "Maximum issues in one issue run (1 to 20).",
+    "ideas_max_open": "No new daily idea while this many ideas are waiting, all projects together (1 to 50).",
 }
 
 
