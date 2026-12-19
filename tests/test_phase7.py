@@ -531,7 +531,7 @@ def test_an_outdated_base_is_rebuilt_tested_and_rolled_out(fake_run):
     assert [k for k, _ in reports] == ["patch-pre", "patch-post"]
     assert "city-app (newer base image python:3.13-slim) -> web, dispatcher" in reports[0][1]
     assert state["cmds"][-2:] == [["docker", "image", "prune", "-f"],                   # old layers go
-                                  ["docker", "builder", "prune", "-f", "--max-used-space", "4gb"]]
+                                  ["docker", "builder", "prune", "-af", "--max-used-space", "4gb"]]
     assert "image prune: Total reclaimed space: 1GB" in run["log"]
     sec = run["images"][3]
     assert sec["result"] == "self_update_started"

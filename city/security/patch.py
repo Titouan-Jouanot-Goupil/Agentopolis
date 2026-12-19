@@ -622,7 +622,7 @@ class PatchRun:
         cache_cap = f"{getattr(self.settings, 'docker_build_cache_gb', 4)}gb"
         prune_flag = await _buildx_prune_flag()
         for cmd in (["docker", "image", "prune", "-f"],
-                    ["docker", "builder", "prune", "-f", prune_flag, cache_cap]):
+                    ["docker", "builder", "prune", "-af", prune_flag, cache_cap]):
             try:
                 code, out = await run(cmd, timeout=900)
             except Exception as exc:  # noqa: BLE001 - a cleanup never fails the run

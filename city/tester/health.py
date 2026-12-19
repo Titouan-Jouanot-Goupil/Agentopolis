@@ -109,7 +109,7 @@ async def disk_cleanup(svc, run: TestRun) -> None:
     from city.security.patch import _buildx_prune_flag
     prune_flag = await _buildx_prune_flag()
     for cmd in (["docker", "image", "prune", "-f"],
-                ["docker", "builder", "prune", "-f", prune_flag, cache_cap]):
+                ["docker", "builder", "prune", "-af", prune_flag, cache_cap]):
         try:
             code, out = await run_cmd(cmd, timeout=900)
             last = (out.strip().splitlines() or ["done"])[-1]
