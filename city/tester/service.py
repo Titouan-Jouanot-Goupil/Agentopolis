@@ -185,6 +185,12 @@ class TesterService:
             self.current = None
         result = await run.finish(result)
         log.info("test run %s: %s", run.run_id, result)
+        try:                                     # failures become fix jobs (city/autofix.py)
+            from city import autofix
+            await autofix.consider(self.records, self.settings, kind, result, run.summary, "\n".join(run.lines),
+                                   run.findings)
+        except Exception:                        # noqa: BLE001
+            log.exception("autofix failed")
         return result
 
     async def flush_loop(self, run: TestRun) -> None:

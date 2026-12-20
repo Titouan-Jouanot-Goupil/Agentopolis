@@ -590,6 +590,7 @@ class Dispatcher:
         await self.start_jobs()
         await self.start_previews()
         await self.maybe_check_issues()
+        await self.pre_reviews()
         await self.maybe_review()
         await self.maybe_audit()
         await self.maybe_publish()
@@ -1196,6 +1197,17 @@ class Dispatcher:
         found = await self.docker.service_containers(self.settings.compose_project, "planner")
         return found[0]["Id"] if found else None
 
+    async def pre_reviews(self) -> None:
+        """Worker pre-reviews (city/dispatcher/prereview.py), once a minute."""
+        if time.monotonic() - getattr(self, "_prereview_checked", 0.0) < 60:
+            return
+        self._prereview_checked = time.monotonic()
+        try:
+            from city.dispatcher import prereview
+            await prereview.step(self.records, log)
+        except Exception:                        # noqa: BLE001 - never stops the dispatcher
+            log.exception("pre-review step failed")
+
     async def maybe_review(self) -> None:
         """Once a minute: when jobs reached review since the last run, and the gap, the
         daily cap, a limit's reset and the admin's own planner session allow it, start
@@ -1278,11 +1290,20 @@ class Dispatcher:
             return
         ok, res, _ = await self.git("publish", {
             "url": project["repo_url"], "allowed_hosts": s.git_hosts, "commit": commit,
-            "default_branch": project.get("default_branch") or "main"},
+            "default_branch": project.get("default_branch") or "main", "hours": s.city_publish_after_hours},
             self.projects_root / project["name"], network=True, credential=project.get("credential"))
         if ok:
-            await self.records.state_set("self_publish", {"commit": commit, "at": now.isoformat()})
-            log.info("self-publish: %s pushed to %s", commit[:10], project["repo_url"])
+            link = res.get("pull_request") or res.get("create_link") or ""
+            await self.records.state_set("self_publish", {"commit": commit, "at": now.isoformat(),
+                                                          "branch": res.get("branch"), "link": link})
+            log.info("self-publish: %s pushed to %s (%s)", commit[:10], res.get("branch"), link or "no link")
+            try:
+                from city import notify_push
+                await notify_push.push_all(self.records, "City release ready to merge",
+                                           f"{commit[:10]} ran {s.city_publish_after_hours} h without problems: "
+                                           "merge its pull request to publish it.", link or f"{s.base_path}/security")
+            except Exception:                   # noqa: BLE001 - a push never fails the publish
+                log.exception("phone push failed")
         else:
             await self.records.state_set("self_publish", {**published, "error": str(res)[:500], "tried": commit,
                                                           "at_try": now.isoformat()})

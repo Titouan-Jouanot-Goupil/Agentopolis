@@ -252,9 +252,18 @@ class SecurityService:
             log.exception("nightly city self-update failed")
         if self.settings.security_auto_patch or (update_result and update_result.applied):
             try:
-                await self.patch({"force": True} if update_result and update_result.applied else {},
+                nightly_result = await self.patch({"force": True} if update_result and update_result.applied else {},
                                  "city release auto-update" if update_result and update_result.applied else "nightly",
                                  initial_log=update_result.lines if update_result else None)
+                if nightly_result in ("failed", "rolled_back") and not (update_result and update_result.applied):
+                    from city import autofix      # a self-deploy failure already files its own job
+                    tail = await self.records.patch_log_last() or ""
+                    await autofix.file(self.records, self.settings, {
+                        "key": "patch:nightly", "title": f"Fix the nightly patch run ({nightly_result})",
+                        "goal": ("The nightly patch run of the city's images ended " + nightly_result + ". Find the "
+                                 "cause in the log below (a test on the throwaway stack, an image build, a rollout) "
+                                 "and fix it in the city, or say it was transient."),
+                        "context": "Last lines of the patch run's log:\n\n" + tail[-5000:]})
             except Exception:
                 log.exception("nightly patch failed")
         await self.records.state_set(NIGHTLY_KEY, {"date": today, "finished": datetime.now(UTC).isoformat()})

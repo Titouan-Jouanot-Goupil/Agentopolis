@@ -20,7 +20,7 @@ JOB_COLUMNS = """
     j.capability, j.priority, j.kind, j.status, j.pause_reason, j.worker_id, j.container_id,
     j.lease_expires_at, j.attempts, j.handoff_count, j.interruptions, j.token_budget, j.branch, j.base_commit,
     j.workdir, j.report, j.log_tail, j.last_error, j.planner_feedback, j.started_at, j.finished_at,
-    j.created_at, j.updated_at, j.questions, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
+    j.created_at, j.updated_at, j.questions, j.pre_review, p.name AS project_name, p.path AS project_path, w.name AS worker_name,
     w.slug AS worker_slug,
     w.cost_class AS worker_cost, b.status AS build_status, b.head AS build_head, b.error AS build_error,
     b.requested_by AS build_requested_by
@@ -547,7 +547,7 @@ class Records:
 
     async def job_retry(self, job_id: int, feedback: str | None = None) -> bool:
         n = await self._exec(
-            "UPDATE jobs SET status = 'retry', planner_feedback = COALESCE(%s, planner_feedback),"
+            "UPDATE jobs SET status = 'retry', pre_review = NULL, planner_feedback = COALESCE(%s, planner_feedback),"
             " worker_id = NULL, interruptions = 0, updated_at = now()"
             " WHERE id = %s AND status IN ('in_review', 'failed', 'cancelled')",
             (feedback or None, job_id),
@@ -1104,10 +1104,37 @@ class Records:
             " finished_at = now() WHERE status = 'building'")
 
     async def jobs_awaiting_review(self) -> list[dict]:
-        """Jobs in review whose build check (if any) is over: what an automatic review may take."""
+        """Jobs in review whose build check (if any) is over and whose worker pre-review (if any)
+        has answered or waited 6 hours: what an automatic review may take. Review jobs never."""
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'in_review' AND p.status <> 'archived'"
-            " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building')) ORDER BY j.id")
+            " AND j.kind <> 'review'"
+            " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building'))"
+            " AND (j.pre_review IS NULL OR j.pre_review->>'status' <> 'pending'"
+            "      OR (j.pre_review->>'filed')::timestamptz < now() - interval '6 hours') ORDER BY j.id")
+
+    async def jobs_needing_pre_review(self) -> list[dict]:
+        """Work jobs in review with a finished build check and no worker pre-review yet."""
+        return await self._all(
+            f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'in_review' AND j.kind = 'work'"
+            " AND j.questions IS NULL AND j.pre_review IS NULL AND p.status = 'active'"
+            " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building')) ORDER BY j.id LIMIT 20")
+
+    async def pre_reviews_done(self) -> list[dict]:
+        """Review jobs that finished (in review, failed or cancelled) and are not collected yet."""
+        return await self._all(
+            f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.kind = 'review' AND j.status IN ('in_review', 'failed', 'cancelled')"
+            " AND j.pre_review IS NULL ORDER BY j.id LIMIT 20")
+
+    async def job_pre_review_set(self, job_id: int, value: dict, in_report: bool = False) -> None:
+        """Keep a pre-review state on a job; with in_report, also under "pre_review" in its report
+        (what the planner reads with get_report)."""
+        if in_report:
+            await self._exec("UPDATE jobs SET pre_review = %s,"
+                             " report = coalesce(report, '{}'::jsonb) || jsonb_build_object('pre_review', %s::jsonb)"
+                             " WHERE id = %s", (Jsonb(value), Jsonb(value), job_id))
+        else:
+            await self._exec("UPDATE jobs SET pre_review = %s WHERE id = %s", (Jsonb(value), job_id))
 
     # ---------- automatic reviews (the planner, started by the dispatcher) ----------
 

@@ -595,9 +595,10 @@ def op_push(spec: dict) -> dict:
 
 
 def op_publish(spec: dict) -> dict:
-    """Self-publish (the city's own project only): push one deployed commit to the remote's
-    default branch, fast-forward only (a plain push: the remote refuses anything else; never
-    forced). The commit must be on the local default branch."""
+    """Self-publish (the city's own project only): push one deployed commit to its own branch
+    agentopolis/release-<commit> and open a pull request into the default branch (GitHub with a
+    token; otherwise a create link). The default branch itself is never pushed, so a protected
+    branch works. The commit must be on the local default branch."""
     d = project_dir(spec)
     repo = d / "repo"
     try:
@@ -622,7 +623,12 @@ def op_publish(spec: dict) -> dict:
     git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
     git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{default}:refs/heads/local",
         cwd=str(bare), timeout=600)
-    cmd = ["git", *NO_HOOKS, "push", "--porcelain", "--", url.url, f"{commit}:refs/heads/{default}"]
+    target = f"agentopolis/release-{commit[:10]}"
+    title = f"City release {commit[:10]}"
+    body = (spec.get("description") or f"Deployed on the live city and ran {spec.get('hours', 24)} h without a "
+            "failed patch run. Merge to publish it.")
+    cmd = ["git", *NO_HOOKS, "push", "--porcelain", *push_options(url.host, default, title, body), "--", url.url,
+           f"{commit}:refs/heads/{target}"]
     try:
         p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=600, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -634,9 +640,16 @@ def op_publish(spec: dict) -> dict:
         lines = [ln for ln in remote.splitlines() if ln.strip()][-6:]
         hint = ""
         if "non-fast-forward" in remote or "[rejected]" in remote or "fetch first" in remote:
-            hint = " The remote's default branch has commits the city lacks: merge them first. Never forced."
+            hint = " The release branch already exists with other commits. Never forced."
         raise TaskError("publish failed: " + " / ".join(lines)[-800:] + hint)
-    return {"published": True, "commit": commit, "branch": default}
+    out = {"published": True, "commit": commit, "branch": target, "target": default, **remote_links(remote)}
+    cred = load_credential()
+    if url.host == "github.com" and cred and cred["kind"] == "token":
+        out["pull_request"] = github_pull_request(url.path, str(cred.get("token", "")), target, default, title, body)
+    if not out.get("pull_request") and url.host == "github.com":
+        out["create_link"] = (f"https://github.com/{re.sub(r'[.]git$', '', url.path)}/compare/"
+                              f"{urllib.parse.quote(default)}...{urllib.parse.quote(target)}?expand=1")
+    return out
 
 
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,

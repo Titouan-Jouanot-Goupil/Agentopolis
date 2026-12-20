@@ -52,7 +52,7 @@ def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self
         if p.get("error"):
             problems.append(f"Publish to GitHub failed: {str(p['error'])[:160]}")
         elif p.get("commit") and (_when(p.get("at")) or since) >= since:
-            lines.append(f"Published {str(p['commit'])[:10]} to GitHub.")
+            lines.append(f"Pull request for release {str(p['commit'])[:10]} ready to merge: {p.get('link') or 'see GitHub'}.")
     runs = [r for r in patch_runs if (_when(r.get("started_at")) or since) >= since]
     for r in runs:
         result = r.get("result")
