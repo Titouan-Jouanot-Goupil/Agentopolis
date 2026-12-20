@@ -698,3 +698,12 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 .schedule-item { padding: .45rem 0; border-bottom: 1px solid var(--line, #ddd); }
 .schedule-item:last-child { border-bottom: none; }
 .schedule-time { display: inline-block; min-width: 3.2rem; font-variant-numeric: tabular-nums; font-weight: 700; }
+
+/* For admins: command blocks with a Copy button, click-to-copy inline code */
+.admin-notes h2.admin-item { margin-top: 1.5rem; font-size: 1.05rem; }
+.admin-notes .command { position: relative; margin: .5rem 0 1rem; }
+.admin-notes .command pre { margin: 0; padding: .75rem 5.5rem .75rem .75rem; overflow-x: auto; white-space: pre; }
+.admin-notes .command .copy-button { position: absolute; top: .4rem; right: .4rem; min-height: 2.75rem; }
+.admin-notes code.copyable { cursor: copy; }
+.admin-notes .copied { outline: 2px solid var(--color-accent); }
+.admin-notes .copy-failed { outline: 2px solid var(--color-danger); }

@@ -15,7 +15,8 @@ def test_admin_notes_page_and_dispatcher_copy(city):
     assert response.status_code == 200
     assert '<section class="panel admin-notes">' in response.text
     # A list: Jinja's block.items would be dict.items, not the key (the 0.9.16 crash).
-    assert "<li>First item with <code>code</code> continued</li><li>Second</li>" in response.text
+    assert ('<li>First item with <code class="copyable" data-copy="code" title="Click to copy" tabindex="0">code</code>'
+            " continued</li><li>Second</li>") in response.text
     assert '<a href="https://example.com/path"' in response.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in response.text
     assert "<script>alert(1)</script>" not in response.text
@@ -79,3 +80,15 @@ def test_full_stop_form(city, tmp_path, monkeypatch):
     assert len(tasks) == 1 and tasks[0]["options"]["wake_at"].startswith(later)
     assert "already on its way" in post(wake_at=later, confirm="STOP").headers["location"].replace("%20", " ")
     assert "A full stop is on its way" in city.get("/city/").text
+
+
+@needs_pg
+def test_for_admins_commands_can_be_copied(city):
+    """Command blocks get a Copy button; the copy script is on the page."""
+    admin_session(city)
+    city.call(city.records.state_set, "admin_notes",
+              {"section": "**Run this**\n1. Then:\n   ```\n   echo <hi>\n   ```\n", "mtime": None})
+    page = city.get("/city/for-admins").text
+    assert '<h2 class="admin-item">Run this</h2>' in page
+    assert 'class="secondary copy-button" data-copy="echo &lt;hi&gt;"' in page
+    assert "/static/copy.js" in page

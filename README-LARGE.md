@@ -17,7 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
-| 9.75 | Full stop: from the City page, every city container stops (no CPU or RAM) until a wake time; the city user's timer `city-wake.timer` (`ops/wake.py`) starts it again; `ideas_max_open`; the website checks every page every 15 minutes and failing pages become findings; the build-cache cap really holds; fixes for the Security page, the secrets drill and optional Ollama | Built |
+| 9.75 | Full stop: from the City page, every city container stops (no CPU or RAM) until a wake time; the city user's timer `city-wake.timer` (`ops/wake.py`) starts it again; `ideas_max_open`; the website checks every page every 15 minutes and failing pages become findings; For admins commands in blocks with a Copy button; the build-cache cap really holds; fixes for the Security page, the secrets drill and optional Ollama | Built |
 | 9.72 | Ollama's memory cap is 6 GB (was 4 GB) so a 7B coder model fits with an 8k context; the live city's local worker now runs qwen2.5-coder:7b | Built |
 | 9.69 | Claude (Pro) worker for audit days: the `claude` adapter and `city-worker-claude` image (Claude Code pinned like the planner's) on the admin's own subscription via `claude setup-token`; `only_during = "audit"` worker key (job 206) | Built |
 | 9.68 | Self-publish: a self-deployed commit that ran `city_publish_after_hours` without a failed patch run is pushed to the city project's remote default branch, fast-forward only (job 154) | Built |
@@ -844,6 +844,8 @@ Each service's log text is capped at 8,000 bytes and each report at 200,000 byte
 ## The For admins page
 
 The signed-in `/city/for-admins` page shows the planner's notes under `## For the admin` in `/srv/city/projects/CLAUDE.md`. The dispatcher reads that file and copies the section into `city_state`; the web container reads only the database and never reads or mounts the projects folder. The copy is refreshed when the section changes, with the dispatcher checking every minute.
+
+Formatting (escaped, no HTML): a line that is only `**bold**` is an item's title; `**bold**` inside text; `- ` bullets; `1. ` numbered steps (a numbered list split by a command block keeps counting); `` `code` `` copies on click; a ```` ``` ````-fenced block is a command block with a **Copy** button (indentation is removed, several lines copy together); `https://` links. The planner writes every command to run as such a block.
 
 ## Testing
 
