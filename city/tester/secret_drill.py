@@ -101,7 +101,8 @@ async def probe(svc, run) -> None:
     # Match the automatic review's planner image, projects, planner token,
     # planner home volume, network, user and hardening.
     positions.append(("planner review-run", RunSpec(image=settings.planner_image,
-        cmd=["python", "/probe.py", "--where", "planner review-run"],
+        entrypoint=["python"],                      # the image's ENTRYPOINT is `python -m city.planner`
+        cmd=["/probe.py", "--where", "planner review-run"],
         env={"CITY_API": f"http://web:{settings.port}{settings.base_path}/api/planner"},
         mounts=[Mount(str(Path(settings.projects_dir)), str(Path(settings.projects_dir)), read_only=False),
                 Mount(settings.planner_token_file, "/run/secrets/planner_token", read_only=True)],

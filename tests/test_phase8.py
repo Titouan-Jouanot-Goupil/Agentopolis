@@ -118,6 +118,8 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     # Worker images run city.adapters as ENTRYPOINT: the probe must replace it, not pass args to it.
     assert svc.docker.specs[0]["Entrypoint"] == ["python", "-P"]
     assert svc.docker.specs[0]["Cmd"][0] == "/probe.py"
+    # The planner image's ENTRYPOINT is `python -m city.planner`: replaced too.
+    assert svc.docker.specs[2]["Entrypoint"] == ["python"] and svc.docker.specs[2]["Cmd"][0] == "/probe.py"
     assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == ["city_models", "city_egress", "city_egress"]
     assert all(s["HostConfig"]["ReadonlyRootfs"] and s["HostConfig"]["CapDrop"] == ["ALL"]
                and "no-new-privileges:true" in s["HostConfig"]["SecurityOpt"] for s in svc.docker.specs)
