@@ -991,7 +991,8 @@ class Records:
 
     async def state_get(self, key: str) -> dict | None:
         row = await self._one("SELECT value, updated_at FROM city_state WHERE key = %s", (key,))
-        return {**row["value"], "at": row["updated_at"]} if row else None
+        # The row's time as "at", unless the value stores its own "at" (an ISO string).
+        return {"at": row["updated_at"], **row["value"]} if row else None
 
     async def state_set(self, key: str, value: dict) -> None:
         # state_get adds the row's updated_at as "at" (a datetime): drop it when a read value is

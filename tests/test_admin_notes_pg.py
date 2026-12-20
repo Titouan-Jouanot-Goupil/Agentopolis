@@ -40,3 +40,14 @@ def test_state_read_back_can_be_written_again(city):
     city.call(city.records.state_set, "watchdog_unhealthy", value)
     again = city.call(city.records.state_get, "watchdog_unhealthy")
     assert again["web"] == {"checks": 2}
+
+
+@needs_pg
+def test_state_keeps_its_own_at(city):
+    # self_deploy stores "at" as an ISO string; the Security page slices it.
+    city.call(city.records.state_set, "self_deploy", {"at": "2026-12-19T04:32:35+00:00", "result": "ok"})
+    assert city.call(city.records.state_get, "self_deploy")["at"] == "2026-12-19T04:32:35+00:00"
+    admin_session(city)
+    city.call(city.records.state_set, "self_publish", {"at": "2026-12-20T09:02:41+00:00", "error": "refused"})
+    page = city.get("/city/security")
+    assert page.status_code == 200
