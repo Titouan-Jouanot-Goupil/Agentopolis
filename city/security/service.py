@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 
+from city import fullstop
 from city.security import selfdeploy, backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
@@ -27,7 +28,7 @@ log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
-KINDS = ("scan", "patch", "rollback", "backup")   # its share of security_tasks; the tester takes the rest
+KINDS = ("scan", "patch", "rollback", "backup", "full_stop")   # its share of security_tasks; the tester takes the rest
 WATCHDOG_RESTARTS = ("restart",)
 
 
@@ -88,6 +89,63 @@ class SecurityService:
             log.warning("closed %d task(s) or run(s) interrupted by a restart", n)
             await self._fail_interrupted_worker_rebuilds()
         await patch.finish_self_update(self.records, log=log.info)
+        await self.back_from_full_stop()
+
+    async def back_from_full_stop(self) -> None:
+        """The city is up again after a full stop: drop the wake file, note when, tell the phones."""
+        try:
+            state = await self.records.state_get(fullstop.STATE_KEY) or {}
+            fullstop.WAKE_DIR.joinpath(fullstop.WAKE_FILE).unlink(missing_ok=True)
+            if not state.get("wake_at") or state.get("back_at"):
+                return
+            back = datetime.now(UTC).isoformat()
+            await self.records.state_set(fullstop.STATE_KEY, {**{k: v for k, v in state.items() if k != "at"},
+                                                              "stopped_at": state.get("stopped_at"), "back_at": back})
+            log.info("back from a full stop (asked for %s)", state.get("wake_at"))
+            await self._push("City is back", f"The city started again after its full stop ({back[:16]} UTC).")
+        except Exception:                       # noqa: BLE001 - never blocks the service's start
+            log.exception("could not record the end of a full stop")
+
+    async def _push(self, title: str, body: str) -> None:
+        try:
+            from city import notify_push
+            await notify_push.push_all(self.records, title, body, f"{self.settings.base_path}/")
+        except Exception:                       # noqa: BLE001 - a push never fails an operation
+            log.exception("phone push failed")
+
+    async def full_stop(self, task: dict) -> None:
+        """Stop every city container until the wake time; this service stops itself last.
+        The host timer (ops/wake.py) starts the city again from the wake file."""
+        options = task.get("options") or {}
+        try:
+            when = fullstop.parse_wake(options.get("wake_at", ""))
+        except ValueError:
+            await self.records.stask_finish(task["id"], False, "no valid wake time")
+            return
+        if await self.records.patch_running():
+            await self.records.stask_finish(task["id"], False, "a patch run is running: try again after it")
+            return
+        try:
+            fullstop.WAKE_DIR.mkdir(parents=True, exist_ok=True)
+            fullstop.WAKE_DIR.joinpath(fullstop.WAKE_FILE).write_text(when.astimezone(UTC).isoformat() + "\n")
+        except OSError as exc:
+            await self.records.stask_finish(task["id"], False, f"cannot write the wake file: {exc}")
+            return
+        stopped_at = datetime.now(UTC).isoformat()
+        await self.records.state_set(fullstop.STATE_KEY, {"wake_at": when.astimezone(UTC).isoformat(),
+                                                          "stopped_at": stopped_at, "by": task.get("requested_by")})
+        await self._push("City stopping", f"Full stop until {when.astimezone(UTC):%Y-%m-%d %H:%M} UTC.")
+        await self.records.stask_finish(task["id"], True, None)
+        log.warning("full stop until %s: stopping every container", when.isoformat())
+        running = await self.docker.running()
+        for c in fullstop.stop_order(running, service_of):
+            try:
+                await self.docker.stop(c["Id"])
+            except Exception:                   # noqa: BLE001 - stop the rest anyway
+                log.exception("could not stop container %s", c.get("Names"))
+        own = [c for c in running if service_of(c) == "security"]
+        for c in own:                           # last: the daemon carries the stop out on its side
+            await self.docker.stop(c["Id"])
 
     async def self_deploy(self) -> bool:
         """Nightly self-deploy (city/security/selfdeploy.py). True when it ran a patch run."""
@@ -174,6 +232,9 @@ class SecurityService:
         who = task.get("requested_by") or "admin"
         service = str(options.get("service") or "") if kind == "restart" else ""
         log.info("task %s: %s (%s)", task["id"], kind, who)
+        if kind == "full_stop":
+            await self.full_stop(task)
+            return
         try:
             if kind == "scan":
                 summary = await scan.scan(self.docker, self.records, f"asked by {who}", log=log.info)

@@ -69,6 +69,9 @@ find "$CITY/workers" -maxdepth 1 -name '*.toml' -user "$(id -u)" -exec chmod 660
 mkdir -p "$CITY/security" "$CITY/backups" && chmod 2770 "$CITY/security" "$CITY/backups"
 # The tester (the same user): its clean clones and the throwaway copy's secrets.
 mkdir -p "$CITY/tester" && chmod 2770 "$CITY/tester"
+# Full stop: the wake time written by the security service, read by ops/wake.py
+# (the city user's timer), which leaves its heartbeat there for the website.
+mkdir -p "$CITY/wake" && chmod 2775 "$CITY/wake"
 # Built previews of jobs: written by the dispatcher, read by the website.
 mkdir -p "$CITY/previews" && chmod 2770 "$CITY/previews"
 # Shared dependency installs (node_modules, one per lockfile): written by the dispatcher.

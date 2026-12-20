@@ -51,3 +51,31 @@ def test_state_keeps_its_own_at(city):
     city.call(city.records.state_set, "self_publish", {"at": "2026-12-20T09:02:41+00:00", "error": "refused"})
     page = city.get("/city/security")
     assert page.status_code == 200
+
+
+@needs_pg
+def test_full_stop_form(city, tmp_path, monkeypatch):
+    """The City page's Full stop box: refusals, then one task."""
+    from datetime import UTC, datetime, timedelta
+
+    from city import fullstop
+
+    monkeypatch.setattr(fullstop, "WAKE_DIR", tmp_path)
+    csrf = admin_session(city)
+    page = city.get("/city/").text
+    assert 'id="full-stop"' in page and "wake timer is not running" in page
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+
+    def post(**form):
+        return city.post("/city/full-stop", data={"csrf": csrf, **form}, follow_redirects=False)
+
+    assert "full_stop_error" in post(wake_at=later, confirm="stop").headers["location"]
+    soon = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M")
+    assert "15+minutes" in post(wake_at=soon, confirm="STOP").headers["location"].replace("%20", "+")
+    assert "NO-TIMER" in post(wake_at=later, confirm="STOP").headers["location"]
+    (tmp_path / fullstop.HEARTBEAT_FILE).write_text("ok")          # the host timer runs
+    assert post(wake_at=later, confirm="STOP").headers["location"].endswith("/#full-stop")
+    tasks = [t for t in city.call(city.records.stasks_open) if t["kind"] == "full_stop"]
+    assert len(tasks) == 1 and tasks[0]["options"]["wake_at"].startswith(later)
+    assert "already on its way" in post(wake_at=later, confirm="STOP").headers["location"].replace("%20", " ")
+    assert "A full stop is on its way" in city.get("/city/").text

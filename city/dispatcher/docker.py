@@ -80,6 +80,11 @@ class Docker:
     async def kill(self, cid: str) -> None:
         await self._req("POST", f"/containers/{cid}/kill", ok=(204, 404, 409))
 
+    async def stop(self, cid: str, stop_timeout: int = 20) -> None:
+        """Stop a container (SIGTERM, then SIGKILL after stop_timeout); a stopped one stays stopped."""
+        await self._req("POST", f"/containers/{cid}/stop", params={"t": str(stop_timeout)},
+                        ok=(204, 304, 404), timeout=stop_timeout + 90)
+
     async def restart(self, cid: str, stop_timeout: int = 10) -> None:
         await self._req("POST", f"/containers/{cid}/restart", params={"t": str(stop_timeout)},
                         timeout=stop_timeout + 90)

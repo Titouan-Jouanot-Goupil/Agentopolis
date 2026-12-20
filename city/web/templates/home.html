@@ -35,6 +35,28 @@
 {% else %}
 <p class="muted">No project yet. <a href="{{ base_path }}/projects">Clone a repository or start an empty one.</a></p>
 {% endif %}
+
+{% if full_stop %}
+<section class="panel full-stop" id="full-stop">
+  <h2>Full stop</h2>
+  <p>Stops <strong>every</strong> city container until the wake time: jobs, previews, reviews, backups, scans, the planner terminal and this website. The city then uses no CPU or RAM. Running jobs come back by themselves when it starts again. The VM's own security updates go on.</p>
+  {% if full_stop.last %}<p class="muted">Last full stop: {{ (full_stop.last.stopped_at or "")[:16] | replace("T", " ") }} UTC, wake asked for {{ full_stop.last.wake_at[:16] | replace("T", " ") }} UTC{% if full_stop.last.back_at %}, back at {{ full_stop.last.back_at[:16] | replace("T", " ") }} UTC{% endif %}.</p>{% endif %}
+  {% if full_stop.open %}
+  <p><strong>A full stop is on its way</strong> (asked by {{ full_stop.open.requested_by }}): the website stops in a moment.</p>
+  {% else %}
+  {% if not full_stop.timer_ok %}<p class="error"><strong>The wake timer is not running on the VM: the city will NOT come back by itself.</strong> Install it once, as the <code>city</code> user: <code>cd /srv/city/app &amp;&amp; ./ops/status.py install-user-units</code>.</p>{% endif %}
+  {% if full_stop.error %}<p class="error">{{ full_stop.error }}</p>{% endif %}
+  <form method="post" action="{{ base_path }}/full-stop" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Wake up at (UTC) <input type="datetime-local" name="wake_at" min="{{ full_stop.min }}" max="{{ full_stop.max }}" required></label>
+    <label>Type <code>STOP</code> to confirm <input type="text" name="confirm" autocomplete="off" required pattern="STOP"></label>
+    {% if not full_stop.timer_ok %}<label>Type <code>NO-TIMER</code> to stop without a working wake timer <input type="text" name="confirm_no_timer" autocomplete="off"></label>{% endif %}
+    <button type="submit" class="dangerous">Full stop until then</button>
+  </form>
+  <p class="muted">To wake it earlier, on the VM as the <code>city</code> user: <code>python3 /srv/city/app/ops/wake.py --now</code>. Between 15 minutes and 90 days ahead.</p>
+  {% endif %}
+</section>
+{% endif %}
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ base_path }}/static/city-map.js" defer></script>{% endblock %}

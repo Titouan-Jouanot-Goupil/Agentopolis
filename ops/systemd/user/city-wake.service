@@ -1,0 +1,10 @@
+# Started by city-wake.timer (a systemd user unit of the city user).
+[Unit]
+Description=Agentopolis: start the city if a full stop's wake time has come
+
+[Service]
+Type=oneshot
+Environment=HOME=/srv/city/home
+WorkingDirectory=/srv/city/app
+ExecStart=/usr/bin/python3 /srv/city/app/ops/wake.py
+TimeoutStartSec=1800

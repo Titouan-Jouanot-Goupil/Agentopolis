@@ -62,6 +62,7 @@ services:
       - {type: volume, source: planner-run, target: /run/planner, read_only: true}
       # Built previews of jobs (written by the dispatcher), served behind the login.
       - {type: bind, source: /srv/city/previews, target: /srv/city/previews, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/wake, target: /srv/city/wake, read_only: true, bind: {create_host_path: true}}   # full stop: is the wake timer running?
       # Saved git credentials: the Settings page writes them (files 640, never shown again).
       - {type: bind, source: /srv/city/secrets/git, target: /srv/city/secrets/git, bind: {create_host_path: false}}
     depends_on: {db: {condition: service_healthy}}
@@ -204,6 +205,7 @@ services:
       - {type: bind, source: /srv/city/security, target: /srv/city/security, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/backups, target: /srv/city/backups, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/status/requests, target: /srv/city/status/requests, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/wake, target: /srv/city/wake, bind: {create_host_path: true}}   # full stop: the wake file (made writable by ops/status.py install-user-units)
       - trivy-cache:/cache/trivy
     depends_on:
       db: {condition: service_healthy}

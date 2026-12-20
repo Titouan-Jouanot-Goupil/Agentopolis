@@ -15,10 +15,12 @@ import mimetypes
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
+from city import fullstop
 from city.web import citymap
 from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
@@ -49,7 +51,50 @@ async def home_context(request: Request) -> dict:
             "projects": await records.project_list(include_archived=False),
             "questions": await records.job_list(status="waiting_input", limit=50),
             "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"],
+            "full_stop": await full_stop_context(records, request),
             "needs_you": await needs_you(records)}
+
+
+async def full_stop_context(records, request: Request) -> dict:
+    """The Full stop box: the host timer's heartbeat, an open task, the last full stop."""
+    now = datetime.now(UTC)
+    open_task = next((t for t in await records.stasks_open() if t["kind"] == "full_stop"), None)
+    last = await records.state_get(fullstop.STATE_KEY) or {}
+    return {"timer_ok": fullstop.timer_ok(now), "open": open_task,
+            "last": {k: last.get(k) for k in ("wake_at", "stopped_at", "back_at")} if last.get("wake_at") else None,
+            "error": request.query_params.get("full_stop_error", "")[:200],
+            "min": (now + fullstop.MIN_AHEAD).strftime("%Y-%m-%dT%H:%M"),
+            "max": (now + fullstop.MAX_AHEAD).strftime("%Y-%m-%dT%H:%M")}
+
+
+@router.post("/full-stop")
+async def city_full_stop(request: Request) -> Response:
+    """Ask the security service to stop every city container until the wake time (UTC)."""
+    session = await admin(request)
+    form = await checked_form(request, session)
+    records = request.app.state.records
+    now = datetime.now(UTC)
+
+    def refuse(why: str) -> Response:
+        return go(request, "/?full_stop_error=" + quote(why) + "#full-stop")
+
+    if str(form.get("confirm", "")).strip() != fullstop.CONFIRM:
+        return refuse(f"type {fullstop.CONFIRM} to confirm")
+    try:
+        when = fullstop.parse_wake(str(form.get("wake_at", "")))
+    except ValueError:
+        return refuse("pick a wake date and time")
+    why = fullstop.check_wake(when, now)
+    if why:
+        return refuse(why)
+    if not fullstop.timer_ok(now) and str(form.get("confirm_no_timer", "")).strip() != fullstop.CONFIRM_NO_TIMER:
+        return refuse(f"the wake timer is not running: type {fullstop.CONFIRM_NO_TIMER} to stop anyway")
+    if await records.patch_running():
+        return refuse("a patch run is running: try again after it")
+    task = await records.stask_create("full_stop", session.admin_name, {"wake_at": when.astimezone(UTC).isoformat()})
+    if task is None:
+        return refuse("a full stop is already on its way")
+    return go(request, "/#full-stop")
 
 
 @router.get("/live", response_class=HTMLResponse)
