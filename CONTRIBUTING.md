@@ -107,6 +107,8 @@ docker compose exec -T security city-security patch --now --force --image <image
 - It tests on a throwaway stack (the whole test suite for `city-app`), replaces the services one at a time, and puts the previous image back on any failure.
 - The Security page shows its log. `city-security rollback` undoes the last run.
 
+From the planner, `python3 ops/ship.py <image> [<image> ...]` does the whole routine: it refuses uncommitted changes, runs the full suite in the plain clone, fast-forwards the city's own project (`agentopolis-main`, so the nightly self-deploy keeps its ancestry), then deploys each image in turn, waiting before and after each for the security service's self-update helper and for every service to be healthy. `--no-deploy` stops after the sync (tonight's self-deploy ships it). Give `city-planner` last: it restarts the planner. Never `docker compose up --force-recreate` while a `city-security-update-*` helper runs.
+
 What to rebuild:
 
 | You changed | Rebuild | Restarts |

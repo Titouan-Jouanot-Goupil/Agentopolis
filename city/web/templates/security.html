@@ -5,6 +5,14 @@
 <h1>Security {{ help("security") }}</h1>
 <div id="security-page">
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if v.last_night and v.last_night.date %}
+<section class="panel last-night {{ 'ok' if v.last_night.ok else 'problems' }}" id="last-night">
+  <h2>Last night ({{ v.last_night.date }}){% if v.last_night.ok %}: all good{% else %}: {{ v.last_night.problems|length }} problem{{ "s" if v.last_night.problems|length != 1 }}{% endif %}</h2>
+  {% if v.last_night.problems %}<ul class="error">{% for p in v.last_night.problems %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}
+  <ul class="small">{% for l in v.last_night.lines %}<li>{{ l }}</li>{% endfor %}</ul>
+  <p class="muted small">Written every morning after {{ "09:30" }} UTC and sent to your phones.</p>
+</section>
+{% endif %}
 
 <section class="panel security-notifications" id="phone-notifications" data-base="{{ base_path }}" data-csrf="{{ csrf }}">
   <h2>Phone notifications</h2>

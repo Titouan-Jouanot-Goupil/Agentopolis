@@ -427,6 +427,13 @@ async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
         page_findings(run, await records.state_get("page_check"), datetime.now(UTC))
     except Exception as exc:                     # noqa: BLE001 - the other checks still run
         run.log(f"page check state unreadable: {exc}")
+    try:                                         # For admins items whose GitHub issues/PRs are closed
+        from city.tester import admin_items
+        done = await admin_items.check(records, settings)
+        if done:
+            run.log(f"For admins: {len(done['done'])} of {len(done['refs'])} GitHub reference(s) closed")
+    except Exception as exc:                     # noqa: BLE001
+        run.log(f"For admins check failed: {exc}")
     await watchdog_services(svc, run, state)
     run.summary["disk_pct"] = disk_findings(run)
     run.summary["disk_watch"] = await watchdog_disk(svc, run)

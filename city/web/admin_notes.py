@@ -105,3 +105,38 @@ def blocks(section: str) -> list[dict]:
     flush_paragraph()
     flush_list()
     return result
+
+
+def _block_text(block: dict) -> str:
+    if block["type"] == "code":
+        return block["text"]
+    groups = block.get("items") or [block.get("parts") or []]
+    return " ".join(str(p.get("text") or p.get("code") or p.get("link") or p.get("strong") or "")
+                    for parts in groups for p in parts)
+
+
+def hide_done(all_blocks: list[dict], done: list[str], issues_repo: str = "") -> tuple[list[dict], int]:
+    """Drop the items (a title and the blocks after it) whose GitHub issues and pull requests
+    are all closed (city/tester/admin_items.py); returns (visible blocks, items hidden)."""
+    from city.tester.admin_items import refs
+
+    done_set, visible, hidden = set(done), [], 0
+    item: list[dict] = []
+
+    def flush() -> None:
+        nonlocal hidden
+        if not item:
+            return
+        found = refs(" ".join(_block_text(b) for b in item), issues_repo)
+        if item[0]["type"] == "title" and found and set(found) <= done_set:
+            hidden += 1
+        else:
+            visible.extend(item)
+        item.clear()
+
+    for block in all_blocks:
+        if block["type"] == "title":
+            flush()
+        item.append(block)
+    flush()
+    return visible, hidden

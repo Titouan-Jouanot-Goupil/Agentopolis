@@ -6,6 +6,7 @@
 <section class="panel admin-notes">
 <h1>For admins {{ help("for-admins") }}</h1>
 {% if updated %}<p class="muted">Last updated {{ updated|ago }}</p>{% endif %}
+{% if hidden %}<p class="muted">{{ hidden }} item{{ "s" if hidden != 1 }} hidden: {{ "their" if hidden != 1 else "its" }} GitHub issues and pull requests are closed. The planner removes {{ "them" if hidden != 1 else "it" }} at its next session.</p>{% endif %}
 {% if blocks %}
   {% for block in blocks %}
     {% if block["type"] == "title" %}<h2 class="admin-item">{{ inline(block["parts"]) }}</h2>

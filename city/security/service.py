@@ -20,6 +20,7 @@ from city import fullstop
 from city.security import selfdeploy, backup as backups
 from city.security import images as cat
 from city.security import patch, releases, scan, selfupdate
+from city.security import summary as nightly_summary
 from city.security.compose import Compose, clean_clone
 from city.workers.files import WORKER_REBUILD_KEY
 from city.dispatcher.docker import service_of
@@ -71,7 +72,38 @@ class SecurityService:
         if nightly_due(datetime.now(UTC), self.settings.security_nightly_utc, (last or {}).get("date")):
             await self.nightly()
             return True
+        today = datetime.now(UTC).date().isoformat()
+        if getattr(self, "_summary_failed", None) != today and \
+                nightly_summary.due(datetime.now(UTC), await self.records.state_get(nightly_summary.STATE_KEY)):
+            try:
+                await self.morning_summary()
+                return True
+            except Exception:                   # noqa: BLE001 - never stops the loop; tried again tomorrow
+                self._summary_failed = today
+                log.exception("morning summary failed")
         return False
+
+    async def morning_summary(self) -> dict:
+        """The last 24 hours in a few lines: the Security page's "Last night" box and a phone push."""
+        import shutil
+        now = datetime.now(UTC)
+        try:
+            usage = shutil.disk_usage("/")
+            disk = 100.0 * usage.used / usage.total
+        except OSError:
+            disk = None
+        result = nightly_summary.build(
+            now, nightly=await self.records.state_get(NIGHTLY_KEY),
+            self_deploy=await self.records.state_get(selfdeploy.STATE_KEY),
+            self_publish=await self.records.state_get("self_publish"),
+            self_project=getattr(self.settings, "city_self_project", "") or "",
+            patch_runs=await self.records.patch_runs(10), backups=await self.records.backups_recent(5),
+            tests=await self.records.test_runs(100), findings=await self.records.findings_counts(), disk_pct=disk)
+        await self.records.state_set(nightly_summary.STATE_KEY, result)
+        title, body = nightly_summary.push_text(result)
+        await self._push(title, body)
+        log.info("%s: %s", title, body)
+        return result
 
     async def heartbeat(self) -> None:
         while True:

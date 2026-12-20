@@ -116,6 +116,7 @@ async def _view(request: Request, component: str | None) -> dict:
         "city_release": city_release, "city_update_mode": settings.city_update_mode,
         "push_phones": len(await records.push_subscriptions()),
         "self_project": settings.city_self_project, "self_deploy": await records.state_get("self_deploy") or {},
+        "last_night": await records.state_get("nightly_summary") or {},
         "self_publish": await records.state_get("self_publish") or {}, "publish_hours": settings.city_publish_after_hours,
         "city_update_notice": (await records.state_get("city_update_notice") or {}).get("message"),
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
