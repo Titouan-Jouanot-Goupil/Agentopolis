@@ -393,6 +393,28 @@ async def port_findings(run: TestRun, public_url: str, expected: list[int], port
     return found
 
 
+def page_findings(run: TestRun, state: dict | None, now: datetime) -> int:
+    """The website's own page check (city/web/pagecheck.py): one finding per failing page,
+    and one when it stopped reporting. Returns the number of failing pages."""
+    if not state:
+        return 0
+    try:
+        at = datetime.fromisoformat(str(state.get("at")))
+    except ValueError:
+        at = None
+    if at is None or now - at > timedelta(minutes=45):
+        run.find("pages:stale", "medium", "The website's page check has not reported for 45 minutes",
+                 "It runs inside the web service every 15 minutes: look at `docker compose logs web`.")
+        return 0
+    failures = state.get("failures") or []
+    for f in failures:
+        detail = f.get("error") or f"HTTP {f.get('status')}"
+        run.find(f"page:{f.get('path')}", "high", f"Page {f.get('path')} fails ({detail})",
+                 "Signed-in request from the website's own page check; see `docker compose logs web`.")
+    run.summary["pages"] = {"checked": state.get("checked", 0), "failing": len(failures)}
+    return len(failures)
+
+
 async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
     settings, records = svc.settings, svc.records
     state = await services_state(svc.docker)
@@ -401,6 +423,10 @@ async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
     run.summary["services"] = {k: f"{v['status']}" + (f", {v['health']}" if v["health"] else "")
                                for k, v in sorted(state.items())}
     await records.state_set(RESTARTS_KEY, restart_findings(run, state, before))
+    try:
+        page_findings(run, await records.state_get("page_check"), datetime.now(UTC))
+    except Exception as exc:                     # noqa: BLE001 - the other checks still run
+        run.log(f"page check state unreadable: {exc}")
     await watchdog_services(svc, run, state)
     run.summary["disk_pct"] = disk_findings(run)
     run.summary["disk_watch"] = await watchdog_disk(svc, run)

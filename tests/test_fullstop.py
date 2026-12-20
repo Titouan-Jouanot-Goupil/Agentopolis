@@ -16,6 +16,8 @@ from city.security import service
 
 OPS = Path(__file__).resolve().parent.parent / "ops"
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+# The app image (where patch runs test) has no ops/: those tests run in a checkout only.
+needs_ops = pytest.mark.skipif(not (OPS / "wake.py").exists(), reason="ops/ is not in this image")
 
 
 def container(cid, svc=None, role=None, state="running"):
@@ -145,6 +147,7 @@ def run_wake(tmp_path, *args):
     return out.returncode, calls, root / "wake"
 
 
+@needs_ops
 def test_wake_script_waits_wakes_when_due_and_on_demand(tmp_path):
     code, calls, wake = run_wake(tmp_path)                   # no wake file: heartbeat only
     assert code == 0 and calls == [] and (wake / "timer-ok").exists()
@@ -159,6 +162,7 @@ def test_wake_script_waits_wakes_when_due_and_on_demand(tmp_path):
     assert calls == ["compose up -d", "compose up -d"]
 
 
+@needs_ops
 def test_wake_units_are_installed_with_the_status_units():
     spec = importlib.util.spec_from_file_location("status_for_wake", OPS / "status.py")
     status = importlib.util.module_from_spec(spec)

@@ -204,6 +204,7 @@ def run_web(settings: Settings) -> int:
     store = PgStore(pool)
     records = Records(pool)
     app = None
+    tasks: list = []                     # background tasks (kept referenced)
 
     async def startup():
         await pool.open(wait=True, timeout=60)
@@ -214,6 +215,8 @@ def run_web(settings: Settings) -> int:
         from city.config import apply_overrides
         app.app.state.inner.state.settings = apply_overrides(
             app.app.state.inner.state.base_settings, await records.settings_overrides())
+        from city.web import pagecheck
+        tasks.append(asyncio.create_task(pagecheck.loop(app, app.app.state.inner)))   # every page, every 15 min
 
     app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)
     # 0.0.0.0 inside the container only: compose publishes it on 127.0.0.1 alone.
