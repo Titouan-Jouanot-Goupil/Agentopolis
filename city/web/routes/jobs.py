@@ -16,31 +16,52 @@ router = APIRouter()
 
 STATUSES = ("ready", "waiting_input", "claimed", "in_review", "accepted", "retry", "split", "failed", "cancelled")
 LIVE = ("ready", "retry", "claimed")
+# The idea report's sections, under the names workers use for them.
 IDEA_REPORT_LABELS = {
-    "title": "title",
-    "why it helps": "why",
-    "files involved": "files",
-    "done criteria": "done",
-    "size": None,
+    "title": "title", "idea": "title", "name": "title",
+    "why it helps": "why", "why it matters": "why", "why": "why", "rationale": "why", "motivation": "why",
+    "benefit": "why", "benefits": "why", "problem": "why",
+    "files involved": "files", "files": "files", "files to change": "files", "files touched": "files",
+    "affected files": "files", "where": "files",
+    "done criteria": "done", "done when": "done", "acceptance criteria": "done", "definition of done": "done",
+    "done": "done",
+    "size": None, "effort": None, "estimate": None,
 }
+_LABELS = "|".join(sorted((re.escape(k) for k in IDEA_REPORT_LABELS), key=len, reverse=True))
+# "Title: x", "**Title:** x", "- **Title**: x", "## Title", "##Title", "### Why it matters:", "**Done criteria**"
+IDEA_LABEL_RE = re.compile(
+    rf"^\s*(?:[-*]\s+)?(?P<hashes>#{{1,6}}\s*)?(?P<b1>\*\*|__)?(?P<label>{_LABELS})\s*(?P<b2>\*\*|__)?"
+    rf"\s*(?P<colon>:)?\s*(?:\*\*|__)?\s*(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+
+
+def _idea_label(line: str) -> tuple[str | None, str] | None:
+    """(section, text after the label) when the line starts a section, else None. A bare
+    word at the start of a sentence is not a label: it needs a heading, bold or a colon."""
+    match = IDEA_LABEL_RE.match(line)
+    if not match:
+        return None
+    rest = match.group("rest").strip()
+    marked = match.group("hashes") or (match.group("b1") and match.group("b2")) or match.group("colon")
+    if not marked or (match.group("hashes") is None and not match.group("colon") and rest):
+        return None                             # "**Title** of the page ..." is a sentence, not a label
+    return IDEA_REPORT_LABELS[match.group("label").lower()], rest
 
 
 def idea_conversion_fields(summary: str) -> dict[str, str]:
     """Turn the structured idea report into editable work-job fields."""
     parts: dict[str, list[str]] = {}
     current: str | None = None
+    skipping = False
     for line in summary.splitlines():
-        match = re.match(
-            r"^\s*(?:[-*]\s*)?(?:\*\*)?(Title|Why it helps|Files involved|Done criteria|Size)"
-            r"(?::\*\*|\*\*:|:)\s*(.*)$",
-            line,
-            re.IGNORECASE,
-        )
-        if match:
-            current = IDEA_REPORT_LABELS[match.group(1).lower()]
+        found = _idea_label(line)
+        if found:
+            current, rest = found
+            skipping = current is None                  # size/effort: not a job field
             if current:
-                parts[current] = [match.group(2).strip()] if match.group(2).strip() else []
-        elif current:
+                parts[current] = [rest] if rest else []
+        elif current and not skipping:
             parts[current].append(line)
 
     values = {key: "\n".join(lines).strip() for key, lines in parts.items()}

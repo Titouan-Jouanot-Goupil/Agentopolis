@@ -227,3 +227,34 @@ def test_turn_into_job_creates_a_research_work_job(monkeypatch):
     assert response == "/jobs/42"
     assert records.created == ((17, "Title", "Goal", "Context", "Done"), {"capability": "research", "kind": "work"})
     assert records.accepted == (42, "admin")
+
+
+def test_idea_conversion_reads_markdown_headings_and_other_label_names():
+    """Some workers answer with Markdown headings (##Title, ## Why it matters): parsed too."""
+    summary = "\n".join([
+        "##Title", "Add a new language for the website", "",
+        "## Why it matters", "Students abroad read English.", "",
+        "### Files to change", "- src/app/[lang]/layout.tsx", "",
+        "## Acceptance criteria", "- /en/ pages exist", "",
+        "## Effort", "S",
+    ])
+    fields = idea_conversion_fields(summary)
+    assert fields["title"] == "Add a new language for the website"
+    assert fields["goal"] == "Add a new language for the website\n\nStudents abroad read English."
+    assert fields["context"] == "- src/app/[lang]/layout.tsx"
+    assert fields["done_criteria"].startswith("- /en/ pages exist") and "S" not in fields["context"]
+
+
+def test_a_sentence_starting_with_a_label_word_is_not_a_label():
+    fields = idea_conversion_fields("Title of the page is wrong; nothing else.")
+    assert fields["title"] == "" and fields["goal"] == "Title of the page is wrong; nothing else."
+
+
+def test_idea_prompt_gives_the_exact_report_format():
+    from datetime import UTC, datetime
+
+    from city.dispatcher.ideas import REPORT_FORMAT, idea_job
+
+    job = idea_job({"ideas_focus": "both"}, datetime(2026, 12, 20, tzinfo=UTC), [], [])
+    assert REPORT_FORMAT in job["goal"] and "Title: <one line" in job["goal"]
+    assert idea_conversion_fields(REPORT_FORMAT.split("\n", 1)[1])["title"].startswith("<one line")
