@@ -24,7 +24,7 @@ from city import fullstop
 from city.web import citymap
 from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
-from city.web.pages import admin, checked_form, fmt_ago, go, render
+from city.web.pages import admin, checked_form, fmt_ago, go, render, signed_in
 
 router = APIRouter()
 
@@ -99,7 +99,7 @@ async def city_full_stop(request: Request) -> Response:
 
 @router.get("/live", response_class=HTMLResponse)
 async def city_live(request: Request) -> Response:
-    session = await admin(request)
+    session = await signed_in(request)          # members see the live map too (it has no forms)
     return render(request, "partials/city_live.html", session, **await home_context(request))
 
 

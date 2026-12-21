@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city.adapters.common import strip_ansi
-from city.web.pages import admin, checked_form, go, render
+from city.web.pages import admin, checked_form, go, render, signed_in
 from city.workers.capabilities import recommendation
 from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
@@ -231,7 +231,11 @@ async def _rebuild_states(records, workers_rows: list[dict]) -> dict[str, dict]:
 
 @router.get("/workers", response_class=HTMLResponse)
 async def workers(request: Request) -> Response:
-    session = await admin(request)
+    session = await signed_in(request)
+    if getattr(session, "role", "admin") != "admin":            # members: names, states and wake-ups only
+        return render(request, "workers_member.html", session,
+                      workers=[w for w in await _records(request).workers_list()
+                               if w.get("adapter") != "drill" and w["status"] != "removed"])
     tab = request.query_params.get("tab")
     proposals = [p for p in load_proposals()
                  if not p["paid"] or request.app.state.settings.allow_paid_workers] if tab == "proposals" else []

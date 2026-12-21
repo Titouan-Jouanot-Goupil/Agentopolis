@@ -840,9 +840,15 @@ class Dispatcher:
         if any((w.get("config") or {}).get("only_during") == "audit" for w in workers):
             audit_open = (await self.records.state_get(audits.LAST_KEY) or {}).get("date") == now.date().isoformat()
         for index, w in enumerate(workers):
+            only_kinds = None
             if (w.get("config") or {}).get("only_during") == "audit" and not audit_open:
-                available_capabilities[index].clear()          # an audit-day worker outside its window
-                continue
+                # Outside its audit days it still answers members' chat questions, but only while no
+                # other worker could take one (all asleep, busy or off).
+                others = set().union(*(c for i, c in enumerate(available_capabilities) if i != index))
+                if "research" in others or "research" not in (w.get("capabilities") or []):
+                    available_capabilities[index].clear()      # an audit-day worker outside its window
+                    continue
+                only_kinds = ["chat"]
             if not await self.local_model_available(w):
                 available_capabilities[index].clear()
                 continue
@@ -875,7 +881,7 @@ class Dispatcher:
                 if not self.memory_ok():
                     log_deferred()
                     return
-                weaker_capabilities = set().union(*available_capabilities[:index]) if index else set()
+                weaker_capabilities = set().union(*available_capabilities[:index]) if index and not only_kinds else set()
                 save_for = set((w.get("config") or {}).get("save_for") or [])
                 caps = [c for c in w["capabilities"] if (only is None or c in only)
                         and (c in save_for or c not in weaker_capabilities)]
@@ -883,7 +889,8 @@ class Dispatcher:
                                 if (only is None or c in only) and c not in save_for and c in weaker_capabilities)
                 if not caps:
                     break
-                job = await self.records.job_claim(w["id"], caps)
+                job = await self.records.job_claim(w["id"], caps, kinds=only_kinds) if only_kinds else \
+                    await self.records.job_claim(w["id"], caps)
                 if not job:
                     break
                 log.info("job %s claimed by %s", job["id"], w["slug"])

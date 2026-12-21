@@ -4,27 +4,27 @@
 <div class="city-home">
 <div class="pagehead">
   <h1>City {{ help("city") }}</h1>
-  <div class="row tight">
+{% if role != "member" %}  <div class="row tight">
     {% if city_paused %}
     <form method="post" action="{{ base_path }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Resume the city</button></form>
     {% else %}
     <form method="post" action="{{ base_path }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" title="No job or preview build starts; running jobs finish">Pause the city</button></form>
     {% endif %}
-  </div>
+  </div>{% endif %}
 </div>
 {% for d in map_designs %}{% if d.slug != "classic" %}<link rel="stylesheet" href="{{ base_path }}/static/map-designs/{{ d.slug }}/design.css">{% endif %}{% endfor %}
 {% include "partials/city_live.html" %}
 
-{% if needs_you %}
+{% if role != "member" %}{% if needs_you %}
 <section class="panel needs-you" id="needs-you">
   <h2>Needs you</h2>
   <ul>
     {% for item in needs_you %}<li>{{ item.text }}</li>{% endfor %}
   </ul>
 </section>
-{% endif %}
+{% endif %}{% endif %}
 
-<h2>Projects</h2>
+{% if role != "member" %}<h2>Projects</h2>
 {% if projects %}
 <ul class="plain city-project-list">
   {% for p in projects %}
@@ -34,9 +34,9 @@
 </ul>
 {% else %}
 <p class="muted">No project yet. <a href="{{ base_path }}/projects">Clone a repository or start an empty one.</a></p>
-{% endif %}
+{% endif %}{% endif %}
 
-{% if full_stop %}
+{% if full_stop and role != "member" %}
 <section class="panel full-stop" id="full-stop">
   <h2>Full stop</h2>
   <p>Stops <strong>every</strong> city container until the wake time: jobs, previews, reviews, backups, scans, the planner terminal and this website. The city then uses no CPU or RAM. Running jobs come back by themselves when it starts again. The VM's own security updates go on.</p>

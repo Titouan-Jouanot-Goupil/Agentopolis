@@ -402,7 +402,8 @@ class Records:
         rows = await self._all("SELECT status, count(*) AS n FROM jobs GROUP BY status")
         return {r["status"]: r["n"] for r in rows}
 
-    async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES) -> dict | None:
+    async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES,
+                        kinds: list[str] | None = None) -> dict | None:
         """Claim the next ready job for this worker: highest priority, then oldest; its
         project active; its dependencies all accepted. SKIP LOCKED, so two claims at
         the same moment never get the same job. A job paused by a quota, a killed
@@ -414,6 +415,7 @@ class Records:
                 "  SELECT j.id, j.pause_reason AS was_paused FROM jobs j JOIN projects p ON p.id = j.project_id"
                 "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
                 "    AND j.capability = ANY(%(caps)s)"
+                "    AND (%(kinds)s::text[] IS NULL OR j.kind = ANY(%(kinds)s::text[]))"
                 "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
                 "                    LEFT JOIN jobs dj ON dj.id = d.id WHERE dj.status IS DISTINCT FROM 'accepted')"
                 "  ORDER BY j.priority DESC, j.id LIMIT 1"
@@ -423,7 +425,7 @@ class Records:
                 "   attempts = attempts + CASE WHEN pause_reason IS NULL THEN 1 ELSE 0 END,"
                 "   pause_reason = NULL, last_error = NULL, started_at = now(), finished_at = NULL, updated_at = now()"
                 " FROM next WHERE jobs.id = next.id RETURNING jobs.id, next.was_paused",
-                {"caps": capabilities, "w": worker_id, "lease": lease_minutes},
+                {"caps": capabilities, "w": worker_id, "lease": lease_minutes, "kinds": kinds},
             )
             row = await cur.fetchone()
             if not row:

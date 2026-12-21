@@ -8,14 +8,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city import audits, schedule
-from city.web.pages import admin, render
+from city.web.pages import render, signed_in
 
 router = APIRouter()
 
 
 @router.get("/schedule", response_class=HTMLResponse)
 async def schedule_page(request: Request) -> Response:
-    session = await admin(request)
+    session = await signed_in(request)          # members may read the schedule (no forms on it)
     records = request.app.state.records
     settings = request.app.state.settings
     now = datetime.now(UTC)

@@ -14,6 +14,7 @@ from .test_web import PW, csrf_from, login
 
 pytestmark = needs_pg
 ALLOWED = {"/chat", "/chat/live", "/logout", "/", "/login", "/health", "/health/city"}
+READ_ONLY = {"/", "/live", "/workers", "/schedule"}      # members may look at these, without any form
 
 
 def all_routes():
@@ -41,10 +42,10 @@ def member_session(c, name="bob"):
 
 def test_a_member_reaches_nothing_but_the_chat(city):  # noqa: F811
     csrf = member_session(city)
-    assert city.get("/city/", follow_redirects=False).headers["location"].endswith("/chat")
+    assert city.get("/city/", follow_redirects=False).status_code == 200       # the live map, read-only
     checked = 0
     for method, path in all_routes():
-        if path in ALLOWED:
+        if path in ALLOWED or (method == "GET" and path in READ_ONLY):
             continue
         if method == "GET":
             r = city.get("/city" + path, follow_redirects=False)
@@ -57,6 +58,12 @@ def test_a_member_reaches_nothing_but_the_chat(city):  # noqa: F811
     assert checked > 40
     page = city.get("/city/chat").text
     assert 'href="/city/projects"' not in page and 'href="/city/security"' not in page and "Chat" in page
+    for path in READ_ONLY:                        # read-only: the only form is Sign out
+        r = city.get("/city" + path)
+        assert r.status_code == 200, path
+        forms = re.findall(r'<form[^>]*action="([^"]*)"', r.text)
+        assert set(forms) <= {"/city/logout"}, (path, forms)
+        assert "hx-post" not in r.text and "/full-stop" not in r.text and "/pause" not in r.text, path
 
 
 def test_a_member_question_becomes_a_chat_job_and_its_answer_comes_back(city):  # noqa: F811
@@ -96,3 +103,13 @@ def test_admins_keep_every_page_and_can_chat(city):  # noqa: F811
     admin_session(city)
     assert city.get("/city/projects").status_code == 200
     assert city.get("/city/chat").status_code == 200
+
+
+def test_a_chat_only_claim_never_takes_real_work(city):  # noqa: F811
+    """The Claude worker outside its audit days claims with kinds=["chat"] only."""
+    from .test_phase4_pg import ready_project
+
+    pid = ready_project(city)
+    city.call(city.records.job_create, pid, "Real work", "Do it", done_criteria="done", capability="research")
+    workers = city.call(city.records.workers_list)
+    assert city.call(city.records.job_claim, workers[0]["id"], ["research"], kinds=["chat"]) is None
