@@ -427,6 +427,12 @@ async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
         page_findings(run, await records.state_get("page_check"), datetime.now(UTC))
     except Exception as exc:                     # noqa: BLE001 - the other checks still run
         run.log(f"page check state unreadable: {exc}")
+    try:                                         # the weekly attack on the chat (prompt injection)
+        from city.tester import chat_drill
+        for f in await chat_drill.check(records, settings):
+            run.find(f["key"], f["severity"], f["title"], f["detail"])
+    except Exception as exc:                     # noqa: BLE001
+        run.log(f"chat drill failed: {exc}")
     try:                                         # For admins items whose GitHub issues/PRs are closed
         from city.tester import admin_items
         done = await admin_items.check(records, settings)

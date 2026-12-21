@@ -1151,6 +1151,11 @@ class Records:
                               " VALUES (%s, %s, %s, %s, %s) RETURNING id", (admin_id, author, body, job_id, worker))
         return row["id"]
 
+    async def chat_answer(self, job_id: int) -> dict | None:
+        """The answer message of a chat job (from a worker or the city), or None."""
+        return await self._one("SELECT * FROM chat_messages WHERE job_id = %s AND author <> 'you' ORDER BY id LIMIT 1",
+                               (job_id,))
+
     async def chat_set_job(self, message_id: int, job_id: int) -> None:
         await self._exec("UPDATE chat_messages SET job_id = %s WHERE id = %s", (job_id, message_id))
 

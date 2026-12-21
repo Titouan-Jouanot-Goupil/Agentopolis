@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from city import chat
+from city import chat, chatguard
 from city.web.pages import checked_form, go, render, signed_in
 
 router = APIRouter()
@@ -54,4 +54,5 @@ async def chat_ask(request: Request) -> Response:
     job_id = await records.job_create(project_id, fields["title"], fields["goal"], fields["context"],
                                       fields["done_criteria"], capability="research", priority=20, kind="chat")
     await records.chat_set_job(message_id, job_id)
+    await records.job_pre_review_set(job_id, {"canary": chatguard.new_canary()})   # planted in its container
     return go(request, "/chat#latest")

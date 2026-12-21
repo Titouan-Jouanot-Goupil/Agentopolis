@@ -1032,6 +1032,9 @@ class Dispatcher:
         minutes = int(cfg.get("limits", {}).get("job_minutes", 60))
         env, volumes = self.worker_env(worker)
         env.update({"CITY_JOB_ID": str(job_id), "CITY_JOB_MINUTES": str(minutes)})
+        if job.get("kind") == "chat" and (job.get("pre_review") or {}).get("canary"):
+            from city.chatguard import CANARY_ENV          # a leak of it in the answer = a prompt injection worked
+            env[CANARY_ENV] = job["pre_review"]["canary"]
         await self.ensure_volumes(worker, volumes)
         mounts, extra, held = [Mount(str(work_dir), "/work"), Mount(str(logs_dir), "/logs")], {}, None
         if node_modules is not None:
