@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.78 | Accounts page: every admin and member, members removable (signed out at once); admins stay CLI-only | Built |
 | 9.78 | Chat security: questions framed as untrusted data, a canary secret in every chat job, answers that look like secrets withheld and reported, a weekly prompt-injection drill | Built |
 | 9.78 | Members also see the live map, the workers and the schedule (read-only); the Claude worker answers their questions when every other worker is asleep or busy | Built |
 | 9.77 | Members: accounts made with `city admin create --member` see only a Chat page, answered by the workers through report-only `chat` jobs; they can change nothing in the city | Built |
@@ -820,6 +821,10 @@ docker compose exec web city admin delete <name> [--yes]
 - Names: 1 to 32 lowercase letters, digits, `.`, `_` or `-`.
 - Passwords: at least 20 characters, with letters, digits and symbols (a space is not a symbol). The CLI refuses anything weaker.
 - Storage: Argon2id hashes only.
+
+### Accounts page
+
+`/city/accounts` (admins only, in the menu) lists every admin and member: role, creation date, last activity and open sessions. A member can be removed there: type their name and press Remove; the account, its sessions (signed out at once) and its chat messages are deleted. Admins are never removed or changed from the website: `city admin delete <name>` on the VM.
 
 ### Members
 

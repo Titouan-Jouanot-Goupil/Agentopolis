@@ -107,7 +107,7 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import admin_notes, api, chat as chat_routes, city, guest, health, jobs, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(guest.router)
     inner.include_router(health.router)
@@ -125,6 +125,7 @@ def create_app(
         inner.include_router(security.router)
         inner.include_router(api.router)
         inner.include_router(chat_routes.router)
+        inner.include_router(accounts.router)
         inner.include_router(city.router)
 
     @inner.exception_handler(pages.LoginRequired)

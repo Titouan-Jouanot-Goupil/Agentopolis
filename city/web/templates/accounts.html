@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Accounts · Agentopolis{% endblock %}
+{% block content %}
+<section class="panel accounts">
+  <h1>Accounts</h1>
+  {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <p class="muted small">Admins see everything and change the city; members only chat and look at the map, the workers and the schedule. Removing a member signs them out at once and deletes their messages. Admins are created and removed only from the VM:</p>
+  <div class="command"><pre><code>docker compose exec web city admin create &lt;name&gt; --member --generate
+docker compose exec web city admin delete &lt;name&gt;</code></pre></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Name</th><th>Role</th><th>Created</th><th>Last active</th><th>Sessions</th><th></th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr><td>{{ a.name }}{% if a.name == admin %} <span class="muted small">(you)</span>{% endif %}</td>
+          <td><span class="badge {{ a.role }}">{{ a.role }}</span></td>
+          <td>{{ a.created_at|dt }}</td><td>{{ a.last_seen|dt if a.last_seen else "never" }}</td><td>{{ a.sessions }}</td>
+          <td>{% if a.role == "member" %}
+            <form method="post" action="{{ base_path }}/accounts/remove-member" class="row tight">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ a.name }}">
+              <input type="text" name="confirm" placeholder="type {{ a.name }}" aria-label="Type {{ a.name }} to confirm" autocomplete="off" required>
+              <button type="submit" class="dangerous">Remove</button>
+            </form>{% else %}<span class="muted small">CLI only</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

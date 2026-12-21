@@ -113,3 +113,32 @@ def test_a_chat_only_claim_never_takes_real_work(city):  # noqa: F811
     city.call(city.records.job_create, pid, "Real work", "Do it", done_criteria="done", capability="research")
     workers = city.call(city.records.workers_list)
     assert city.call(city.records.job_claim, workers[0]["id"], ["research"], kinds=["chat"]) is None
+
+
+def test_admins_see_every_account_and_remove_members_only(city):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from .test_phase4_pg import admin_session
+
+    city.call(city.store.admin_create, "bob", hash_password(PW), datetime.now(UTC), "member")
+    member = TestClient(city.app, base_url="https://testserver", follow_redirects=False)   # bob's own browser
+    assert login(member, "bob").status_code == 303
+    assert member.get("/city/chat").status_code == 200
+    assert member.get("/city/accounts", follow_redirects=False).headers["location"].endswith("/chat")
+
+    csrf = admin_session(city)
+    page = city.get("/city/accounts").text
+    assert "bob" in page and "member" in page and "CLI only" in page
+    admin_name = city.call(city.store.admin_list)[0].name
+    # An admin can never be removed from the website, even with the right confirmation.
+    r = city.post("/city/accounts/remove-member", data={"csrf": csrf, "name": admin_name, "confirm": admin_name},
+                  follow_redirects=False)
+    assert "CLI" in r.headers["location"] and city.call(city.store.admin_get, admin_name)
+    # A member needs the typed confirmation; then the account and its session are gone at once.
+    r = city.post("/city/accounts/remove-member", data={"csrf": csrf, "name": "bob", "confirm": "nope"},
+                  follow_redirects=False)
+    assert "confirm" in r.headers["location"] and city.call(city.store.admin_get, "bob")
+    r = city.post("/city/accounts/remove-member", data={"csrf": csrf, "name": "bob", "confirm": "bob"},
+                  follow_redirects=False)
+    assert "removed" in r.headers["location"] and city.call(city.store.admin_get, "bob") is None
+    assert member.get("/city/chat", follow_redirects=False).status_code == 303      # signed out

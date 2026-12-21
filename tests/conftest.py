@@ -54,6 +54,14 @@ class MemoryStore:
             self.sessions = {k: v for k, v in self.sessions.items() if v["admin_id"] != a.id}
         return a is not None
 
+    async def account_activity(self):
+        out = {}
+        for s in self.sessions.values():
+            a = out.setdefault(s["admin_id"], {"sessions": 0, "last_seen": s["last_seen"]})
+            a["sessions"] += 1
+            a["last_seen"] = max(a["last_seen"], s["last_seen"])
+        return out
+
     async def session_create(self, token_hash, admin_id, csrf, now):
         self.sessions[token_hash] = dict(admin_id=admin_id, csrf=csrf, created_at=now, last_seen=now)
 

@@ -121,6 +121,13 @@ class PgStore:
             cur = await conn.execute("DELETE FROM admins WHERE name = %s", (name,))
             return cur.rowcount == 1
 
+    async def account_activity(self) -> dict[int, dict]:
+        """{admin id: {"sessions": open sessions, "last_seen": newest activity}} for the Accounts page."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT admin_id, count(*) AS sessions, max(last_seen) AS last_seen"
+                                     " FROM sessions GROUP BY admin_id")
+            return {r["admin_id"]: {"sessions": r["sessions"], "last_seen": r["last_seen"]} for r in await cur.fetchall()}
+
     # sessions
 
     async def session_create(self, token_hash: bytes, admin_id: int, csrf: str, now: datetime) -> None:
