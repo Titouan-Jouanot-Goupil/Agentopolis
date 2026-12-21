@@ -273,6 +273,21 @@ def clean_report(raw: bytes | None) -> dict | None:
 
 # ---------- the dispatcher ----------
 
+
+def publish_candidate(live: dict | None, self_deploy: dict | None) -> tuple[str | None, str | None]:
+    """(commit, since when it runs) for self-publish: the newest of the last patch run that rolled
+    out city-app (state live_commit, any trigger) and the last good self-deploy."""
+    options = []
+    if live and live.get("commit") and live.get("at"):
+        options.append((str(live["at"]), live["commit"]))
+    if self_deploy and self_deploy.get("deployed") and self_deploy.get("at") and \
+            self_deploy.get("result") in ("ok", "nothing"):
+        options.append((str(self_deploy["at"]), self_deploy["deployed"]))
+    if not options:
+        return None, None
+    at, commit = max(options)
+    return commit, at
+
 class Dispatcher:
     def __init__(self, settings: Settings, records: Records, docker: Docker, dsn: str | None = None):
         self.base_settings = settings
@@ -1268,10 +1283,10 @@ class Dispatcher:
         if not s.city_self_project or time.monotonic() - self._publish_checked < 600:
             return
         self._publish_checked = time.monotonic()
-        deployed = await self.records.state_get("self_deploy") or {}
         published = await self.records.state_get("self_publish") or {}
-        commit, at = deployed.get("deployed"), deployed.get("at")
-        if not commit or commit == published.get("commit") or deployed.get("result") not in ("ok", "nothing"):
+        commit, at = publish_candidate(await self.records.state_get("live_commit"),
+                                       await self.records.state_get("self_deploy"))
+        if not commit or commit == published.get("commit"):
             return
         try:
             since = datetime.fromisoformat(str(at))
@@ -1281,8 +1296,9 @@ class Dispatcher:
         if now - since < timedelta(hours=s.city_publish_after_hours):
             return
         if await self.records.patch_failures_since(since):
-            if published.get("blocked") != commit:
-                await self.records.state_set("self_publish", {**published, "blocked": commit,
+            if published.get("blocked") != commit:     # a newer good rollout clears this
+                await self.records.state_set("self_publish", {**{k: v for k, v in published.items() if k != "error"},
+                                                              "blocked": commit,
                                                               "why": "a patch run failed or rolled back since the deploy"})
             return
         project = await self.records.project_by_name(s.city_self_project)

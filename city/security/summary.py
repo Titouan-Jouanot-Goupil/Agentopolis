@@ -64,7 +64,8 @@ def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self
     else:
         problems.append("No good backup in the last 24 hours.")
     done = [t for t in tests if (_when(t.get("started_at")) or since) >= since and t.get("finished_at")]
-    failed = sorted({t.get("kind") for t in done if t.get("result") == "failed"})
+    failed = sorted({t.get("kind") for t in done if t.get("result") == "failed"
+                     and not (t.get("summary") or {}).get("interrupted")})
     counted = {t.get("kind") for t in done}
     if failed:
         problems.append("Failed tests: " + ", ".join(failed) + ".")

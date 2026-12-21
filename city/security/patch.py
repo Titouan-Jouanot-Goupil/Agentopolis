@@ -50,6 +50,8 @@ PREVIOUS_MAX_AGE_DAYS = 0       # :previous worker images with a newer :latest a
 DISK_LOW_KEY = "patch_disk_low"  # state key set when a run was refused for low disk space
 
 
+LIVE_KEY = "live_commit"         # the commit of the last patch run that rolled out city-app
+
 class PatchError(Exception):
     pass
 
@@ -162,6 +164,13 @@ class PatchRun:
                     await self._stop_periodic_flush()
                 finally:
                     await self.flush(result)
+        if result == "ok" and getattr(self, "sha", None) and any(
+                i.get("image") == "city-app" and i.get("result") == "rolled_out" for i in self.items):
+            try:                                 # what self-publish offers once it has run without problems
+                await self.records.state_set(LIVE_KEY, {"commit": self.sha, "at": datetime.now(UTC).isoformat(),
+                                                        "run": self.run_id})
+            except Exception:                    # noqa: BLE001 - never fails the run
+                pass
         if self._self_update and result == "ok":
             # last of all: the helper stops this container a few seconds later
             await self.self_update(*self._self_update, result)
@@ -169,6 +178,7 @@ class PatchRun:
 
     async def _run(self) -> str:
         clone, sha = await clean_clone(log=self.log)
+        self.sha = sha
         self.log(f"building from a clean clone of the repo at {sha[:10]}")
         compose = Compose(clone)
         catalog = cat.catalog(await compose.config())

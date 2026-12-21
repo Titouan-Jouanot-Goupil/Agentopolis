@@ -116,3 +116,19 @@ def test_for_admins_items_with_closed_github_refs_are_hidden():
     shown, hidden = hide_done(blocks(SECTION), state["done"])
     titles = [b["parts"][0]["text"] for b in shown if b["type"] == "title"]
     assert hidden == 1 and titles == ["Merge PR #81", "Install the timer"]
+
+
+def test_publish_takes_the_newest_live_commit():
+    from city.dispatcher.service import publish_candidate
+
+    live = {"commit": "b" * 40, "at": "2026-12-20T22:06:00+00:00", "run": 98}
+    deploy = {"deployed": "a" * 40, "at": "2026-12-19T04:32:00+00:00", "result": "ok"}
+    assert publish_candidate(live, deploy) == ("b" * 40, "2026-12-20T22:06:00+00:00")
+    assert publish_candidate(None, deploy) == ("a" * 40, "2026-12-19T04:32:00+00:00")
+    assert publish_candidate(None, {**deploy, "result": "failed"}) == (None, None)
+
+
+def test_morning_summary_ignores_interrupted_runs():
+    run = {"kind": "drill:kill-job", "result": "failed", "summary": {"interrupted": True},
+           "started_at": NOW - timedelta(hours=10), "finished_at": NOW - timedelta(hours=10)}
+    assert not any("Failed tests" in p for p in build(tests=[run])["problems"])

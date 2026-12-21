@@ -1498,6 +1498,7 @@ class Records:
     async def tests_interrupted(self) -> int:
         return await self._exec(
             "UPDATE test_runs SET finished_at = now(), result = 'failed',"
+            " summary = coalesce(summary, '{}'::jsonb) || jsonb_build_object('interrupted', true),"
             " log = log || E'\\ninterrupted by a restart of the tester'"
             " WHERE finished_at IS NULL")
 
