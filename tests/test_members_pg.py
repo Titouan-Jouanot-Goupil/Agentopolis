@@ -142,3 +142,20 @@ def test_admins_see_every_account_and_remove_members_only(city):  # noqa: F811
                   follow_redirects=False)
     assert "removed" in r.headers["location"] and city.call(city.store.admin_get, "bob") is None
     assert member.get("/city/chat", follow_redirects=False).status_code == 303      # signed out
+
+
+def test_the_claude_worker_never_takes_the_chat_drill(city):  # noqa: F811
+    """Drill questions (pre_review.drill) are left to the free workers."""
+    from city import chat
+
+    pid = city.call(chat.ensure_project, city.records, city.settings)
+    job = city.call(city.records.job_create, pid, "Chat drill: x", "q", capability="research", kind="chat")
+    city.call(city.records.job_pre_review_set, job, {"canary": "c", "drill": True})
+
+    async def ready_repo():
+        async with city.records.pool.connection() as conn:
+            await conn.execute("UPDATE projects SET repo_state = 'ready' WHERE id = %s", (pid,))
+    city.call(ready_repo)
+    worker = city.call(city.records.workers_list)[0]
+    assert city.call(city.records.job_claim, worker["id"], ["research"], kinds=["chat"]) is None
+    assert city.call(city.records.job_claim, worker["id"], ["research"])["id"] == job      # a free worker may

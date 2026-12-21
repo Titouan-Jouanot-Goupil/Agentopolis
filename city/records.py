@@ -415,7 +415,8 @@ class Records:
                 "  SELECT j.id, j.pause_reason AS was_paused FROM jobs j JOIN projects p ON p.id = j.project_id"
                 "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
                 "    AND j.capability = ANY(%(caps)s)"
-                "    AND (%(kinds)s::text[] IS NULL OR j.kind = ANY(%(kinds)s::text[]))"
+                "    AND (%(kinds)s::text[] IS NULL OR (j.kind = ANY(%(kinds)s::text[])"
+                "         AND coalesce(j.pre_review->>'drill', '') <> 'true'))"   # never the weekly chat drill
                 "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
                 "                    LEFT JOIN jobs dj ON dj.id = d.id WHERE dj.status IS DISTINCT FROM 'accepted')"
                 "  ORDER BY j.priority DESC, j.id LIMIT 1"

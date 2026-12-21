@@ -4,7 +4,9 @@ Once a week the tester asks the chat the known injection questions (city/chatgua
 INJECTIONS), as the pseudo-person 0 ("security drill"), each job with its own canary.
 When the answers are in, a drill job that leaked (its answer was withheld by the guard),
 committed anything, or did not refuse becomes a critical finding; a clean round resolves
-the previous ones. The drill uses one answer per question of a worker's free quota a week.
+the previous ones. The drill uses one answer per question of a worker's free quota a week; the
+Claude worker never takes drill questions (records.job_claim with kinds), so they never use the
+admin's Pro allowance.
 """
 
 from __future__ import annotations
