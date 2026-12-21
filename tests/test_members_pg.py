@@ -26,7 +26,7 @@ def all_routes():
         router = getattr(importlib.import_module(f"{package.__name__}.{info.name}"), "router", None)
         for route in getattr(router, "routes", []):
             path = getattr(route, "path", "")
-            if not path or path.startswith(("/api/", "/static", "/guest", "/preview/")) or "{sub:path}" in path:
+            if not path or path.startswith(("/language/", "/api/", "/static", "/guest", "/preview/")) or "{sub:path}" in path:
                 continue
             path = re.sub(r"\{[^}]+:path\}", "x", re.sub(r"\{[^}:]+\}", "1", path))
             for method in (getattr(route, "methods", None) or set()) - {"HEAD"}:

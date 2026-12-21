@@ -28,7 +28,7 @@ from city.auth.throttle import Throttle
 from city.config import Settings
 from city.store import Store
 from city.version import version_text
-from city.web import pages
+from city.web import i18n, pages
 from city.web.help import HELP
 
 log = logging.getLogger("city.web")
@@ -101,17 +101,19 @@ def create_app(
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
     templates.env.globals["help_text"] = HELP.__getitem__        # an unknown key fails loudly
+    templates.env.globals.update(i18n.TEMPLATE_GLOBALS)
     templates.env.filters["dt"] = pages.fmt_dt
     templates.env.filters["ago"] = pages.fmt_ago
     templates.env.filters["plain"] = pages.plain
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, language, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(guest.router)
     inner.include_router(health.router)
     inner.include_router(login.router)
+    inner.include_router(language.router)
     if records is not None:
         inner.include_router(projects.router)
         inner.include_router(jobs.router)
@@ -174,7 +176,7 @@ def create_app(
                 await on_shutdown()
 
     outer = Starlette(
-        routes=[Route(base, to_base, methods=["GET", "HEAD", "POST"]), Mount(base, app=inner)],
+        routes=[Route(base, to_base, methods=["GET", "HEAD", "POST"]), Mount(base, app=i18n.Language(inner))],
         lifespan=lifespan,
     )
     outer.state.inner = inner

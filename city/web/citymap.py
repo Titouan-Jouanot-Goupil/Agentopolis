@@ -10,6 +10,7 @@ import time
 from datetime import UTC, datetime
 
 from city.dispatcher.live import service_state, worker_color
+from city.web.i18n import tr
 
 STALE_SECONDS = 6.0          # three missed 2-second samples: the dispatcher is not reporting
 MOVED_SECONDS = 10.0         # "transmitting": data moved in the last 10 seconds
@@ -68,7 +69,7 @@ def service_view(name: str, s: dict, now: float, stale: bool, patching: bool = F
     elif state == "missing":
         word = "missing: its container is gone"
     elif state == "exited":
-        word = "killed: out of memory" if s.get("oom") else f"stopped (exit code {s.get('exit_code')})"
+        word = "killed: out of memory" if s.get("oom") else tr("stopped (exit code {code})", code=s.get("exit_code"))
     else:
         word = str(state or "unknown")
     if stale and name != "dispatcher":
@@ -102,10 +103,10 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
     elif status == "idle":
         word = "idle: waiting for a job"
         if waiting:
-            color, word = "amber", f"waiting: {waiting}"
+            color, word = "amber", tr("waiting: {why}", why=waiting)
     elif status == "sleeping":
         until = w.get("available_at")
-        word = f"sleeping until {until.astimezone(UTC):%H:%M} UTC (quota)" if until else "sleeping (quota)"
+        word = tr("sleeping until {time} UTC (quota)", time=f"{until.astimezone(UTC):%H:%M}") if until else "sleeping (quota)"
     elif status == "locked":
         word = "Paid: locked"
     else:

@@ -1,3 +1,4 @@
+import html
 import json
 from pathlib import Path
 
@@ -27,9 +28,10 @@ def test_login_links_manifest(client):
     assert '<link rel="manifest" href="/city/static/manifest.webmanifest">' in response.text
     assert '<button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>' in response.text
     assert 'id="install-steps" class="help-pop" popover role="dialog"' in response.text
-    assert "tap the Share button, then tap 'Add to Home Screen'" in response.text
-    assert "Open the menu (three dots), then choose 'Install' or 'Add to Home screen'." in response.text
-    assert "Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'." in response.text
+    text = html.unescape(response.text)       # the texts are escaped by the templates
+    assert "tap the Share button, then tap 'Add to Home Screen'" in text
+    assert "Open the menu (three dots), then choose 'Install' or 'Add to Home screen'." in text
+    assert "Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'." in text
     assert "Select the install icon in the address bar." in response.text
 
 

@@ -12,6 +12,7 @@ from city.auth.csrf import FORM_FIELD, PRE_COOKIE_NAME, session_token_valid
 from city.auth.sessions import COOKIE_NAME
 from city.store import Session
 from city.web.pages import render
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -81,7 +82,7 @@ async def login_post(request: Request) -> Response:
         await state.throttle.record(name, ip, "locked", now)
         minutes = state.settings.login_lock_minutes
         return _login_page(
-            request, error=f"Too many failed attempts. Try again in {minutes} minutes.", name=name, status=429
+            request, error=tr("Too many failed attempts. Try again in {n} minutes.", n=minutes), name=name, status=429
         )
 
     admin = await state.store.admin_get(name) if name else None

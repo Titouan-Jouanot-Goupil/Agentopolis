@@ -8,8 +8,7 @@
     document.documentElement.classList.toggle("animations-off", off || reduced.matches);
     document.querySelectorAll("[data-motion-toggle]").forEach(button => {
       button.setAttribute("aria-pressed", String(off));
-      button.textContent = off ? "Animations on" : "Animations off";
-      button.title = off ? "Turn city map animations on" : "Turn city map animations off";
+      button.textContent = off ? button.dataset.labelOn : button.dataset.labelOff;
     });
   };
   const projectCounts = new Map();

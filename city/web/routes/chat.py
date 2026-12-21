@@ -6,10 +6,13 @@ change the city: the only writes are the person's own messages and their chat jo
 
 from __future__ import annotations
 
+from urllib.parse import quote_plus
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city import chat, chatguard
+from city.web.i18n import tr
 from city.web.pages import checked_form, go, render, signed_in
 
 router = APIRouter()
@@ -42,11 +45,11 @@ async def chat_ask(request: Request) -> Response:
     records, settings = request.app.state.records, request.app.state.settings
     text = str(form.get("message", "")).strip()
     if not text:
-        return go(request, "/chat?error=Write+a+question+first.")
+        return go(request, "/chat?error=" + quote_plus(tr("Write a question first.")))
     if len(text) > chat.MAX_LEN:
-        return go(request, f"/chat?error=At+most+{chat.MAX_LEN}+characters.")
+        return go(request, "/chat?error=" + quote_plus(tr("At most {n} characters.", n=chat.MAX_LEN)))
     if await records.chat_open_count(session.admin_id) >= chat.MAX_OPEN:
-        return go(request, f"/chat?error=Wait+for+an+answer:+at+most+{chat.MAX_OPEN}+questions+at+once.")
+        return go(request, "/chat?error=" + quote_plus(tr("Wait for an answer: at most {n} questions at once.", n=chat.MAX_OPEN)))
     history = await records.chat_list(session.admin_id, chat.HISTORY)
     project_id = await chat.ensure_project(records, settings)
     message_id = await records.chat_add(session.admin_id, "you", text)

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city.web import citymap
-from city.web.pages import admin, checked_form, go, render
+from city.web.pages import admin, checked_form, go, local_next, render
 from city.web.routes.city import preview_url
 
 router = APIRouter()
@@ -162,18 +162,6 @@ async def turn_into_job_form(request: Request, job_id: int) -> Response:
     return render(request, "idea_to_job.html", session, job=job, fields=idea_conversion_fields(summary))
 
 
-def _local_next(request: Request, value: object) -> str | None:
-    """A `next` form value as a path under the base path (without it), or None if it is not one."""
-    if not isinstance(value, str) or not value:
-        return None
-    base = request.app.state.settings.base_path
-    if not value.startswith(base + "/") or value.startswith(base + "//"):
-        return None
-    if "\\" in value or any(ord(c) < 32 for c in value) or "://" in value:
-        return None
-    return value[len(base):]
-
-
 @router.post("/jobs/{job_id}/{action}")
 async def job_action(request: Request, job_id: int, action: str) -> Response:
     session = await admin(request)
@@ -223,7 +211,7 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
             return Response("Idea is no longer in review", status_code=400)
     else:
         return Response("Not found", status_code=404)
-    back = _local_next(request, form.get("next"))
+    back = local_next(request, form.get("next"))
     return go(request, back or f"/jobs/{job_id}")
 
 

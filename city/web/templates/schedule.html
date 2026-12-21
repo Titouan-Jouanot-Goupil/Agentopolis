@@ -1,28 +1,28 @@
 {% extends "base.html" %}
-{% block title %}Schedule · Agentopolis{% endblock %}
+{% block title %}{{ _("Schedule") }} · Agentopolis{% endblock %}
 {% block content %}
 <div class="pagehead">
-  <h1>Schedule</h1>
+  <h1>{{ _("Schedule") }}</h1>
   <div class="row tight">
-    <a class="button{% if days != 1 %} secondary{% endif %}" href="{{ base_path }}/schedule?range=day">Today</a>
-    <a class="button{% if days == 1 %} secondary{% endif %}" href="{{ base_path }}/schedule">This week</a>
+    <a class="button{% if days != 1 %} secondary{% endif %}" href="{{ base_path }}/schedule?range=day">{{ _("Today") }}</a>
+    <a class="button{% if days == 1 %} secondary{% endif %}" href="{{ base_path }}/schedule">{{ _("This week") }}</a>
   </div>
 </div>
-<p class="muted small">What the city will do by itself{% if days == 1 %} until midnight UTC{% else %} over the next 7 days{% endif %}. Times are UTC (now: {{ now.strftime("%H:%M") }} UTC).</p>
+<p class="muted small">{% if days == 1 %}{{ _("What the city will do by itself until midnight UTC.") }}{% else %}{{ _("What the city will do by itself over the next 7 days.") }}{% endif %} {{ _("Times are UTC (now: {time} UTC).", time=now.strftime("%H:%M")) }}</p>
 {% for day, items in by_day.items() %}
 <section class="panel schedule-day">
   <h2>{{ day }}</h2>
   <ul class="plain schedule-list">
     {% for e in items %}
-    <li class="schedule-item"><span class="schedule-time">{{ e.at.strftime("%H:%M") }}</span> <span class="badge {{ e.kind }}">{{ e.kind }}</span> <strong>{{ e.title }}</strong>{% if e.detail %}<br><span class="muted small">{{ e.detail }}</span>{% endif %}</li>
+    <li class="schedule-item"><span class="schedule-time">{{ e.at.strftime("%H:%M") }}</span> <span class="badge {{ e.kind }}">{{ _(e.kind) }}</span> <strong>{{ e.title }}</strong>{% if e.detail %}<br><span class="muted small">{{ e.detail }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>
 {% else %}
-<p class="muted">Nothing planned in this period.</p>
+<p class="muted">{{ _("Nothing planned in this period.") }}</p>
 {% endfor %}
 <section class="panel">
-  <h2>On conditions, all the time</h2>
+  <h2>{{ _("On conditions, all the time") }}</h2>
   <ul>{% for line in recurring %}<li class="small">{{ line }}</li>{% endfor %}</ul>
 </section>
 {% endblock %}

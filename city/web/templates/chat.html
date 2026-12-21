@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Chat · Agentopolis{% endblock %}
+{% block title %}{{ _("Chat") }} · Agentopolis{% endblock %}
 {% block content %}
 <section class="panel chat">
-  <h1>Chat</h1>
-  <p class="muted small">Ask anything: a free worker answers, usually within minutes, sometimes later when every worker is asleep. Nothing you write here can change the city.</p>
+  <h1>{{ _("Chat") }}</h1>
+  <p class="muted small">{{ _("Ask anything: a free worker answers, usually within minutes, sometimes later when every worker is asleep. Nothing you write here can change the city.") }}</p>
   <div id="chat-messages" hx-get="{{ base_path }}/chat/live" hx-trigger="every 10s" hx-swap="innerHTML">
     {% include "partials/chat_messages.html" %}
   </div>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="{{ base_path }}/chat" class="stack chat-form" id="latest">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="chat-message">Your question</label>
+    <label for="chat-message">{{ _("Your question") }}</label>
     <textarea id="chat-message" name="message" rows="4" maxlength="{{ max_len }}" required></textarea>
-    <button type="submit"{% if open >= max_open %} disabled title="Wait for an answer first"{% endif %}>Send</button>
-    {% if open %}<p class="muted small">{{ open }} question{{ "s" if open != 1 }} waiting for an answer (at most {{ max_open }}).</p>{% endif %}
+    <button type="submit"{% if open >= max_open %} disabled title="{{ _("Wait for an answer first") }}"{% endif %}>{{ _("Send") }}</button>
+    {% if open %}<p class="muted small">{{ _("Questions waiting for an answer: {n} (at most {max}).", n=open, max=max_open) }}</p>{% endif %}
   </form>
 </section>
 {% endblock %}

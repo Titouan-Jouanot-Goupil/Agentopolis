@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from city.adapters.common import strip_ansi
 from city.auth.csrf import FORM_FIELD, HEADER, session_token_valid
 from city.store import Session
+from city.web.i18n import tr
 
 
 class MembersOnlyChat(Exception):
@@ -63,6 +64,18 @@ def render(request: Request, template: str, session: Session, status: int = 200,
     return resp
 
 
+def local_next(request: Request, value: object) -> str | None:
+    """A `next` form value as a path under the base path (without it), or None if it is not one."""
+    if not isinstance(value, str) or not value:
+        return None
+    base = request.app.state.settings.base_path
+    if not value.startswith(base + "/") or value.startswith(base + "//"):
+        return None
+    if "\\" in value or any(ord(c) < 32 for c in value) or "://" in value:
+        return None
+    return value[len(base):]
+
+
 def go(request: Request, path: str) -> Response:
     """Redirect after a form; for htmx requests, ask htmx to navigate."""
     url = request.app.state.settings.base_path + path
@@ -98,11 +111,11 @@ def fmt_ago(value: datetime | None) -> str:
     s = int((datetime.now(UTC) - value).total_seconds())
     if s < 0:
         s = -s
-        return f"in {s // 60} min" if s >= 60 else f"in {s} s"
+        return tr("in {n} min", n=s // 60) if s >= 60 else tr("in {n} s", n=s)
     if s < 60:
-        return f"{s} s ago"
+        return tr("{n} s ago", n=s)
     if s < 3600:
-        return f"{s // 60} min ago"
+        return tr("{n} min ago", n=s // 60)
     if s < 86400:
-        return f"{s // 3600} h ago"
-    return f"{s // 86400} d ago"
+        return tr("{n} h ago", n=s // 3600)
+    return tr("{n} d ago", n=s // 86400)

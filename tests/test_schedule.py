@@ -45,7 +45,7 @@ def test_today_only_and_audit_already_ran():
 
 def test_page_is_in_the_menu():
     base = (Path(__file__).resolve().parents[1] / "city/web/templates/base.html").read_text()
-    assert '("/schedule", "Schedule")' in base
+    assert '("/schedule", _("Schedule"))' in base
 
 
 def test_security_page_has_the_clear_button_and_phone_count():
@@ -58,5 +58,5 @@ def test_security_page_has_the_clear_button_and_phone_count():
 def test_ideas_for_you_tab_and_tile():
     root = Path(__file__).resolve().parents[1]
     assert "/jobs?status=ideas" in (root / "city/web/templates/jobs.html").read_text()
-    assert '("ideas", "Ideas for you")' in (root / "city/web/templates/partials/city_live.html").read_text()
+    assert '("ideas", _("Ideas for you"))' in (root / "city/web/templates/partials/city_live.html").read_text()
     assert "kind = 'idea' AND j.status = 'in_review'" in (root / "city/records.py").read_text()

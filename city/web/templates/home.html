@@ -3,7 +3,7 @@
 {% from "partials/help.html" import help %}
 <div class="city-home">
 <div class="pagehead">
-  <h1>City {{ help("city") }}</h1>
+  <h1>{{ _("City") }} {{ help("city") }}</h1>
 {% if role != "member" %}  <div class="row tight">
     {% if city_paused %}
     <form method="post" action="{{ base_path }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Resume the city</button></form>

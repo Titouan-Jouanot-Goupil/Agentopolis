@@ -154,6 +154,8 @@ img, svg, iframe, canvas, video { max-width: 100%; }
 .nav-toggle, .nav-toggle-label { display: none; }
 .install-app-mobile { display: none; }
 .signout { display: flex; min-width: 0; flex: 0 0 auto; align-items: center; gap: var(--space-2); margin: 0; }
+.languages { display: inline-flex; flex-wrap: wrap; flex: 0 0 auto; gap: var(--space-2); }
+.language { display: inline-flex; min-height: 44px; align-items: center; padding: 0 var(--space-2); white-space: nowrap; }
 .signout .who { white-space: nowrap; }
 .signout button.link { margin: 0; }
 .top .nav-toggle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -695,7 +697,7 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 
 /* Schedule page */
 .schedule-list { margin: 0; }
-.schedule-item { padding: .45rem 0; border-bottom: 1px solid var(--line, #ddd); }
+.schedule-item { padding: .45rem 0; border-bottom: 1px solid var(--color-border); }
 .schedule-item:last-child { border-bottom: none; }
 .schedule-time { display: inline-block; min-width: 3.2rem; font-variant-numeric: tabular-nums; font-weight: 700; }
 
@@ -710,8 +712,8 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 
 /* Chat (members and admins) */
 .chat-list { display: flex; flex-direction: column; gap: .75rem; margin: 1rem 0; padding: 0; }
-.chat-msg { max-width: 46rem; padding: .6rem .8rem; border-radius: var(--radius, .5rem); border: 1px solid var(--color-border, #d0d7de); }
-.chat-msg.you { align-self: flex-end; background: var(--color-surface-2, #eef2ff); }
+.chat-msg { max-width: 46rem; padding: .6rem .8rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); }
+.chat-msg.you { align-self: flex-end; background: var(--color-surface-tint); }
 .chat-msg.worker, .chat-msg.city { align-self: flex-start; }
 .chat-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-form textarea { width: 100%; }
