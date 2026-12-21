@@ -28,10 +28,10 @@ class MemoryStore:
         if self.down:
             raise ConnectionError("db down")
 
-    async def admin_create(self, name, password_hash, now):
+    async def admin_create(self, name, password_hash, now, role="admin"):
         if name in self.admins:
             return False
-        self.admins[name] = Admin(next(self._ids), name, password_hash, now)
+        self.admins[name] = Admin(next(self._ids), name, password_hash, now, role)
         return True
 
     async def admin_get(self, name):
@@ -61,8 +61,8 @@ class MemoryStore:
         s = self.sessions.get(token_hash)
         if not s:
             return None
-        name = next(a.name for a in self.admins.values() if a.id == s["admin_id"])
-        return Session(admin_name=name, **s)
+        a = next(a for a in self.admins.values() if a.id == s["admin_id"])
+        return Session(admin_name=a.name, role=a.role, **s)
 
     async def session_touch(self, token_hash, now):
         if token_hash in self.sessions:

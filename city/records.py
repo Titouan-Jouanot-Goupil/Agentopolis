@@ -1108,7 +1108,7 @@ class Records:
         has answered or waited 6 hours: what an automatic review may take. Review jobs never."""
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'in_review' AND p.status <> 'archived'"
-            " AND j.kind <> 'review'"
+            " AND j.kind NOT IN ('review', 'chat')"
             " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building'))"
             " AND (j.pre_review IS NULL OR j.pre_review->>'status' <> 'pending'"
             "      OR (j.pre_review->>'filed')::timestamptz < now() - interval '6 hours') ORDER BY j.id")
@@ -1135,6 +1135,38 @@ class Records:
                              " WHERE id = %s", (Jsonb(value), Jsonb(value), job_id))
         else:
             await self._exec("UPDATE jobs SET pre_review = %s WHERE id = %s", (Jsonb(value), job_id))
+
+    # ---------- member chat (city/chat.py) ----------
+
+    async def chat_list(self, admin_id: int, limit: int = 100) -> list[dict]:
+        rows = await self._all("SELECT m.*, j.status AS job_status FROM chat_messages m LEFT JOIN jobs j ON j.id = m.job_id"
+                               " WHERE m.admin_id = %s ORDER BY m.id DESC LIMIT %s", (admin_id, limit))
+        return list(reversed(rows))
+
+    async def chat_add(self, admin_id: int, author: str, body: str, job_id: int | None = None,
+                       worker: str | None = None) -> int:
+        row = await self._one("INSERT INTO chat_messages (admin_id, author, body, job_id, worker)"
+                              " VALUES (%s, %s, %s, %s, %s) RETURNING id", (admin_id, author, body, job_id, worker))
+        return row["id"]
+
+    async def chat_set_job(self, message_id: int, job_id: int) -> None:
+        await self._exec("UPDATE chat_messages SET job_id = %s WHERE id = %s", (job_id, message_id))
+
+    async def chat_open_count(self, admin_id: int) -> int:
+        """Questions of this person still waiting for an answer."""
+        row = await self._one(
+            "SELECT count(*) AS n FROM chat_messages m WHERE m.admin_id = %s AND m.author = 'you' AND m.job_id IS NOT NULL"
+            " AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.job_id = m.job_id AND a.author <> 'you')",
+            (admin_id,))
+        return int(row["n"]) if row else 0
+
+    async def chat_jobs_finished(self) -> list[dict]:
+        """Chat jobs that ended (in review, failed or cancelled) and have no answer message yet."""
+        return await self._all(
+            f"SELECT {JOB_COLUMNS}, m.admin_id AS asker {JOB_FROM} JOIN chat_messages m ON m.job_id = j.id AND m.author = 'you'"
+            " WHERE j.kind = 'chat' AND j.status IN ('in_review', 'failed', 'cancelled')"
+            " AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.job_id = j.id AND a.author <> 'you')"
+            " ORDER BY j.id LIMIT 20")
 
     # ---------- automatic reviews (the planner, started by the dispatcher) ----------
 

@@ -80,26 +80,26 @@ class PgStore:
 
     # admins
 
-    async def admin_create(self, name: str, password_hash: str, now: datetime) -> bool:
+    async def admin_create(self, name: str, password_hash: str, now: datetime, role: str = "admin") -> bool:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "INSERT INTO admins (name, password_hash, created_at, updated_at)"
-                " VALUES (%s, %s, %s, %s) ON CONFLICT (name) DO NOTHING",
-                (name, password_hash, now, now),
+                "INSERT INTO admins (name, password_hash, created_at, updated_at, role)"
+                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (name) DO NOTHING",
+                (name, password_hash, now, now, role),
             )
             return cur.rowcount == 1
 
     async def admin_get(self, name: str) -> Admin | None:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT id, name, password_hash, created_at FROM admins WHERE name = %s", (name,)
+                "SELECT id, name, password_hash, created_at, role FROM admins WHERE name = %s", (name,)
             )
             row = await cur.fetchone()
             return Admin(**row) if row else None
 
     async def admin_list(self) -> list[Admin]:
         async with self.pool.connection() as conn:
-            cur = await conn.execute("SELECT id, name, password_hash, created_at FROM admins ORDER BY name")
+            cur = await conn.execute("SELECT id, name, password_hash, created_at, role FROM admins ORDER BY name")
             return [Admin(**row) for row in await cur.fetchall()]
 
     async def admin_set_password(self, name: str, password_hash: str, now: datetime) -> bool:
@@ -116,6 +116,8 @@ class PgStore:
 
     async def admin_delete(self, name: str) -> bool:
         async with self.pool.connection() as conn:
+            await conn.execute("DELETE FROM chat_messages WHERE admin_id IN (SELECT id FROM admins WHERE name = %s)",
+                               (name,))
             cur = await conn.execute("DELETE FROM admins WHERE name = %s", (name,))
             return cur.rowcount == 1
 
@@ -132,7 +134,7 @@ class PgStore:
     async def session_get(self, token_hash: bytes) -> Session | None:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT s.admin_id, a.name AS admin_name, s.csrf, s.created_at, s.last_seen"
+                "SELECT s.admin_id, a.name AS admin_name, s.csrf, s.created_at, s.last_seen, a.role"
                 " FROM sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token_hash = %s",
                 (token_hash,),
             )

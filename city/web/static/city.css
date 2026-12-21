@@ -707,3 +707,11 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 .admin-notes code.copyable { cursor: copy; }
 .admin-notes .copied { outline: 2px solid var(--color-accent); }
 .admin-notes .copy-failed { outline: 2px solid var(--color-danger); }
+
+/* Chat (members and admins) */
+.chat-list { display: flex; flex-direction: column; gap: .75rem; margin: 1rem 0; padding: 0; }
+.chat-msg { max-width: 46rem; padding: .6rem .8rem; border-radius: var(--radius, .5rem); border: 1px solid var(--color-border, #d0d7de); }
+.chat-msg.you { align-self: flex-end; background: var(--color-surface-2, #eef2ff); }
+.chat-msg.worker, .chat-msg.city { align-self: flex-start; }
+.chat-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-form textarea { width: 100%; }

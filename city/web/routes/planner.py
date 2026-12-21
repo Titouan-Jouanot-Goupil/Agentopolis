@@ -176,6 +176,8 @@ async def tty_ws(ws: WebSocket) -> None:
     from websockets.exceptions import ConnectionClosed
 
     session = await _session(ws) if same_origin(ws) else None
+    if session is not None and getattr(session, "role", "admin") != "admin":
+        session = None                           # a member never reaches the planner's terminal
     why = refusal(ws, session is not None)
     if why:
         log.warning("planner terminal refused: %s", why)

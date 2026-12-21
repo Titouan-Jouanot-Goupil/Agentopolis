@@ -107,7 +107,7 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import admin_notes, api, city, guest, health, jobs, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import admin_notes, api, chat as chat_routes, city, guest, health, jobs, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(guest.router)
     inner.include_router(health.router)
@@ -124,6 +124,7 @@ def create_app(
         inner.include_router(admin_notes.router)
         inner.include_router(security.router)
         inner.include_router(api.router)
+        inner.include_router(chat_routes.router)
         inner.include_router(city.router)
 
     @inner.exception_handler(pages.LoginRequired)
@@ -131,6 +132,12 @@ def create_app(
         if request.headers.get("hx-request"):
             return Response(status_code=401, headers={"HX-Redirect": base + "/"})
         return RedirectResponse(base + "/", status_code=303)
+
+    @inner.exception_handler(pages.MembersOnlyChat)
+    async def members_only_chat(request: Request, _exc) -> Response:
+        if request.method == "GET" and not request.headers.get("hx-request"):
+            return RedirectResponse(base + "/chat", status_code=303)
+        return Response("Members can only use the chat.", status_code=403)
 
     @inner.exception_handler(api.ApiError)
     async def api_error(_request: Request, exc: api.ApiError) -> Response:

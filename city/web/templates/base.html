@@ -27,7 +27,8 @@
     {% set here = request.url.path[base_path | length:] %}
     <div class="nav-container" id="main-nav">
       <nav aria-label="Main">
-        {% for href, label in [("/", "City"), ("/for-admins", "For admins"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/schedule", "Schedule"), ("/security", "Security"), ("/status", "Status"), ("/usage", "Usage"), ("/settings", "Settings")] %}
+        {% set links = [("/chat", "Chat")] if role == "member" else [("/", "City"), ("/for-admins", "For admins"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/schedule", "Schedule"), ("/security", "Security"), ("/status", "Status"), ("/usage", "Usage"), ("/settings", "Settings"), ("/chat", "Chat")] %}
+        {% for href, label in links %}
         <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
         <button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>
@@ -41,7 +42,7 @@
   </header>
   {% endif %}
   <main>
-    {% if admin %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
+    {% if admin and role != "member" %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <div id="install-steps" class="help-pop" popover role="dialog" aria-labelledby="install-steps-title">

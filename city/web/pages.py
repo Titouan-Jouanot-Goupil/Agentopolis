@@ -12,6 +12,10 @@ from city.auth.csrf import FORM_FIELD, HEADER, session_token_valid
 from city.store import Session
 
 
+class MembersOnlyChat(Exception):
+    """A member asked for anything but the chat page."""
+
+
 class LoginRequired(Exception):
     pass
 
@@ -21,6 +25,19 @@ class CsrfFailed(Exception):
 
 
 async def admin(request: Request) -> Session:
+    """An admin's session, for every page and action except the chat. A member is refused."""
+    from city.web.routes.login import current_session
+
+    session = await current_session(request)
+    if session is None:
+        raise LoginRequired()
+    if getattr(session, "role", "admin") != "admin":
+        raise MembersOnlyChat()
+    return session
+
+
+async def signed_in(request: Request) -> Session:
+    """Any signed-in person, admin or member: only the chat page uses this."""
     from city.web.routes.login import current_session
 
     session = await current_session(request)
@@ -39,7 +56,8 @@ async def checked_form(request: Request, session: Session):
 
 def render(request: Request, template: str, session: Session, status: int = 200, **ctx) -> HTMLResponse:
     resp = request.app.state.templates.TemplateResponse(
-        request, template, {"admin": session.admin_name, "csrf": session.csrf, **ctx}, status_code=status
+        request, template, {"admin": session.admin_name, "role": getattr(session, "role", "admin"),
+                            "csrf": session.csrf, **ctx}, status_code=status
     )
     resp.headers["cache-control"] = "no-store"
     return resp

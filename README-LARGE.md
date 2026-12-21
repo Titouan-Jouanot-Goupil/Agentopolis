@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.77 | Members: accounts made with `city admin create --member` see only a Chat page, answered by the workers through report-only `chat` jobs; they can change nothing in the city | Built |
 | 9.76 | Failures become fix jobs (city/autofix.py); worker pre-review of each job in review; self-publish opens a pull request (branch protection stays) | Built |
 | 9.75 | Full stop: from the City page, every city container stops (no CPU or RAM) until a wake time; the city user's timer `city-wake.timer` (`ops/wake.py`) starts it again; `ideas_max_open`; the website checks every page every 15 minutes and failing pages become findings; a "Last night" summary on the Security page and the phones every morning; For admins items about closed GitHub issues and pull requests are hidden; `ops/ship.py`; For admins commands in blocks with a Copy button; fix jobs from failures; worker pre-reviews; self-publish through a pull request; the build-cache cap really holds; fixes for the Security page, the secrets drill and optional Ollama | Built |
 | 9.72 | Ollama's memory cap is 6 GB (was 4 GB) so a 7B coder model fits with an 8k context; the live city's local worker now runs qwen2.5-coder:7b | Built |
@@ -808,7 +809,8 @@ There is no sign-up page and no web route that creates or changes admins.
 ```bash
 docker compose exec web city admin create <name>              # asks twice
 docker compose exec web city admin create <name> --generate   # prints a random password once
-docker compose exec web city admin list
+docker compose exec web city admin create <name> --member --generate   # a member: the chat page only
+docker compose exec web city admin list                       # name, role, creation date
 docker compose exec web city admin reset-password <name> [--generate]   # also closes their sessions
 docker compose exec web city admin delete <name> [--yes]
 ```
@@ -816,6 +818,10 @@ docker compose exec web city admin delete <name> [--yes]
 - Names: 1 to 32 lowercase letters, digits, `.`, `_` or `-`.
 - Passwords: at least 20 characters, with letters, digits and symbols (a space is not a symbol). The CLI refuses anything weaker.
 - Storage: Argon2id hashes only.
+
+### Members
+
+A member signs in like an admin and sees only the **Chat** page (`/city/chat`): every other page sends them back to it, every other action, the planner terminal and its WebSocket answer 403 (the check is `pages.admin`, which every route but the chat uses; `tests/test_members_pg.py` walks every route as a member). Each question becomes a report-only job (kind `chat`, capability `research`, priority 20) in the small project `member-chat`, created and started on first use with an empty repository, so any worker answers it in its usual sandbox, away from real projects. The job carries the conversation's last 10 messages. The dispatcher turns its report into the answer and closes the job; chat jobs never reach the planner's reviews or pre-reviews. At most 3 questions wait at once per person, 4000 characters each. Admins have the Chat page too. Deleting an account deletes its messages (`chat_messages`, migration 021).
 
 ## Website security
 

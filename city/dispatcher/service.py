@@ -1222,6 +1222,11 @@ class Dispatcher:
             await prereview.step(self.records, log)
         except Exception:                        # noqa: BLE001 - never stops the dispatcher
             log.exception("pre-review step failed")
+        try:
+            from city import chat
+            await chat.step(self.records, log)
+        except Exception:                        # noqa: BLE001
+            log.exception("chat step failed")
 
     async def maybe_review(self) -> None:
         """Once a minute: when jobs reached review since the last run, and the gap, the

@@ -56,6 +56,8 @@ async def index(request: Request) -> Response:
     session = await current_session(request)
     if session is None:
         return _login_page(request)
+    if getattr(session, "role", "admin") != "admin":          # members only chat
+        return RedirectResponse(request.app.state.settings.base_path + "/chat", status_code=303)
     from city.web.routes.city import home_context
 
     return render(request, "home.html", session, **await home_context(request))

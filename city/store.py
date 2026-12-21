@@ -16,6 +16,7 @@ class Admin:
     name: str
     password_hash: str
     created_at: datetime
+    role: str = "admin"                  # "admin", or "member": a member only chats (city/web/routes/chat.py)
 
 
 @dataclass
@@ -25,13 +26,14 @@ class Session:
     csrf: str
     created_at: datetime
     last_seen: datetime
+    role: str = "admin"
 
 
 class Store(Protocol):
     async def ping(self) -> None: ...
 
     # admins
-    async def admin_create(self, name: str, password_hash: str, now: datetime) -> bool: ...
+    async def admin_create(self, name: str, password_hash: str, now: datetime, role: str = "admin") -> bool: ...
     async def admin_get(self, name: str) -> Admin | None: ...
     async def admin_list(self) -> list[Admin]: ...
     async def admin_set_password(self, name: str, password_hash: str, now: datetime) -> bool: ...

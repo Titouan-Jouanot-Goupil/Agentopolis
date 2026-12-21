@@ -1,0 +1,10 @@
+{% if messages %}
+<ol class="plain chat-list">
+  {% for m in messages %}
+  <li class="chat-msg {{ m.author }}">
+    <div class="chat-meta muted small">{% if m.author == "you" %}You{% elif m.author == "worker" %}{{ m.worker or "A worker" }}{% else %}The city{% endif %} · {{ m.created_at|dt }}{% if m.author == "you" and m.job_status in ("ready", "retry", "claimed") %} · <em>waiting for an answer</em>{% endif %}</div>
+    <div class="chat-body">{{ m.body }}</div>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}<p class="muted">No messages yet.</p>{% endif %}
