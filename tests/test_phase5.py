@@ -92,6 +92,10 @@ def test_wake_time_order_error_daily_backoff():
     assert wake_time({"resets_at": past}, {"reset": "daily", "reset_time": "07:00"}, 0, NOW) == \
         (datetime(2026, 12, 7, 7, 0, tzinfo=UTC), "daily")
     assert wake_time({}, {"reset": "daily"}, 0, NOW) == (datetime(2026, 12, 7, 0, 0, tzinfo=UTC), "daily")
+    monthly = {"reset": "monthly"}
+    assert wake_time({}, monthly, 40, datetime(2026, 12, 28, 5, tzinfo=UTC)) == (datetime(2027, 1, 1, tzinfo=UTC), "monthly")
+    assert wake_time({}, monthly, 0, datetime(2026, 12, 7, 5, tzinfo=UTC))[0] == datetime(2026, 12, 15, 5, tzinfo=UTC)
+    assert wake_time({}, monthly, 0, datetime(2027, 1, 1, 0, 1, tzinfo=UTC))[1] == "backoff"    # the reset may lag
     assert wake_time({}, {"reset": "backoff"}, 0, NOW) == (NOW + timedelta(minutes=15), "backoff")
     assert wake_time({"resets_at": "soon"}, {}, 2, NOW) == (NOW + timedelta(minutes=60), "backoff")
 

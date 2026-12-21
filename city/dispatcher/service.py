@@ -80,7 +80,7 @@ from city.dispatcher.ideas import idea_due, idea_job
 from city.dispatcher.docker import Docker, DockerError, Mount, RunSpec
 from city.dispatcher.live import LIVE_SECONDS, LOG_SECONDS, MINUTE, LiveSampler, service_of, worker_color
 from city.dispatcher.previews import PreviewError, build_tree, remove_preview, run_preview
-from city.dispatcher.quota import SOURCES, parse_utc, wake_time
+from city.dispatcher.quota import CHECK_FIRST, SOURCES, parse_utc, wake_time
 from city.dispatcher.stats import SAMPLE_SECONDS, Sampler
 from city.dispatcher.settings_watch import settings_diff
 from city.projects import credentials
@@ -1524,7 +1524,7 @@ class Dispatcher:
         until, source = wake_time(report, (worker.get("config") or {}).get("limits") or {},
                                   fresh.get("quota_hits") or 0, now)
         note = f"quota reached: sleeping until {until:%Y-%m-%d %H:%M} UTC ({SOURCES[source]})"
-        await self.records.worker_sleep(worker["id"], until, source == "backoff", note)
+        await self.records.worker_sleep(worker["id"], until, source in CHECK_FIRST, note)
         report.update({"verified": verified})
         status = await self.records.job_handoff(job_id, "quota", f"{worker['slug']}: {note}", log_tail,
                                                 report=report, max_handoffs=MAX_HANDOFFS)
@@ -1684,7 +1684,7 @@ class Dispatcher:
             now = datetime.now(UTC)
             until, source = wake_time(result, (w.get("config") or {}).get("limits") or {}, w["quota_hits"], now)
             note = f"quota still reached: sleeping until {until:%Y-%m-%d %H:%M} UTC ({SOURCES[source]})"
-            await self.records.worker_sleep(w["id"], until, source == "backoff", note)
+            await self.records.worker_sleep(w["id"], until, source in CHECK_FIRST, note)
             log.info("worker %s: %s", w["slug"], note)
         elif wake_check:
             await self.records.worker_wake(w["id"], quota_ok=False)

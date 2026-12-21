@@ -5,7 +5,10 @@ In this order (PLAN.md, Quotas, sleep and wake-up):
    message: Codex says "Try again at 3:12 PM"), source "error".
 2. A fixed daily reset from the worker file, `[limits] reset = "daily"` with
    `reset_time = "HH:MM"` in UTC (00:00 by default), source "daily".
-3. Otherwise back off 15, 30, 60, then 120 minutes, source "backoff". The
+3. A calendar-month quota, `[limits] reset = "monthly"`: 00:00 UTC on the 1st,
+   checked with a test request at least every 8 days (the provider may count its
+   month differently), source "monthly".
+4. Otherwise back off 15, 30, 60, then 120 minutes, source "backoff". The
    worker then sends one tiny test request before it takes a job again, so a
    quota that has not reset yet costs no job a handoff.
 
@@ -21,7 +24,9 @@ BACKOFF_MINUTES = (15, 30, 60, 120)
 MIN_SLEEP = timedelta(minutes=1)
 MAX_SLEEP = timedelta(days=8)          # Codex has weekly limits: "try again in 4 days 2 hours"
 SOURCES = {"error": "the reset time in the error", "daily": "the daily reset in its file",
-           "backoff": "back-off, then a test request"}
+           "monthly": "a check with a test request; the monthly quota should reset on the 1st, 00:00 UTC",
+           "backoff": "not a reset time, only the next check: the provider gives none"}
+CHECK_FIRST = ("monthly", "backoff")   # the reset time is not certain: a test request before any job
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -48,10 +53,13 @@ def backoff(quota_hits: int) -> timedelta:
 
 
 def wake_time(report: dict, limits: dict, quota_hits: int, now: datetime) -> tuple[datetime, str]:
-    """(when the worker may work again, how that was decided: error | daily | backoff)."""
+    """(when the worker may work again, how that was decided: error | daily | monthly | backoff)."""
     reset = parse_utc(report.get("resets_at"))
     if reset is not None and reset > now:
         return min(max(reset, now + MIN_SLEEP), now + MAX_SLEEP), "error"
     if (limits or {}).get("reset") == "daily":
         return next_daily(str(limits.get("reset_time") or "00:00"), now), "daily"
+    if (limits or {}).get("reset") == "monthly" and now.day > 1:
+        first = (now.replace(day=1) + timedelta(days=32)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        return min(first, now + MAX_SLEEP), "monthly"
     return now + backoff(quota_hits), "backoff"

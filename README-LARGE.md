@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.80 | Monthly quotas: `[limits] reset = "monthly"` (Copilot) sleeps until the 1st instead of testing every 2 hours; a back-off now says it is only the next check, not a reset time | Built |
 | 9.79 | Languages: a button on every page switches the website to French; one JSON file per language (`city/web/locales/`). Translated so far: menu, sign-in, Chat, City map, Workers (members), Schedule. Chat: your own messages are readable in dark mode | Built |
 | 9.78 | Accounts page: every admin and member, members removable (signed out at once); admins stay CLI-only | Built |
 | 9.78 | Chat security: questions framed as untrusted data, a canary secret in every chat job, answers that look like secrets withheld and reported, a weekly prompt-injection drill | Built |
@@ -453,9 +454,9 @@ While the tester holds the queue (claims paused with reason `testing`, during th
 A job paused this way (`quota`, `killed`, `oom`, `unreachable`, `reboot`, `lease_expired`) keeps its attempt number, and its next run's `job.json` says `resumed_from`. The prompt then tells the worker that an earlier run stopped, to read `git log <base>..HEAD` and `git status` first, and to finish without redoing the done steps.
 
 **Quotas and sleeping workers.** The adapters read the CLI's own message: Codex's "You've hit your usage limit" (at any exit code), litellm's `RateLimitError` from Aider (which may still exit 0), or a generic rate-limit line when the CLI failed. They commit the work so far and write outcome `quota` with `resets_at` when the message gives a time ("Try again at 3:12 PM", "Try again at Dec 9th, 2026 3:12 PM", "try again in 4 days 2 hours", "retry in 37s", `Retry-After`, `retryDelay`; times without a zone are UTC, as in the containers). The dispatcher then:
-1. puts the worker to sleep (`sleeping`, `available_at = resets_at`) until, in this order: the time in the error (at least 1 minute, at most 8 days); the next daily reset when its file says `[limits] reset = "daily"` (at `reset_time`, UTC, 00:00 by default); otherwise a back-off of 15, 30, 60, then 120 minutes, counted by quota errors in a row (`quota_hits`);
+1. puts the worker to sleep (`sleeping`, `available_at = resets_at`) until, in this order: the time in the error (at least 1 minute, at most 8 days); the next daily reset when its file says `[limits] reset = "daily"` (at `reset_time`, UTC, 00:00 by default); the 1st of next month with `reset = "monthly"`, or 8 days from now if that is sooner (on the 1st itself, the back-off); otherwise a back-off of 15, 30, 60, then 120 minutes, counted by quota errors in a row (`quota_hits`);
 2. returns the job to `ready` with `pause_reason = quota`, the same attempt and one more `handoff_count`, so any other worker takes it at once, with the commits;
-3. at the time, wakes the worker. After a back-off it first sends one test request (a **wake-up check**): if it passes, the worker is awake and the back-off starts over; another quota error means the next back-off step; any other failure wakes it anyway, so the problem shows on its next job. No job spends a handoff on a quota that has not reset.
+3. at the time, wakes the worker. After a back-off or a monthly rule it first sends one test request (a **wake-up check**): if it passes, the worker is awake and the back-off starts over; another quota error means the next back-off step; any other failure wakes it anyway, so the problem shows on its next job. No job spends a handoff on a quota that has not reset.
 
 A passing Test from the Workers page wakes a sleeping worker early. A quota never switches a worker to a paid path: it only sleeps.
 
@@ -746,7 +747,7 @@ edit_format = "whole"
 
 [limits]
 job_minutes = 45                   # the container is stopped after this
-reset       = "backoff"            # after a quota error with no time in it: from_error | daily | backoff
+reset       = "backoff"            # after a quota error with no time in it: from_error | daily | monthly | backoff
 # reset_time = "07:00"             # with reset = "daily": when the quota resets, UTC
 ```
 
@@ -754,7 +755,7 @@ The optional `rank` key is an integer from 1 to 100 (default 50; higher is stron
 
 The optional `[cost] equivalent_usd_per_million_tokens` key (a number `>= 0`) lets the admin supply a reference price from the provider's public pricing page. The worker's page uses it to show a potential cost for the last 30 days of token usage. It is an estimate, not a bill; the city never connects to a pricing API.
 
-The time in a quota error always wins; `daily` suits providers with a daily quota (most free API tiers); `from_error` and `backoff` both fall back to the back-off.
+The time in a quota error always wins; `daily` suits providers with a daily quota (most free API tiers); `monthly` those whose quota resets on the 1st at 00:00 UTC (Copilot): the worker sleeps until then, with a test request at least every 8 days; `from_error` and `backoff` both fall back to the back-off.
 
 ### The Workers page
 

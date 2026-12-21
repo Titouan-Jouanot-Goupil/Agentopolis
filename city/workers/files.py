@@ -26,8 +26,8 @@ CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
 ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill", "kiro", "grok")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
-# After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
-RESETS = ("from_error", "daily", "backoff")
+# After a quota error: the time in the error, else a daily reset (reset_time, UTC) or a monthly one (the 1st), else back-off.
+RESETS = ("from_error", "daily", "monthly", "backoff")
 RESET_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$")
