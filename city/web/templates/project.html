@@ -18,6 +18,9 @@
       </select>
       <button type="submit" class="secondary">{% trans %}Save{% endtrans %}</button>
     </form>
+    {% if credential_refused %}<p class="error" role="alert">{% trans message=credential_refused.message or _("(no message)") %}This credential can no longer push; the remote said: {{ message }}{% endtrans %}<br>{{ credential_steps }}</p>
+    {% elif credential_checked and credential_checked.verdict == "ok" and project.allow_pull_requests %}<p class="muted small">{% trans at=credential_checked.at %}Write access checked with a dry-run push at {{ at }} (UTC): it can push.{% endtrans %}</p>{% endif %}
+    {% if credential_checked and credential_checked.error and project.allow_pull_requests %}<p class="muted small">{% trans %}The last check could not reach the remote (a network error, not a verdict on the credential); it tries again tonight.{% endtrans %}</p>{% endif %}
     <span class="muted small">{% trans %}Used to clone and fetch. Add one in{% endtrans %} <a href="{{ base_path }}/settings#git">{% trans %}Settings, Git credentials{% endtrans %}</a>.</span></dd>{% endif %}
   {% if project.repo_url %}<dt>{% trans %}Pull requests{% endtrans %}</dt><dd>
     <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pull-requests" class="inline">

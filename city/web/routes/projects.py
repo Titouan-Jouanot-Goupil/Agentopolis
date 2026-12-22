@@ -16,6 +16,7 @@ from city.projects.urls import UrlError, check_name, parse_git_url
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
 from city.web.i18n import tr
+from city.web.needs import CREDENTIAL_CHECKS_KEY, credential_refusals, repair_steps
 
 router = APIRouter()
 
@@ -136,7 +137,11 @@ async def project_page(request: Request, project_id: int) -> Response:
     suggested = {}
     if task and task["kind"] == "clone" and isinstance(task.get("result"), dict):
         suggested = task["result"].get("preview") or {}
+    refused = (await credential_refusals(records, [project])).get(project_id)
+    checks = await records.state_get(CREDENTIAL_CHECKS_KEY) or {}
     return render(request, "project.html", session, project=project, jobs=jobs, task=task,
+                  credential_refused=refused, credential_steps=repair_steps(refused.get("kind")) if refused else "",
+                  credential_checked=checks.get(str(project_id)),
                   capabilities=CAPABILITIES, error=request.query_params.get("error"),
                   graph=citymap.task_graph(await records.job_graph(project_id)), suggested=suggested,
                   credentials=_credentials(request), pushes=await records.tasks_recent(project_id, "push", 5))

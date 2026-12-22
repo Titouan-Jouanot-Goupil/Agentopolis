@@ -1360,6 +1360,13 @@
   "{n} s ago": "il y a {n} s",
   "{when}, after the code review": "{when}, après la relecture de code",
   "{worker} wakes up": "{worker} se réveille",
-  "🎙 Dictate": "🎙 Dicter"
+  "🎙 Dictate": "🎙 Dicter",
+  "To repair a deploy key: in the repository's settings on the provider, open Deploy keys, make sure this key is there and tick Allow write access (add it again if it was removed), then choose the credential again on the project's page to check it now.": "Pour réparer une clé de déploiement : dans les réglages du dépôt chez l'hébergeur, ouvrez Deploy keys, vérifiez que cette clé y est et cochez Allow write access (ajoutez-la de nouveau si elle a été retirée), puis choisissez de nouveau l'identifiant sur la page du projet pour le vérifier tout de suite.",
+  "To repair a token: create a new token for the remote that can push (on GitHub, Contents write access, and Pull requests write access to open pull requests) and save it in Settings, Git credentials; then choose it again on the project's page to check it now.": "Pour réparer un jeton : créez un nouveau jeton pouvant pousser vers ce dépôt (sur GitHub, accès en écriture à Contents, et à Pull requests pour ouvrir les pull requests) et enregistrez-le dans Réglages, Identifiants git ; puis choisissez-le de nouveau sur la page du projet pour le vérifier tout de suite.",
+  "The git credential of project {name} can no longer push; the remote said: {message}. {steps}": "L'identifiant git du projet {name} ne peut plus pousser ; le dépôt distant a répondu : {message}. {steps}",
+  "(no message)": "(aucun message)",
+  "This credential can no longer push; the remote said: %(message)s": "Cet identifiant ne peut plus pousser ; le dépôt distant a répondu : %(message)s",
+  "Write access checked with a dry-run push at %(at)s (UTC): it can push.": "Accès en écriture vérifié par un push à blanc le %(at)s (UTC) : il peut pousser.",
+  "The last check could not reach the remote (a network error, not a verdict on the credential); it tries again tonight.": "La dernière vérification n'a pas pu joindre le dépôt distant (une erreur réseau, pas un verdict sur l'identifiant) ; elle recommence cette nuit."
  }
 }

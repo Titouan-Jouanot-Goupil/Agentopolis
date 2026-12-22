@@ -20,6 +20,7 @@ Operations:
            repo's default branch (the planner's merges), with its dependencies merged in
   collect  bring the job's branch back into <project>/repo, measure it, and return its diff
   export   a fresh copy of a job's branch (no .git) in <project>/preview/<id>/src, for a preview build
+  pushcheck  a dry-run push to agentopolis/credential-check: can the credential write? Writes nothing
   push     push a branch of <project>/repo to a branch of the remote and open a pull request (merge
            request), from a bare copy in /tmp: the repository's own config, which the planner can
            write, is never used while the credential is mounted
@@ -652,8 +653,74 @@ def op_publish(spec: dict) -> dict:
     return out
 
 
+CHECK_BRANCH = "agentopolis/credential-check"
+REFUSED_RE = re.compile(
+    r"permission to .* denied|permission denied|access denied|\b40[13]\b|authentication failed|"
+    r"read-only|not allowed to push|write access|repository not found|"
+    r"you are not allowed|insufficient|forbidden|invalid username or token|deploy key", re.I)
+NETWORK_RE = re.compile(
+    r"could not resolve|resolve host|timed out|timeout|connection (refused|reset|closed)|network is unreachable|"
+    r"no route to host|temporary failure|ssl|tls|early eof|\b50[0-4]\b|unable to connect|"
+    r"remote end hung up|broken pipe|rpc failed", re.I)
+
+
+def scrub(text: str, secrets: list[str] | None = None) -> str:
+    """A message with every secret value, key block and URL password removed."""
+    for secret in secrets or []:
+        # the whole value, and each line of it (a key's body), in case git quotes only a part
+        for part in [secret.strip(), *secret.strip().splitlines()]:
+            if len(part.strip()) >= 4:
+                text = text.replace(part.strip(), "***")
+    text = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "***", text, flags=re.S)
+    return re.sub(r"(://[^/\s:@]*):[^/\s@]+@", r"\1:***@", text)
+
+
+def op_pushcheck(spec: dict) -> dict:
+    """Can the credential push? A dry run of a push to agentopolis/credential-check: it asks the
+    remote for write access and writes nothing. A refusal is the verdict "refused"; a network
+    problem is "unreachable", never a verdict on the credential."""
+    d = project_dir(spec)
+    repo = d / "repo"
+    try:
+        url = parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", []))
+    except UrlError as exc:
+        raise TaskError(str(exc)) from None
+    default = checked_branch(spec.get("default_branch") or "main")
+    cred = load_credential()
+    if cred is None:
+        raise TaskError("the project has no readable git credential")
+    secrets = [str(cred.get(k, "")) for k in ("token", "private_key", "passphrase")]
+    kind = cred["kind"]
+    head = rev(f"refs/heads/{default}", str(repo))
+    if head is None:
+        raise TaskError(f"no branch {default} in the project's repository")
+    bare = TMP / "city-pushcheck.git"
+    if bare.exists():
+        shutil.rmtree(bare)
+    try:
+        git("init", "--quiet", "--bare", str(bare))
+        git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
+        git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{default}:refs/heads/check",
+            cwd=str(bare), timeout=600)
+        cmd = ["git", *NO_HOOKS, "push", "--dry-run", "--porcelain", "--", url.url,
+               f"refs/heads/check:refs/heads/{CHECK_BRANCH}"]
+        try:
+            p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=120, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.TimeoutExpired:
+            return {"verdict": "unreachable", "kind": kind, "message": "the remote did not answer within 120 s"}
+    finally:
+        shutil.rmtree(bare, ignore_errors=True)
+    if p.returncode == 0:
+        return {"verdict": "ok", "kind": kind, "message": ""}
+    lines = [ln for ln in ((p.stderr or "") + "\n" + (p.stdout or "")).splitlines() if ln.strip()]
+    message = scrub(" / ".join(lines[-4:]), secrets)[-500:]
+    refused = bool(REFUSED_RE.search(message)) and not NETWORK_RE.search(message)
+    return {"verdict": "refused" if refused else "unreachable", "kind": kind, "message": message}
+
+
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
-       "export": op_export, "push": op_push, "publish": op_publish}
+       "export": op_export, "push": op_push, "publish": op_publish, "pushcheck": op_pushcheck}
 
 
 def run(spec: dict) -> dict:
