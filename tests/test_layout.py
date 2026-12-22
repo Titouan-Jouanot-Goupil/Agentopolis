@@ -117,3 +117,12 @@ def test_the_website_hands_over_its_pages_and_shows_the_shots(city, tmp_path, mo
     assert city.get("/city/security/tests/6/shots/00-360.jpg").status_code == 404
     city.cookies.clear()
     assert city.get("/city/security/tests/5/shots/00-360.jpg", follow_redirects=False).status_code == 303
+
+
+@needs_pg
+def test_every_test_can_be_queued_and_recorded(city):  # noqa: F811
+    from city.tester.service import KINDS
+
+    for kind in KINDS:
+        assert city.call(city.records.stask_create, kind, "test", {}), kind
+        assert city.call(city.records.test_start, kind, "test"), kind
