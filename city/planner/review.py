@@ -126,6 +126,11 @@ For each area:
    its done criteria, and "Do NOT bump the version in pyproject.toml" in its context. Capability `research` for
    ordinary work, `hard` for risky or cross-cutting work, `cheap` only for a small fully specified change.
 {projects}
+Between two areas, and before you end: no review run can start while this one lasts, so review the jobs that reached
+review meanwhile (list_jobs(status="in_review")) as an automatic review does. get_report for each: its build and its
+pre-review verdict. Accept and merge (git merge --no-ff) what meets its done criteria, retry the rest with precise
+feedback, leave idea jobs and decisions to the admin, open one pull request per finished goal.
+
 Budget: the admin wants this run to stop when about {floor}% of the Pro allowance is left. You cannot read the
 allowance directly here: work through the areas in order and stop at the first usage-limit message. Never use an API
 key or extra usage.

@@ -1275,13 +1275,20 @@ class Dispatcher:
         if await self.records.city_paused():
             return
         now = datetime.now(UTC)
+        # An audit day, once its audit has started: the audit-day worker finishes job after job, so the
+        # gap and the daily cap do not hold. Its runs do not count the next day either.
+        audit_day = (await self.records.state_get(audits.LAST_KEY) or {}).get("date")
+        unlimited = audit_day == now.date().isoformat()
         last = await self.records.review_last()
         if last:
             if last["status"] == "limit" and last.get("sleep_until") and last["sleep_until"] > now:
                 return
-            if last["started_at"] > now - timedelta(minutes=s.planner_review_minutes):
+            if not unlimited and last["started_at"] > now - timedelta(minutes=s.planner_review_minutes):
                 return
-        if await self.records.reviews_since(now - timedelta(days=1)) >= s.planner_reviews_per_day:
+        since = now - timedelta(days=1)
+        if audit_day:
+            since = max(since, datetime.fromisoformat(audit_day).replace(tzinfo=UTC) + timedelta(days=1))
+        if not unlimited and await self.records.reviews_since(since) >= s.planner_reviews_per_day:
             self.warn_once("review-cap", "automatic reviews: %s runs in 24 hours, none more until then",
                            s.planner_reviews_per_day)
             return

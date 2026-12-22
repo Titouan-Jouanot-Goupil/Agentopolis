@@ -335,6 +335,34 @@ def test_automatic_reviews_start_when_jobs_reach_review(pg_dsn, tmp_path):
             docker.planner_up = False
             await check()
             assert [c[3] for c in docker.execs[n:]] == ["review"]           # no idle check without a planner
+
+            # An audit day whose audit has started: neither the gap nor the daily cap holds.
+            from city import audits
+            settings.planner_reviews_per_day = 1
+            for title in "DE":
+                (j,) = await records.jobs_create(pid, [{"title": title, "goal": "g", "done_criteria": "d"}])
+                await records._exec("UPDATE jobs SET status = 'in_review', updated_at = now() WHERE id = %s", (j,))
+                n = len(docker.execs)
+                await check()
+                assert len(docker.execs) == n                                # an ordinary day: the gap
+                await records.state_set(audits.LAST_KEY, {"date": datetime.now(UTC).date().isoformat()})
+                await check()
+                assert docker.execs[-1][3] == "review" and len(docker.execs) == n + 1
+                await records.state_set(audits.LAST_KEY, {})
+            # The day after, the audit day's runs do not use up the cap.
+            await records._exec("UPDATE planner_reviews SET started_at = now() - interval '1 hour'")
+            (j,) = await records.jobs_create(pid, [{"title": "F", "goal": "g", "done_criteria": "d"}])
+            await records._exec("UPDATE jobs SET status = 'in_review', updated_at = now() WHERE id = %s", (j,))
+            n = len(docker.execs)
+            await check()
+            assert len(docker.execs) == n                                    # counted: the cap of 1 is reached
+            if datetime.now(UTC).hour >= 2:                                  # an hour ago must be after midnight
+                await records._exec("UPDATE planner_reviews SET started_at = date_trunc('day', now(), 'UTC')"
+                                    " - interval '1 minute'")
+                await records.state_set(audits.LAST_KEY,
+                                        {"date": (datetime.now(UTC) - timedelta(days=1)).date().isoformat()})
+                await check()
+                assert len(docker.execs) == n + 1
         finally:
             await pool.close()
 
