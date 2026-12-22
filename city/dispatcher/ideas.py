@@ -28,7 +28,7 @@ REPORT_FORMAT = (
     "Why it helps: <2 to 4 sentences>\n"
     "Files involved: <one path per line>\n"
     "Done criteria: <a checkable list, one item per line>\n"
-    "Size: <S or M>"
+    "Size: <S, M or L>"
 )
 
 
@@ -49,7 +49,8 @@ def idea_job(project: dict, now: datetime, previous_ideas: list[str], open_jobs:
     else:
         title = f"Idea: {day}: {topic[:60]}"
         goal = (
-            f"Propose ONE small, concrete improvement on this topic: {topic}. "
+            f"Propose ONE concrete idea on this topic: {topic}. "
+            "The topic decides how big it is: a bold topic wants a bold idea, described precisely enough to build. "
             "The repository is the current working directory; start by reading README.md there and then the main "
             "source files. Do not change any file and make no commit. " + REPORT_FORMAT
         )

@@ -258,3 +258,8 @@ def test_idea_prompt_gives_the_exact_report_format():
     job = idea_job({"ideas_focus": "both"}, datetime(2026, 12, 20, tzinfo=UTC), [], [])
     assert REPORT_FORMAT in job["goal"] and "Title: <one line" in job["goal"]
     assert idea_conversion_fields(REPORT_FORMAT.split("\n", 1)[1])["title"].startswith("<one line")
+
+
+def test_a_topic_decides_how_big_its_idea_is():
+    job = idea_job({}, datetime(2026, 12, 22, 9, tzinfo=UTC), [], [], "A bold new map")
+    assert "small" not in job["goal"] and "A bold new map" in job["goal"] and "S, M or L" in job["goal"]
