@@ -6,9 +6,9 @@
   <h1>{{ _("City") }} {{ help("city") }}</h1>
 {% if role != "member" %}  <div class="row tight">
     {% if city_paused %}
-    <form method="post" action="{{ base_path }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Resume the city</button></form>
+    <form method="post" action="{{ base_path }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{% trans %}Resume the city{% endtrans %}</button></form>
     {% else %}
-    <form method="post" action="{{ base_path }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" title="No job or preview build starts; running jobs finish">Pause the city</button></form>
+    <form method="post" action="{{ base_path }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" title="{% trans %}No job or preview build starts; running jobs finish{% endtrans %}">{% trans %}Pause the city{% endtrans %}</button></form>
     {% endif %}
   </div>{% endif %}
 </div>
@@ -17,43 +17,43 @@
 
 {% if role != "member" %}{% if needs_you %}
 <section class="panel needs-you" id="needs-you">
-  <h2>Needs you</h2>
+  <h2>{% trans %}Needs you{% endtrans %}</h2>
   <ul>
     {% for item in needs_you %}<li>{{ item.text }}</li>{% endfor %}
   </ul>
 </section>
 {% endif %}{% endif %}
 
-{% if role != "member" %}<h2>Projects</h2>
+{% if role != "member" %}<h2>{% trans %}Projects{% endtrans %}</h2>
 {% if projects %}
 <ul class="plain city-project-list">
   {% for p in projects %}
-  <li class="city-project-item"><a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ p.status }}</span>
-    <span class="muted">{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review</span></li>
+  <li class="city-project-item"><a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ _(p.status) }}</span>
+    <span class="muted">{% trans jobs_ready=p.jobs_ready, jobs_running=p.jobs_running, jobs_in_review=p.jobs_in_review %}{{ jobs_ready }} ready · {{ jobs_running }} running · {{ jobs_in_review }} in review{% endtrans %}</span></li>
   {% endfor %}
 </ul>
 {% else %}
-<p class="muted">No project yet. <a href="{{ base_path }}/projects">Clone a repository or start an empty one.</a></p>
+<p class="muted">{% trans %}No project yet.{% endtrans %} <a href="{{ base_path }}/projects">{% trans %}Clone a repository or start an empty one.{% endtrans %}</a></p>
 {% endif %}{% endif %}
 
 {% if full_stop and role != "member" %}
 <section class="panel full-stop" id="full-stop">
-  <h2>Full stop</h2>
-  <p>Stops <strong>every</strong> city container until the wake time: jobs, previews, reviews, backups, scans, the planner terminal and this website. The city then uses no CPU or RAM. Running jobs come back by themselves when it starts again. The VM's own security updates go on.</p>
-  {% if full_stop.last %}<p class="muted">Last full stop: {{ full_stop.last.stopped_at | dt }}, wake asked for {{ full_stop.last.wake_at | dt }}{% if full_stop.last.back_at %}, back at {{ full_stop.last.back_at | dt }}{% endif %}.</p>{% endif %}
+  <h2>{% trans %}Full stop{% endtrans %}</h2>
+  <p>{% trans %}Stops <strong>every</strong> city container until the wake time: jobs, previews, reviews, backups, scans, the planner terminal and this website. The city then uses no CPU or RAM. Running jobs come back by themselves when it starts again. The VM's own security updates go on.{% endtrans %}</p>
+  {% if full_stop.last %}<p class="muted">{% trans stopped_at=full_stop.last.stopped_at | dt, wake_at=full_stop.last.wake_at | dt %}Last full stop: {{ stopped_at }}, wake asked for {{ wake_at }}{% endtrans %}{% if full_stop.last.back_at %}, {% trans back_at=full_stop.last.back_at | dt %}back at {{ back_at }}{% endtrans %}{% endif %}.</p>{% endif %}
   {% if full_stop.open %}
-  <p><strong>A full stop is on its way</strong> (asked by {{ full_stop.open.requested_by }}): the website stops in a moment.</p>
+  <p>{% trans requested_by=full_stop.open.requested_by %}<strong>A full stop is on its way</strong> (asked by {{ requested_by }}): the website stops in a moment.{% endtrans %}</p>
   {% else %}
-  {% if not full_stop.timer_ok %}<p class="error"><strong>The wake timer is not running on the VM: the city will NOT come back by itself.</strong> Install it once, as the <code>city</code> user: <code>cd /srv/city/app &amp;&amp; ./ops/status.py install-user-units</code>.</p>{% endif %}
+  {% if not full_stop.timer_ok %}<p class="error">{% trans %}<strong>The wake timer is not running on the VM: the city will NOT come back by itself.</strong> Install it once, as the <code>city</code> user: <code>cd /srv/city/app &amp;&amp; ./ops/status.py install-user-units</code>{% endtrans %}.</p>{% endif %}
   {% if full_stop.error %}<p class="error">{{ full_stop.error }}</p>{% endif %}
   <form method="post" action="{{ base_path }}/full-stop" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label>Wake up at (UTC; now {{ full_stop.now | utc_time }}) <input type="datetime-local" name="wake_at" min="{{ full_stop.min }}" max="{{ full_stop.max }}" required></label>
-    <label>Type <code>STOP</code> to confirm <input type="text" name="confirm" autocomplete="off" required pattern="STOP"></label>
-    {% if not full_stop.timer_ok %}<label>Type <code>NO-TIMER</code> to stop without a working wake timer <input type="text" name="confirm_no_timer" autocomplete="off"></label>{% endif %}
-    <button type="submit" class="dangerous">Full stop until then</button>
+    <label>{% trans now=full_stop.now | utc_time %}Wake up at (UTC; now {{ now }}{% endtrans %}) <input type="datetime-local" name="wake_at" min="{{ full_stop.min }}" max="{{ full_stop.max }}" required></label>
+    <label>{% trans %}Type <code>STOP</code> to confirm{% endtrans %} <input type="text" name="confirm" autocomplete="off" required pattern="STOP"></label>
+    {% if not full_stop.timer_ok %}<label>{% trans %}Type <code>NO-TIMER</code> to stop without a working wake timer{% endtrans %} <input type="text" name="confirm_no_timer" autocomplete="off"></label>{% endif %}
+    <button type="submit" class="dangerous">{% trans %}Full stop until then{% endtrans %}</button>
   </form>
-  <p class="muted">To wake it earlier, on the VM as the <code>city</code> user: <code>python3 /srv/city/app/ops/wake.py --now</code>. Between 15 minutes and 90 days ahead.</p>
+  <p class="muted">{% trans %}To wake it earlier, on the VM as the <code>city</code> user: <code>python3 /srv/city/app/ops/wake.py --now</code>. Between 15 minutes and 90 days ahead.{% endtrans %}</p>
   {% endif %}
 </section>
 {% endif %}

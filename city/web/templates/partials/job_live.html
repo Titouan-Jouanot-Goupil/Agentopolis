@@ -1,50 +1,50 @@
 <section id="live" class="job-live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
   <dl class="facts job-state">
-    <dt>Status</dt><dd><span class="badge {{ job.status }}">{{ job.status | replace("_", " ") }}</span>{% if job.pause_reason %} <span class="muted">paused: {{ job.pause_reason }}</span>{% endif %}
-      {% if job.status in ("ready", "retry") %}<span class="muted"> · waiting for a free worker{% if job.depends_on %} and for jobs {{ job.depends_on | join(", ") }}{% endif %}</span>{% endif %}</dd>
-    <dt>Worker</dt><dd>{% if job.worker_name %}<a href="{{ base_path }}/workers/{{ job.worker_slug }}">{{ job.worker_name }}</a> {% with w = {"cost_class": job.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% else %}none yet{% endif %}</dd>
-    {% if job.kind != "idea" %}<dt>Branch</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% if job.base_commit %} <span class="muted">from {{ job.base_commit[:10] }}</span>{% endif %}{% else %}<span class="muted">made when a worker claims it</span>{% endif %}</dd>{% endif %}
-    <dt>Attempts</dt><dd>{{ job.attempts }}{% if job.handoff_count %} · {{ job.handoff_count }} handoffs{% endif %}</dd>
-    {% if job.started_at %}<dt>Started</dt><dd>{{ job.started_at | dt }}{% if job.finished_at %} · finished {{ job.finished_at | dt }}{% endif %}</dd>{% endif %}
+    <dt>{% trans %}Status{% endtrans %}</dt><dd><span class="badge {{ job.status }}">{{ _(job.status | replace("_", " ")) }}</span>{% if job.pause_reason %} <span class="muted">{% trans pause_reason=job.pause_reason %}paused: {{ pause_reason }}{% endtrans %}</span>{% endif %}
+      {% if job.status in ("ready", "retry") %}<span class="muted"> · {% trans %}waiting for a free worker{% endtrans %}{% if job.depends_on %} {% trans depends_on=job.depends_on | join(", ") %}and for jobs {{ depends_on }}{% endtrans %}{% endif %}</span>{% endif %}</dd>
+    <dt>{% trans %}Worker{% endtrans %}</dt><dd>{% if job.worker_name %}<a href="{{ base_path }}/workers/{{ job.worker_slug }}">{{ job.worker_name }}</a> {% with w = {"cost_class": job.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% else %}{% trans %}none yet{% endtrans %}{% endif %}</dd>
+    {% if job.kind != "idea" %}<dt>{% trans %}Branch{% endtrans %}</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% if job.base_commit %} <span class="muted">{% trans base_commit=job.base_commit[:10] %}from {{ base_commit }}{% endtrans %}</span>{% endif %}{% else %}<span class="muted">{% trans %}made when a worker claims it{% endtrans %}</span>{% endif %}</dd>{% endif %}
+    <dt>{% trans %}Attempts{% endtrans %}</dt><dd>{{ job.attempts }}{% if job.handoff_count %} · {% trans handoff_count=job.handoff_count %}{{ handoff_count }} handoffs{% endtrans %}{% endif %}</dd>
+    {% if job.started_at %}<dt>{% trans %}Started{% endtrans %}</dt><dd>{{ job.started_at | dt }}{% if job.finished_at %} · {% trans finished_at=job.finished_at | dt %}finished {{ finished_at }}{% endtrans %}{% endif %}</dd>{% endif %}
   </dl>
   {% if box %}
-  <p class="small"><span class="dot green"></span> Container <code>{{ box.container }}</code>:
-    {% if box.transmitting %}<strong>transmitting</strong>{% else %}quiet on the network{% endif %} (↓ {{ box.rx }} ↑ {{ box.tx }})
-    · {% if box.quiet %}{% if box.quiet_s > 300 %}<span class="error">no output for {{ box.quiet }}</span>{% else %}last output {{ box.quiet }} ago{% endif %}{% else %}no output yet{% endif %}
-    {% if box.mem %}· CPU {{ box.cpu if box.cpu is not none else "…" }} % · {{ box.mem | size }}{% if box.mem_limit %} of {{ box.mem_limit | size }}{% endif %}{% endif %}</p>
+  <p class="small"><span class="dot green"></span> {% trans container=box.container %}Container <code>{{ container }}</code>{% endtrans %}:
+    {% if box.transmitting %}{% trans %}<strong>transmitting</strong>{% endtrans %}{% else %}{% trans %}quiet on the network{% endtrans %}{% endif %} (↓ {{ box.rx }} ↑ {{ box.tx }})
+    · {% if box.quiet %}{% if box.quiet_s > 300 %}<span class="error">{% trans quiet=box.quiet %}no output for {{ quiet }}{% endtrans %}</span>{% else %}{% trans quiet=box.quiet %}last output {{ quiet }} ago{% endtrans %}{% endif %}{% else %}{% trans %}no output yet{% endtrans %}{% endif %}
+    {% if box.mem %}· {% trans cpu=box.cpu if box.cpu is not none else "…" %}CPU {{ cpu }} %{% endtrans %} · {{ box.mem | size }}{% if box.mem_limit %} {% trans mem_limit=box.mem_limit | size %}of {{ mem_limit }}{% endtrans %}{% endif %}{% endif %}</p>
   {% endif %}
   {% if job.last_error %}<p class="error">{{ job.last_error }}</p>{% endif %}
 
   {% set r = job.report %}
   {% if r %}
   <section class="panel job-report">
-    <h2>Report</h2>
+    <h2>{% trans %}Report{% endtrans %}</h2>
     <dl class="facts">
-      {% if r.outcome %}<dt>Outcome</dt><dd><strong>{{ r.outcome | replace("_", " ") }}</strong>{% if r.handoff_reason %} · {{ {"time": "85% of its time budget used", "tokens": "85% of its token budget used", "stop": "its worker was stopped"}.get(r.handoff_reason, r.handoff_reason) }}{% endif %}{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
-      {% if r.model %}<dt>Model</dt><dd>{{ r.model }}</dd>{% endif %}
-      {% if r.run_commits is defined and r.run_commits is not none and r.run_commits != r.commits %}<dt>This run</dt><dd>{{ r.run_commits }} commit{{ "s" if r.run_commits != 1 }} (the branch has the earlier runs' too)</dd>{% endif %}
-      {% if r.duration_s is not none %}<dt>Duration</dt><dd>{{ r.duration_s }} s, exit code {{ r.exit_code }}{% if r.oom_killed %}, out of memory{% endif %}</dd>{% endif %}
-      {% if r.tests %}<dt>Tests</dt><dd>{{ r.tests }}</dd>{% endif %}
-      {% if r.confidence %}<dt>Confidence</dt><dd>{{ r.confidence }}</dd>{% endif %}
-      {% if r.tokens_used %}<dt>Tokens</dt><dd>{{ "{:,}".format(r.tokens_used) }}</dd>{% endif %}
+      {% if r.outcome %}<dt>{% trans %}Outcome{% endtrans %}</dt><dd><strong>{{ _(r.outcome | replace("_", " ")) }}</strong>{% if r.handoff_reason %} · {{ {"time": _("85% of its time budget used"), "tokens": _("85% of its token budget used"), "stop": _("its worker was stopped")}.get(r.handoff_reason, r.handoff_reason) }}{% endif %}{% if r.error %} · <span class="error">{{ r.error }}</span>{% endif %}</dd>{% endif %}
+      {% if r.model %}<dt>{% trans %}Model{% endtrans %}</dt><dd>{{ r.model }}</dd>{% endif %}
+      {% if r.run_commits is defined and r.run_commits is not none and r.run_commits != r.commits %}<dt>{% trans %}This run{% endtrans %}</dt><dd>{% trans run_commits=r.run_commits %}{{ run_commits }} commit (the branch has the earlier runs' too){% pluralize run_commits %}{{ run_commits }} commits (the branch has the earlier runs' too){% endtrans %}</dd>{% endif %}
+      {% if r.duration_s is not none %}<dt>{% trans %}Duration{% endtrans %}</dt><dd>{% trans duration_s=r.duration_s, exit_code=r.exit_code %}{{ duration_s }} s, exit code {{ exit_code }}{% endtrans %}{% if r.oom_killed %}, {% trans %}out of memory{% endtrans %}{% endif %}</dd>{% endif %}
+      {% if r.tests %}<dt>{% trans %}Tests{% endtrans %}</dt><dd>{{ r.tests }}</dd>{% endif %}
+      {% if r.confidence %}<dt>{% trans %}Confidence{% endtrans %}</dt><dd>{{ r.confidence }}</dd>{% endif %}
+      {% if r.tokens_used %}<dt>{% trans %}Tokens{% endtrans %}</dt><dd>{{ "{:,}".format(r.tokens_used) }}</dd>{% endif %}
     </dl>
     {% set v = r.verified %}
     {% if v and v.branch_found %}
-    <h3>Changes on <code>{{ job.branch }}</code> <span class="muted">(checked by the city: {{ v.commits }} commit{{ "s" if v.commits != 1 }}, +{{ v.insertions }} −{{ v.deletions }})</span></h3>
+    <h3>{% trans branch=job.branch %}Changes on <code>{{ branch }}</code>{% endtrans %} <span class="muted">({% trans commits=v.commits, insertions=v.insertions, deletions=v.deletions %}checked by the city: {{ commits }} commit, +{{ insertions }} −{{ deletions }}{% pluralize commits %}checked by the city: {{ commits }} commits, +{{ insertions }} −{{ deletions }}{% endtrans %})</span></h3>
     {% if v.files %}<ul class="plain files">{% for f in v.files %}<li><code>{{ f.path }}</code> <span class="muted">+{{ f.added if f.added is not none else "bin" }} −{{ f.deleted if f.deleted is not none else "bin" }}</span></li>{% endfor %}</ul>
-    {% else %}<p class="muted">No file changed.</p>{% endif %}
-    {% elif v and v.error %}<p class="error">Could not read the job's branch: {{ v.error }}</p>{% endif %}
-    {% if r.answers %}<h3>Your answers <span class="muted">(by {{ r.answered_by }})</span></h3>
+    {% else %}<p class="muted">{% trans %}No file changed.{% endtrans %}</p>{% endif %}
+    {% elif v and v.error %}<p class="error">{% trans error=v.error %}Could not read the job's branch: {{ error }}{% endtrans %}</p>{% endif %}
+    {% if r.answers %}<h3>{% trans %}Your answers{% endtrans %} <span class="muted">({% trans answered_by=r.answered_by %}by {{ answered_by }}{% endtrans %})</span></h3>
     <dl class="qa">{% for qa in r.answers %}<dt>{{ qa.question }}</dt><dd>{{ qa.answer }}</dd>{% endfor %}</dl>{% endif %}
-    {% if r.questions %}<h3>Questions</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
-    {% if r.summary %}<h3>Worker's summary <span class="muted">(written by the model: check it)</span></h3><pre class="log">{{ r.summary | plain }}</pre>{% endif %}
-    {% if r.handoff %}<h3>Handoff <span class="muted">({% if r.handoff_by == "model" %}written by the model, ending with the city's facts: check it{% else %}written by the city from git and the progress log{% endif %})</span></h3><pre class="log">{{ r.handoff | plain }}</pre>{% endif %}
+    {% if r.questions %}<h3>{% trans %}Questions{% endtrans %}</h3><ul>{% for q in r.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+    {% if r.summary %}<h3>{% trans %}Worker's summary{% endtrans %} <span class="muted">({% trans %}written by the model: check it{% endtrans %})</span></h3><pre class="log">{{ r.summary | plain }}</pre>{% endif %}
+    {% if r.handoff %}<h3>{% trans %}Handoff{% endtrans %} <span class="muted">({% if r.handoff_by == "model" %}{% trans %}written by the model, ending with the city's facts: check it{% endtrans %}{% else %}{% trans %}written by the city from git and the progress log{% endtrans %}{% endif %})</span></h3><pre class="log">{{ r.handoff | plain }}</pre>{% endif %}
   </section>
   {% endif %}
 
   {% if job.log_tail %}
   <section class="job-log">
-    <h2>{{ "Live log" if job.status == "claimed" else "Log" }} <span class="muted">(last lines)</span></h2>
+    <h2>{{ _("Live log") if job.status == "claimed" else _("Log") }} <span class="muted">({% trans %}last lines{% endtrans %})</span></h2>
     <pre class="log">{{ job.log_tail | plain }}</pre>
   </section>
   {% endif %}

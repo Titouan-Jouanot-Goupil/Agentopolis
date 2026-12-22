@@ -1,62 +1,62 @@
 {% extends "base.html" %}
-{% block title %}Projects · Agentopolis{% endblock %}
+{% block title %}{% trans %}Projects{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 {% from "partials/help.html" import help %}
-<h1>Projects {{ help("projects") }}</h1>
+<h1>{% trans %}Projects{% endtrans %} {{ help("projects") }}</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
 {% if projects %}
 <table class="stack project-table">
-  <thead><tr><th>Project</th><th>Source</th><th>Repository</th><th>Status</th><th>Jobs</th></tr></thead>
+  <thead><tr><th>{% trans %}Project{% endtrans %}</th><th>{% trans %}Source{% endtrans %}</th><th>{% trans %}Repository{% endtrans %}</th><th>{% trans %}Status{% endtrans %}</th><th>{% trans %}Jobs{% endtrans %}</th></tr></thead>
   <tbody>
   {% for p in projects %}
   <tr>
     <td class="lead"><a href="{{ base_path }}/projects/{{ p.id }}"><strong>{{ p.name }}</strong></a></td>
-    <td class="muted url" data-label="Source">{{ p.repo_url or "empty" }}</td>
-    <td data-label="Repository">{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
-    <td data-label="Status"><span class="badge {{ p.status }}">{{ p.status }}</span></td>
-    <td data-label="Jobs">{{ p.jobs_ready }} ready · {{ p.jobs_running }} running · {{ p.jobs_in_review }} in review · {{ p.jobs_total }} total</td>
+    <td class="muted url" data-label="{% trans %}Source{% endtrans %}">{{ p.repo_url or "empty" }}</td>
+    <td data-label="{% trans %}Repository{% endtrans %}">{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
+    <td data-label="{% trans %}Status{% endtrans %}"><span class="badge {{ p.status }}">{{ _(p.status) }}</span></td>
+    <td data-label="{% trans %}Jobs{% endtrans %}">{% trans jobs_ready=p.jobs_ready, jobs_running=p.jobs_running, jobs_in_review=p.jobs_in_review, jobs_total=p.jobs_total %}{{ jobs_ready }} ready · {{ jobs_running }} running · {{ jobs_in_review }} in review · {{ jobs_total }} total{% endtrans %}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="muted">No project yet.</p>
+<p class="muted">{% trans %}No project yet.{% endtrans %}</p>
 {% endif %}
 
 <div class="cols">
   <section class="panel">
-    <h2>Clone a repository</h2>
+    <h2>{% trans %}Clone a repository{% endtrans %}</h2>
     <form method="post" action="{{ base_path }}/projects">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="url">Git URL</label>
-      <input id="url" name="url" value="{{ form.url or '' }}" placeholder="https://github.com/you/site.git" required maxlength="300">
-      <p class="muted">HTTPS or SSH, on {{ hosts | join(", ") }}.</p>
-      <label for="ccred">Credential <span class="muted">(for a private repository)</span></label>
+      <label for="url">{% trans %}Git URL{% endtrans %}</label>
+      <input id="url" name="url" value="{{ form.url or '' }}" placeholder="{% trans %}https://github.com/you/site.git{% endtrans %}" required maxlength="300">
+      <p class="muted">{% trans hosts=hosts | join(", ") %}HTTPS or SSH, on {{ hosts }}{% endtrans %}.</p>
+      <label for="ccred">{% trans %}Credential{% endtrans %} <span class="muted">({% trans %}for a private repository{% endtrans %})</span></label>
       <select id="ccred" name="credential">
-        <option value="">None: a public repository</option>
-        {% for c in credentials %}<option value="{{ c.name }}"{% if form.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ "deploy key: SSH URL" if c.kind == "ssh" else "token for " ~ c.host ~ ": HTTPS URL" }})</option>{% endfor %}
+        <option value="">{% trans %}None: a public repository{% endtrans %}</option>
+        {% for c in credentials %}<option value="{{ c.name }}"{% if form.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ _("deploy key: SSH URL") if c.kind == "ssh" else _("token for {host}: HTTPS URL", host=c.host) }})</option>{% endfor %}
       </select>
-      <p class="muted small">{% if credentials %}A deploy key needs the SSH URL (<code>git@gitlab.com:you/repo.git</code>), a token the HTTPS one. {% endif %}Add one in <a href="{{ base_path }}/settings#git">Settings, Git credentials</a>.</p>
-      <label for="cname">Name <span class="muted">(optional, taken from the URL)</span></label>
+      <p class="muted small">{% if credentials %}{% trans %}A deploy key needs the SSH URL (<code>git@gitlab.com:you/repo.git</code>), a token the HTTPS one.{% endtrans %} {% endif %}{% trans %}Add one in{% endtrans %} <a href="{{ base_path }}/settings#git">{% trans %}Settings, Git credentials{% endtrans %}</a>.</p>
+      <label for="cname">{% trans %}Name{% endtrans %} <span class="muted">({% trans %}optional, taken from the URL{% endtrans %})</span></label>
       <input id="cname" name="name" value="{{ form.name or '' }}" maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}">
       <div class="row">
-        <button type="button" class="secondary" hx-post="{{ base_path }}/projects/check" hx-target="#check" hx-swap="innerHTML">Check</button>
-        <button type="submit">Clone</button>
+        <button type="button" class="secondary" hx-post="{{ base_path }}/projects/check" hx-target="#check" hx-swap="innerHTML">{% trans %}Check{% endtrans %}</button>
+        <button type="submit">{% trans %}Clone{% endtrans %}</button>
       </div>
     </form>
     <div id="check" aria-live="polite"></div>
   </section>
   <section class="panel">
-    <h2>Start an empty project</h2>
+    <h2>{% trans %}Start an empty project{% endtrans %}</h2>
     <form method="post" action="{{ base_path }}/projects">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="ename">Name</label>
-      <input id="ename" name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="sandbox">
-      <p class="muted">A new git repository with one empty commit on <code>main</code>.</p>
-      <button type="submit">Create</button>
+      <label for="ename">{% trans %}Name{% endtrans %}</label>
+      <input id="ename" name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="{% trans %}sandbox{% endtrans %}">
+      <p class="muted">{% trans %}A new git repository with one empty commit on <code>main</code>{% endtrans %}.</p>
+      <button type="submit">{% trans %}Create{% endtrans %}</button>
     </form>
   </section>
 </div>
-<p class="muted">Every project starts paused: press Start on its page when jobs may run on it.</p>
+<p class="muted">{% trans %}Every project starts paused: press Start on its page when jobs may run on it.{% endtrans %}</p>
 {% endblock %}

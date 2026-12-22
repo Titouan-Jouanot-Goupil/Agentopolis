@@ -1,29 +1,29 @@
 {% extends "base.html" %}
-{% block title %}Test run #{{ run.id }} · Agentopolis{% endblock %}
+{% block title %}{% trans id=run.id %}Test run #{{ id }}{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
-<p><a href="{{ base_path }}/security#tests">← Security</a></p>
+<p><a href="{{ base_path }}/security#tests">← {% trans %}Security{% endtrans %}</a></p>
 <h1>{{ title }} #{{ run.id }}</h1>
 <dl class="facts">
-  <dt>Why</dt><dd>{{ run.trigger }}</dd>
-  <dt>Started</dt><dd>{{ run.started_at | dt }}</dd>
-  <dt>Ended</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}running{% endif %}</dd>
-  <dt>Result</dt><dd>{{ results.get(run.result, run.result) }}</dd>
-  {% if run.summary.expected %}<dt>Expected</dt><dd>{{ run.summary.expected }}</dd>{% endif %}
-  {% if run.summary.error %}<dt>Why it failed</dt><dd class="error">{{ run.summary.error }}</dd>{% endif %}
+  <dt>{% trans %}Why{% endtrans %}</dt><dd>{{ run.trigger }}</dd>
+  <dt>{% trans %}Started{% endtrans %}</dt><dd>{{ run.started_at | dt }}</dd>
+  <dt>{% trans %}Ended{% endtrans %}</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}{% trans %}running{% endtrans %}{% endif %}</dd>
+  <dt>{% trans %}Result{% endtrans %}</dt><dd>{{ results.get(run.result, run.result) }}</dd>
+  {% if run.summary.expected %}<dt>{% trans %}Expected{% endtrans %}</dt><dd>{{ _(run.summary.expected) }}</dd>{% endif %}
+  {% if run.summary.error %}<dt>{% trans %}Why it failed{% endtrans %}</dt><dd class="error">{{ run.summary.error }}</dd>{% endif %}
 </dl>
 <section class="panel">
-  <h2>Summary</h2>
+  <h2>{% trans %}Summary{% endtrans %}</h2>
   <dl class="facts small">{% for k, val in run.summary | dictsort %}{% if k not in ("expected", "error", "shots") %}
-    <dt>{{ k | replace("_", " ") }}</dt><dd>{% if val is mapping %}{% for a, b in val | dictsort %}{{ a }}: {{ b }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif val is iterable and val is not string %}{{ val | join(", ") }}{% else %}{{ val }}{% endif %}</dd>
+    <dt>{{ _(k | replace("_", " ")) }}</dt><dd>{% if val is mapping %}{% for a, b in val | dictsort %}{{ a }}: {{ b }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif val is iterable and val is not string %}{{ val | join(", ") }}{% else %}{{ val }}{% endif %}</dd>
   {% endif %}{% endfor %}</dl>
 </section>
 {% if run.summary.shots %}<section class="panel">
-  <h2>Screenshots</h2>
-  <p class="muted small">At 360, 768 and 1280 px wide. Only the last layout check keeps them.</p>
-  <div class="shots">{% for s in run.summary.shots %}{% set name, page = s.split(" ", 1) %}<figure><a href="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}"><img src="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}" alt="{{ page }}, {{ name[3:-4] }} px wide" loading="lazy"></a><figcaption class="small">{{ page }} · {{ name[3:-4] }} px</figcaption></figure>{% endfor %}</div>
+  <h2>{% trans %}Screenshots{% endtrans %}</h2>
+  <p class="muted small">{% trans %}At 360, 768 and 1280 px wide. Only the last layout check keeps them.{% endtrans %}</p>
+  <div class="shots">{% for s in run.summary.shots %}{% set name, page = s.split(" ", 1) %}<figure><a href="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}"><img src="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}" alt="{{ page }}, {% trans name=name[3:-4] %}{{ name }} px wide{% endtrans %}" loading="lazy"></a><figcaption class="small">{{ page }} · {% trans name=name[3:-4] %}{{ name }} px{% endtrans %}</figcaption></figure>{% endfor %}</div>
 </section>{% endif %}
 <section class="panel">
-  <h2>Log</h2>
+  <h2>{% trans %}Log{% endtrans %}</h2>
   <pre class="log"{% if not run.finished_at %} hx-get="{{ base_path }}/security/tests/{{ run.id }}" hx-select="pre.log" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>{{ run.log | plain }}</pre>
 </section>
 {% endblock %}

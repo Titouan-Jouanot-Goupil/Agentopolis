@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Preview for job {{ job.id }} · Agentopolis{% endblock %}
+{% block title %}{% trans id=job.id %}Preview for job {{ id }}{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 <div class="job-preview-screen">
   <header class="job-preview-bar">
-    <a href="{{ base_path }}/jobs/{{ job.id }}">&larr; Back to job {{ job.id }}</a>
-    <a href="{{ preview_url }}" target="_blank" rel="noopener noreferrer">Open in browser</a>
+    <a href="{{ base_path }}/jobs/{{ job.id }}">{% trans id=job.id %}&larr; Back to job {{ id }}{% endtrans %}</a>
+    <a href="{{ preview_url }}" target="_blank" rel="noopener noreferrer">{% trans %}Open in browser{% endtrans %}</a>
   </header>
-  <iframe class="job-preview-frame" title="Preview for job {{ job.id }}"
+  <iframe class="job-preview-frame" title="{% trans id=job.id %}Preview for job {{ id }}{% endtrans %}"
     src="{{ base_path }}/preview/{{ job.id }}/"
     sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
 </div>

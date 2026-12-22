@@ -1,9 +1,11 @@
 """The website's languages.
 
-English is the source: templates write `_("Send")` and Python writes `tr("Send")`. Each other
-language is one file, `city/web/locales/<code>.json`: {"name": "Français", "strings": {"Send":
-"Envoyer"}}. Dropping a file there adds the language and its button; a text it lacks stays in
-English. Values go in braces: `_("{n} questions waiting", n=3)`.
+English is the source. Templates write `{% trans n=jobs | length %}{{ n }} jobs{% endtrans %}`
+(Jinja's own block: its key is "%(n)s jobs", HTML inside is kept, `{% pluralize %}` works) or
+`{{ _("Send") }}` inside an expression; Python writes `tr("Send")`, with values in braces:
+`tr("{n} min ago", n=3)`. Each other language is one file, `city/web/locales/<code>.json`:
+{"name": "Français", "strings": {"Send": "Envoyer"}}. Dropping a file there adds the language
+and its button; a text it lacks stays in English.
 """
 
 from __future__ import annotations
@@ -46,7 +48,47 @@ def tr(text: str, **values: object) -> str:
     return out.format(**values) if values else out
 
 
-TEMPLATE_GLOBALS = {"_": tr, "language": current, "languages": others}
+def _gettext(text: str) -> str:
+    return LANGUAGES[current()]["strings"].get(text, text)
+
+
+def _ngettext(one: str, many: str, n: int) -> str:
+    """French counts 0 as singular, English does not; other languages use the English rule."""
+    single = n < 2 if current() == "fr" else n == 1
+    return _gettext(one if single else many)
+
+
+# What the scripts in static/ write themselves, through cityText() in pwa.js.
+SCRIPT_TEXTS = (
+    "Copied",
+    "Select and copy",
+    "Push notifications are not supported here. On iPhone, open the city from its Home Screen app (iOS 16.4 or later).",
+    "Asking for permission...",
+    "Notifications are blocked for this site: allow them in the browser or phone settings, then press Enable again.",
+    "Notification permission was not granted.",
+    "Preparing the service worker...",
+    "The service worker is not active yet: reload the page, then press Enable again.",
+    "Registering this phone...",
+    "Notifications enabled on this phone. Press \"Send test\" to check.",
+    "Notifications disabled.",
+    "Test sent.",
+    "Stop dictation",
+    "🎙 Dictate",
+)
+
+
+def script_texts() -> dict[str, str]:
+    """The current language's SCRIPT_TEXTS; empty in English."""
+    strings = LANGUAGES[current()]["strings"]
+    return {t: strings[t] for t in SCRIPT_TEXTS if t in strings}
+
+
+def install(env) -> None:
+    """Give a Jinja environment `{% trans %}`, `_()`, `language()` and `languages()`."""
+    env.policies["ext.i18n.trimmed"] = True              # a line break in a template is a space
+    env.add_extension("jinja2.ext.i18n")
+    env.install_gettext_callables(_gettext, _ngettext, newstyle=True)
+    env.globals.update({"_": tr, "language": current, "languages": others, "script_texts": script_texts})
 
 
 class Language:

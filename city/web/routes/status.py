@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from city.version import version_text
 from city.web.pages import admin, render
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -36,12 +37,12 @@ def uptime(seconds: int) -> str:
 def volume_part(name: str, size: int, project: str) -> dict:
     short = name.removeprefix(f"{project}_")
     if short in VOLUMES:
-        label, note = VOLUMES[short]
+        label, note = (tr(x) for x in VOLUMES[short])
     elif short.startswith("login-"):
-        label, note = f"Login of {short.removeprefix('login-')}", "a worker's own sign-in volume"
+        label, note = tr("Login of {worker}", worker=short.removeprefix("login-")), tr("a worker's own sign-in volume")
     else:
-        label, note = f"Volume {name}", "a Docker volume"
-    return {"label": label, "size": size, "note": f"{note} (volume {name})"}
+        label, note = tr("Volume {name}", name=name), tr("a Docker volume")
+    return {"label": label, "size": size, "note": tr("{note} (volume {name})", note=note, name=name)}
 
 
 def view(snap: dict | None, project: str, now: datetime) -> dict | None:
@@ -69,15 +70,15 @@ def view(snap: dict | None, project: str, now: datetime) -> dict | None:
                                 "mem_percent": pct(c["mem_used"], c["mem_limit"] if limited else h["mem_total"])})
     disk = snap.get("disk")
     if disk:
-        parts = [{"label": "Docker images", "size": disk["images"],
-                  "note": f"{disk['image_count']} images: the city's, the workers' and the models' runtime"}]
+        parts = [{"label": tr("Docker images"), "size": disk["images"],
+                  "note": tr("{n} images: the city's, the workers' and the models' runtime", n=disk["image_count"])}]
         parts += [volume_part(x["name"], x["size"], project) for x in disk["volumes"]]
         parts += [
-            {"label": "Projects", "size": disk["projects"],
-             "note": "/srv/city/projects: clones, job workspaces and logs"},
-            {"label": "Build cache", "size": disk["build_cache"],
-             "note": "left by image builds; docker builder prune frees it (the next build is slower)"},
-            {"label": "Containers' own files", "size": disk["containers"], "note": "what containers wrote outside volumes"},
+            {"label": tr("Projects"), "size": disk["projects"],
+             "note": tr("/srv/city/projects: clones, job workspaces and logs")},
+            {"label": tr("Build cache"), "size": disk["build_cache"],
+             "note": tr("left by image builds; docker builder prune frees it (the next build is slower)")},
+            {"label": tr("Containers' own files"), "size": disk["containers"], "note": tr("what containers wrote outside volumes")},
         ]
         parts = [p for p in parts if p["size"] > 0]
         parts.sort(key=lambda p: p["size"], reverse=True)

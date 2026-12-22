@@ -25,6 +25,7 @@ from city.web import citymap
 from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
 from city.web.pages import admin, checked_form, fmt_ago, go, render, signed_in
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -79,21 +80,21 @@ async def city_full_stop(request: Request) -> Response:
         return go(request, "/?full_stop_error=" + quote(why) + "#full-stop")
 
     if str(form.get("confirm", "")).strip() != fullstop.CONFIRM:
-        return refuse(f"type {fullstop.CONFIRM} to confirm")
+        return refuse(tr("type {CONFIRM} to confirm", CONFIRM=fullstop.CONFIRM))
     try:
         when = fullstop.parse_wake(str(form.get("wake_at", "")))
     except ValueError:
-        return refuse("pick a wake date and time")
+        return refuse(tr("pick a wake date and time"))
     why = fullstop.check_wake(when, now)
     if why:
         return refuse(why)
     if not fullstop.timer_ok(now) and str(form.get("confirm_no_timer", "")).strip() != fullstop.CONFIRM_NO_TIMER:
-        return refuse(f"the wake timer is not running: type {fullstop.CONFIRM_NO_TIMER} to stop anyway")
+        return refuse(tr("the wake timer is not running: type {CONFIRM_NO_TIMER} to stop anyway", CONFIRM_NO_TIMER=fullstop.CONFIRM_NO_TIMER))
     if await records.patch_running():
-        return refuse("a patch run is running: try again after it")
+        return refuse(tr("a patch run is running: try again after it"))
     task = await records.stask_create("full_stop", session.admin_name, {"wake_at": when.astimezone(UTC).isoformat()})
     if task is None:
-        return refuse("a full stop is already on its way")
+        return refuse(tr("a full stop is already on its way"))
     return go(request, "/#full-stop")
 
 
@@ -115,14 +116,13 @@ async def banner(request: Request) -> Response:
         items = citymap.problems(v, request.app.state.settings.incident_minutes)
         city = await records.city_paused()
         if city:
-            items.append(f"The city is paused by {city.get('by')}: no job starts until it is resumed.")
+            items.append(tr("The city is paused by {by}: no job starts until it is resumed.", by=city.get('by')))
         patch = await records.patch_running()
         if patch:
             images = ", ".join(i.get("image", "") for i in patch.get("images", []) if i.get("image"))
             images = images or "preparing"
             activity.append({
-                "text": f"Deploying city images (patch run #{patch['id']}, {patch['trigger']}, "
-                        f"started {fmt_ago(patch['started_at'])}): {images}",
+                "text": tr("Deploying city images (patch run #{id}, {trigger}, started {started_at}): {images}", id=patch['id'], trigger=patch['trigger'], started_at=fmt_ago(patch['started_at']), images=images),
                 "href": f"/security/runs/{patch['id']}",
             })
         tasks = await records.stasks_open()
@@ -130,7 +130,7 @@ async def banner(request: Request) -> Response:
             if task["kind"] == "patch" and patch:
                 continue
             since = task.get("started_at") if task["status"] == "running" else task.get("created_at")
-            activity.append({"text": f"{task['kind'].capitalize()} task {task['status']} since {fmt_ago(since)}",
+            activity.append({"text": tr("{capitalize} task {status} since {since}", capitalize=task['kind'].capitalize(), status=task['status'], since=fmt_ago(since)),
                              "href": "/security"})
     return render(request, "partials/banner.html", session, items=items, activity=activity)
 

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
-from city.web.i18n import TEMPLATE_GLOBALS
+from city.web import i18n
 from city.workers.files import WorkerFile, load_worker_text
 
 
@@ -103,7 +103,7 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "city" / "web" / "templates
 
 def _make_env():
     env = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True)
-    env.globals.update(TEMPLATE_GLOBALS)
+    i18n.install(env)
     env.filters["dt"] = lambda v: str(v or "")
     env.filters["ago"] = lambda v: str(v or "")
     env.filters["plain"] = lambda v: str(v or "")

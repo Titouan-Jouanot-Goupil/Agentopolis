@@ -1,115 +1,115 @@
 {% extends "base.html" %}
-{% block title %}Planner · Agentopolis{% endblock %}
+{% block title %}{% trans %}Planner{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 {% from "partials/help.html" import help %}
 {% if up %}
 {% set tty = base_path ~ "/planner/tty/?fontSize=" ~ font_size ~ "&t=" ~ cache_buster %}
 <div class="pagehead">
-  <h1>Planner {{ help("planner") }}</h1>
+  <h1>{% trans %}Planner{% endtrans %} {{ help("planner") }}</h1>
   <p class="row tight small termtools">
-    <span class="muted">Text</span>
+    <span class="muted">{% trans %}Text{% endtrans %}</span>
     {% for s in sizes %}<a href="{{ base_path }}/planner?text={{ s }}"{% if s == text %} aria-current="true"{% endif %}>{{ s }}</a>{% endfor %}
-    <a href="{{ tty }}" target="_blank" rel="noopener">Own tab</a>
+    <a href="{{ tty }}" target="_blank" rel="noopener">{% trans %}Own tab{% endtrans %}</a>
   </p>
 </div>
-<iframe class="terminal" src="{{ tty }}" title="Planner terminal"></iframe>
-<p class="row tight small termkeys" role="group" aria-label="Terminal keys">
-  <button type="button" data-key="esc">Esc</button>
-  <button type="button" data-key="tab">Tab</button>
+<iframe class="terminal" src="{{ tty }}" title="{% trans %}Planner terminal{% endtrans %}"></iframe>
+<p class="row tight small termkeys" role="group" aria-label="{% trans %}Terminal keys{% endtrans %}">
+  <button type="button" data-key="esc">{% trans %}Esc{% endtrans %}</button>
+  <button type="button" data-key="tab">{% trans %}Tab{% endtrans %}</button>
   <button type="button" data-key="up">↑</button>
   <button type="button" data-key="down">↓</button>
   <button type="button" data-key="left">←</button>
   <button type="button" data-key="right">→</button>
-  <button type="button" data-key="ctrlc">Ctrl-C</button>
-  <button type="button" data-key="enter">Enter</button>
-  <button type="button" id="voice-start" hidden>🎙 Dictate</button>
+  <button type="button" data-key="ctrlc">{% trans %}Ctrl-C{% endtrans %}</button>
+  <button type="button" data-key="enter">{% trans %}Enter{% endtrans %}</button>
+  <button type="button" id="voice-start" hidden>{% trans %}🎙 Dictate{% endtrans %}</button>
 </p>
 <script src="{{ base_path }}/static/planner-keys.js" defer></script>
-<section class="planner-voice" aria-label="Voice input">
+<section class="planner-voice" aria-label="{% trans %}Voice input{% endtrans %}">
   <p class="row tight small">
-    <label for="voice-language" class="small">Language</label>
-    <select id="voice-language" aria-label="Voice input language">
-      <option value="en-US">English</option>
-      <option value="fr-FR">French</option>
+    <label for="voice-language" class="small">{% trans %}Language{% endtrans %}</label>
+    <select id="voice-language" aria-label="{% trans %}Voice input language{% endtrans %}">
+      <option value="en-US">{% trans %}English{% endtrans %}</option>
+      <option value="fr-FR">{% trans %}French{% endtrans %}</option>
     </select>
   </p>
-  <p id="voice-unsupported" class="muted small" hidden>Voice input needs Chrome, Edge or Safari.</p>
-  <label for="voice-transcript" class="small">Transcript</label>
+  <p id="voice-unsupported" class="muted small" hidden>{% trans %}Voice input needs Chrome, Edge or Safari.{% endtrans %}</p>
+  <label for="voice-transcript" class="small">{% trans %}Transcript{% endtrans %}</label>
   <textarea id="voice-transcript" rows="3" class="code" aria-label="Editable voice transcript"></textarea>
   <p class="row tight">
-    <button type="button" id="voice-send">Send to terminal</button>
-    <button type="button" id="voice-clear">Clear</button>
+    <button type="button" id="voice-send">{% trans %}Send to terminal{% endtrans %}</button>
+    <button type="button" id="voice-clear">{% trans %}Clear{% endtrans %}</button>
   </p>
-  <p class="muted small">In Chrome and Edge, speech is sent to Google or Microsoft speech services for transcription. The city never receives or stores audio.</p>
+  <p class="muted small">{% trans %}In Chrome and Edge, speech is sent to Google or Microsoft speech services for transcription. The city never receives or stores audio.{% endtrans %}</p>
 </section>
 <script src="{{ base_path }}/static/planner-voice.js" defer></script>
-<p class="muted small">Claude Code in <code>/srv/city/projects</code>, in a tmux session that keeps running when you close this page. It starts the first time this page opens.</p>
+<p class="muted small">{% trans %}Claude Code in <code>/srv/city/projects</code>, in a tmux session that keeps running when you close this page. It starts the first time this page opens.{% endtrans %}</p>
 <details class="small">
-  <summary>Signing in and costs</summary>
+  <summary>{% trans %}Signing in and costs{% endtrans %}</summary>
   <ul>
-    <li>Sign in with your Claude Pro account (claude.ai) when Claude Code asks. The city refuses API keys and any other provider; <code>/status</code> shows the login method.</li>
-    <li>Every message uses your Pro limits. Keep <strong>extra usage</strong> off in claude.ai, Settings, Usage: otherwise Claude Code can be billed at API rates once the limits are used.</li>
-    <li>The planner works on the projects through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page. It can also change the city itself (its code, settings and Docker), and asks you before every push.</li>
-    <li>Ctrl-b d detaches; <code>exit</code> after Claude Code ends closes the session, and the next visit starts a new one.</li>
-    <li>On a phone, "Own tab" gives the terminal the whole screen, and landscape gives it more columns.</li>
-    <li>On a phone, the keys under the terminal send Esc, Tab, arrows, Ctrl-C and Enter (Esc leaves /usage).</li>
+    <li>{% trans %}Sign in with your Claude Pro account (claude.ai) when Claude Code asks. The city refuses API keys and any other provider; <code>/status</code> shows the login method.{% endtrans %}</li>
+    <li>{% trans %}Every message uses your Pro limits. Keep <strong>extra usage</strong> off in claude.ai, Settings, Usage: otherwise Claude Code can be billed at API rates once the limits are used.{% endtrans %}</li>
+    <li>{% trans %}The planner works on the projects through its MCP tools (projects, jobs, workers). A clone it asks for waits for your approval on the Projects page. It can also change the city itself (its code, settings and Docker), and asks you before every push.{% endtrans %}</li>
+    <li>{% trans %}Ctrl-b d detaches; <code>exit</code> after Claude Code ends closes the session, and the next visit starts a new one.{% endtrans %}</li>
+    <li>{% trans %}On a phone, "Own tab" gives the terminal the whole screen, and landscape gives it more columns.{% endtrans %}</li>
+    <li>{% trans %}On a phone, the keys under the terminal send Esc, Tab, arrows, Ctrl-C and Enter (Esc leaves /usage).{% endtrans %}</li>
   </ul>
 </details>
 {% else %}
-<h1>Planner {{ help("planner") }}</h1>
+<h1>{% trans %}Planner{% endtrans %} {{ help("planner") }}</h1>
 <section class="panel">
-  <p><span class="dot error"></span> <strong>The planner is not running.</strong> Its terminal socket is missing.</p>
-  <p class="small">On the VM, as the <code>city</code> user: <code>cd /srv/city/app && docker compose up -d --build planner</code></p>
+  <p><span class="dot error"></span> {% trans %}<strong>The planner is not running.</strong> Its terminal socket is missing.{% endtrans %}</p>
+  <p class="small">{% trans %}On the VM, as the <code>city</code> user: <code>cd /srv/city/app && docker compose up -d --build planner</code>{% endtrans %}</p>
 </section>
 {% endif %}
 
 <section class="panel" id="audits">
-  <h2>Audit days</h2>
-  <p class="muted small">On the days you pick, the city starts one headless planner run that audits the city (and, if you want, the other projects) and files jobs, to use your remaining Pro allowance before it resets. It waits until your own session here is quiet. A headless run cannot read how much allowance is left: it works through the areas in order and stops at the first usage-limit message; the floor below is told to the run as a target.{% if audit_last %} Last audit: {{ audit_last }}.{% endif %}</p>
+  <h2>{% trans %}Audit days{% endtrans %}</h2>
+  <p class="muted small">{% trans %}On the days you pick, the city starts one headless planner run that audits the city (and, if you want, the other projects) and files jobs, to use your remaining Pro allowance before it resets. It waits until your own session here is quiet. A headless run cannot read how much allowance is left: it works through the areas in order and stops at the first usage-limit message; the floor below is told to the run as a target.{% endtrans %}{% if audit_last %} {% trans audit_last=audit_last %}Last audit: {{ audit_last }}{% endtrans %}.{% endif %}</p>
   {% for e in audit_errors %}<p class="error small" role="alert">{{ e }}</p>{% endfor %}
   {% if audit_note %}<p class="note small" role="status">{{ audit_note }}</p>{% endif %}
   <form method="post" action="{{ base_path }}/planner/audit" class="audit-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="choice"><input type="checkbox" name="enabled"{% if audit.enabled %} checked{% endif %}> Run audits</label>
-    <fieldset><legend>Days</legend>
+    <label class="choice"><input type="checkbox" name="enabled"{% if audit.enabled %} checked{% endif %}> {% trans %}Run audits{% endtrans %}</label>
+    <fieldset><legend>{% trans %}Days{% endtrans %}</legend>
       {% for d in weekdays %}<label class="choice"><input type="checkbox" name="days" value="{{ d }}"{% if d in audit.days %} checked{% endif %}> {{ d | capitalize }}</label> {% endfor %}
     </fieldset>
-    <label for="audit-time">Start time (UTC); saved: {{ audit.time | utc_time }}</label>
+    <label for="audit-time">{% trans time=audit.time | utc_time %}Start time (UTC); saved: {{ time }}{% endtrans %}</label>
     <input id="audit-time" name="time" type="time" value="{{ audit.time }}" required>
-    <fieldset><legend>Areas</legend>
-      {% for key, label in audit_areas.items() %}<label class="choice"><input type="checkbox" name="areas" value="{{ key }}"{% if key in audit.areas %} checked{% endif %}> {{ label }}</label>{% endfor %}
+    <fieldset><legend>{% trans %}Areas{% endtrans %}</legend>
+      {% for key, label in audit_areas.items() %}<label class="choice"><input type="checkbox" name="areas" value="{{ key }}"{% if key in audit.areas %} checked{% endif %}> {{ _(label) }}</label>{% endfor %}
     </fieldset>
-    <label class="choice"><input type="checkbox" name="projects"{% if audit.projects %} checked{% endif %}> Also the other projects, after the city</label>
-    <label for="audit-floor">Stop when this much of the Pro allowance is left (%)</label>
+    <label class="choice"><input type="checkbox" name="projects"{% if audit.projects %} checked{% endif %}> {% trans %}Also the other projects, after the city{% endtrans %}</label>
+    <label for="audit-floor">{% trans %}Stop when this much of the Pro allowance is left (%){% endtrans %}</label>
     <input id="audit-floor" name="floor" type="number" min="0" max="50" value="{{ audit.floor }}" required>
-    <label for="audit-minutes">Time limit of the run (minutes)</label>
+    <label for="audit-minutes">{% trans %}Time limit of the run (minutes){% endtrans %}</label>
     <input id="audit-minutes" name="minutes" type="number" min="20" max="240" value="{{ audit.minutes }}" required>
-    <button type="submit">Save</button>
+    <button type="submit">{% trans %}Save{% endtrans %}</button>
   </form>
 </section>
 
 <section class="panel" id="reviews">
-  <h2>Automatic reviews {{ help("auto-reviews") }}</h2>
+  <h2>{% trans %}Automatic reviews{% endtrans %} {{ help("auto-reviews") }}</h2>
   {% if s.planner_auto_review %}
-  <p class="muted small">When jobs reach review (and their build check is done), the dispatcher starts a headless planner run that reviews, accepts and merges, retries, and opens pull requests. It waits until your own session here has been quiet for {{ s.planner_idle_minutes }} min; at most one run every {{ s.planner_review_minutes }} min and {{ s.planner_reviews_per_day }} a day. Each run uses your Pro limits; a limit message makes it sleep until the reset. What needs you goes under "For the admin" in the planner's notes. Settings: <code>planner_auto_review</code> and the lines after it in settings.toml.</p>
+  <p class="muted small">{% trans planner_idle_minutes=s.planner_idle_minutes, planner_review_minutes=s.planner_review_minutes, planner_reviews_per_day=s.planner_reviews_per_day %}When jobs reach review (and their build check is done), the dispatcher starts a headless planner run that reviews, accepts and merges, retries, and opens pull requests. It waits until your own session here has been quiet for {{ planner_idle_minutes }} min; at most one run every {{ planner_review_minutes }} min and {{ planner_reviews_per_day }} a day. Each run uses your Pro limits; a limit message makes it sleep until the reset. What needs you goes under "For the admin" in the planner's notes. Settings: <code>planner_auto_review</code> and the lines after it in settings.toml.{% endtrans %}</p>
   {% else %}
-  <p class="muted small">Off (<code>planner_auto_review = false</code> in settings.toml): jobs wait in review until you ask the planner.</p>
+  <p class="muted small">{% trans %}Off (<code>planner_auto_review = false</code> in settings.toml): jobs wait in review until you ask the planner.{% endtrans %}</p>
   {% endif %}
   {% if s.issues_repo %}
-  <p class="muted small">Issue runs: every {{ s.issues_check_minutes }} min the city reads the open issues of <code>{{ s.issues_repo }}</code> opened by its owner (nobody else's). New or edited ones start a run, through the same gap and daily cap, that files jobs in <code>{{ s.issues_project or "?" }}</code> or writes a plan under "For the admin".</p>
+  <p class="muted small">{% trans issues_check_minutes=s.issues_check_minutes, issues_repo=s.issues_repo, issues_project=s.issues_project or "?" %}Issue runs: every {{ issues_check_minutes }} min the city reads the open issues of <code>{{ issues_repo }}</code> opened by its owner (nobody else's). New or edited ones start a run, through the same gap and daily cap, that files jobs in <code>{{ issues_project }}</code> or writes a plan under "For the admin".{% endtrans %}</p>
   {% else %}
-  <p class="muted small">Issue runs are off: set <code>issues_repo</code> and <code>issues_project</code> in settings.toml.</p>
+  <p class="muted small">{% trans %}Issue runs are off: set <code>issues_repo</code> and <code>issues_project</code> in settings.toml.{% endtrans %}</p>
   {% endif %}
   {% if reviews %}
-  <div class="table-scroll" role="region" aria-label="Automatic review history" tabindex="0">
+  <div class="table-scroll" role="region" aria-label="{% trans %}Automatic review history{% endtrans %}" tabindex="0">
   <table class="small">
-    <thead><tr><th>Started</th><th>Jobs or issues</th><th>Result</th><th>Summary</th></tr></thead>
+    <thead><tr><th>{% trans %}Started{% endtrans %}</th><th>{% trans %}Jobs or issues{% endtrans %}</th><th>{% trans %}Result{% endtrans %}</th><th>{% trans %}Summary{% endtrans %}</th></tr></thead>
     <tbody>
     {% for r in reviews %}
     <tr>
       <td>{{ r.started_at | dt }}</td>
-      <td>{% if r.kind == "audit" %}<span class="muted">audit</span>{% elif r.kind == "issues" %}<span class="muted">issues</span> {% for n in r.issues %}{% if s.issues_repo %}<a href="https://github.com/{{ s.issues_repo }}/issues/{{ n }}" rel="noopener noreferrer" target="_blank">#{{ n }}</a>{% else %}#{{ n }}{% endif %} {% endfor %}{% else %}{% for j in r.jobs %}<a href="{{ base_path }}/jobs/{{ j }}">#{{ j }}</a> {% endfor %}{% endif %}</td>
-      <td><span class="badge {{ r.status }}">{{ r.status }}</span>{% if r.turns %} <span class="muted">{{ r.turns }} turns</span>{% endif %}{% if r.sleep_until %}<br><span class="muted">sleeps until {{ r.sleep_until | dt }}</span>{% endif %}</td>
+      <td>{% if r.kind == "audit" %}<span class="muted">{% trans %}audit{% endtrans %}</span>{% elif r.kind == "issues" %}<span class="muted">{% trans %}issues{% endtrans %}</span> {% for n in r.issues %}{% if s.issues_repo %}<a href="https://github.com/{{ s.issues_repo }}/issues/{{ n }}" rel="noopener noreferrer" target="_blank">#{{ n }}</a>{% else %}#{{ n }}{% endif %} {% endfor %}{% else %}{% for j in r.jobs %}<a href="{{ base_path }}/jobs/{{ j }}">#{{ j }}</a> {% endfor %}{% endif %}</td>
+      <td><span class="badge {{ r.status }}">{{ _(r.status) }}</span>{% if r.turns %} <span class="muted">{% trans turns=r.turns %}{{ turns }} turns{% endtrans %}</span>{% endif %}{% if r.sleep_until %}<br><span class="muted">{% trans sleep_until=r.sleep_until | dt %}sleeps until {{ sleep_until }}{% endtrans %}</span>{% endif %}</td>
       <td>{% if r.summary %}<details><summary>{{ (r.summary.splitlines() | first or "")[:120] }}</summary><pre class="log short">{{ r.summary | plain }}</pre></details>{% endif %}{% if r.error %}<span class="error">{{ r.error }}</span>{% endif %}</td>
     </tr>
     {% endfor %}
@@ -117,7 +117,7 @@
   </table>
   </div>
   {% else %}
-  <p class="muted small">No automatic review yet.</p>
+  <p class="muted small">{% trans %}No automatic review yet.{% endtrans %}</p>
   {% endif %}
 </section>
 {% endblock %}

@@ -1,11 +1,11 @@
 {# How to sign this worker in again: city/workers/login_steps.py. Needs relogin. #}
 {% if relogin and relogin.steps %}
 <section class="panel" id="relogin">
-  <h2>How to log in again</h2>
-  {% if relogin.expired %}<p class="error small" role="alert">The last test or job says this worker is not signed in: its login has probably expired. Follow these steps.</p>{% endif %}
+  <h2>{% trans %}How to log in again{% endtrans %}</h2>
+  {% if relogin.expired %}<p class="error small" role="alert">{% trans %}The last test or job says this worker is not signed in: its login has probably expired. Follow these steps.{% endtrans %}</p>{% endif %}
   <ol>
-    {% for step in relogin.steps %}<li>{{ step }}</li>{% endfor %}
+    {% for step in relogin.steps %}<li>{{ _(step) }}</li>{% endfor %}
   </ol>
-  <p class="small muted">Last successful Log in: {{ relogin.last_login | ago if relogin.last_login else "never recorded" }} · last passing Test: {{ relogin.last_test | ago if relogin.last_test else "never recorded" }}</p>
+  <p class="small muted">{% trans last_login=relogin.last_login | ago if relogin.last_login else _("never recorded"), last_test=relogin.last_test | ago if relogin.last_test else _("never recorded") %}Last successful Log in: {{ last_login }} · last passing Test: {{ last_test }}{% endtrans %}</p>
 </section>
 {% endif %}

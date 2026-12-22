@@ -2,31 +2,80 @@
 
 import ast
 import re
-import string
 from pathlib import Path
 
+import jinja2
 import pytest
+from jinja2.ext import extract_from_ast
 
 from city.web import i18n
 
 from .test_web import add_admin, login
 
 CITY = Path(__file__).resolve().parent.parent / "city"
-CALL = re.compile(r"""(?<![\w.])(?:_|tr)\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""")
 TRANSLATIONS = sorted(set(i18n.LANGUAGES) - {i18n.DEFAULT})
 
 
 def used_strings() -> set[str]:
-    files = [f for f in CITY.rglob("*.py") if f.name != "i18n.py"] + list((CITY / "web/templates").rglob("*.html"))
-    return {ast.literal_eval(m) for f in files for m in CALL.findall(f.read_text(encoding="utf-8"))}
+    """Every text marked in the templates and in Python, and the tables shown through _()."""
+    from city.audits import AREA_LABELS
+    from city.config import SETTING_HELP
+    from city.tester.drills import EXPECTED
+    from city.tester.service import TITLES
+    from city.web.help import HELP
+    from city.web.routes.workers import RECOMMENDATION_LABELS
+
+    env = jinja2.Environment()
+    i18n.install(env)
+    out = {*i18n.SCRIPT_TEXTS, *AREA_LABELS.values(), *SETTING_HELP.values(), *EXPECTED.values(), *TITLES.values(),
+           *(t for pair in HELP.values() for t in pair), *(t for t in RECOMMENDATION_LABELS.values() if t)}
+    for f in (CITY / "web/templates").rglob("*.html"):
+        for _, function, message in extract_from_ast(env.parse(f.read_text(encoding="utf-8"))):
+            if function in ("_", "gettext", "ngettext"):
+                out |= {m for m in (message if isinstance(message, tuple) else (message,)) if isinstance(m, str)}
+    for f in CITY.rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr" and node.args \
+                    and isinstance(node.args[0], ast.Constant):
+                out.add(node.args[0].value)
+    return out
 
 
-def fields(text: str) -> set[str]:
-    return {name for _, name, _, _ in string.Formatter().parse(text) if name is not None}
+def fields(text: str) -> list[str]:
+    """Its values, "%(n)s" in templates and "{n}" in Python, and its HTML tags."""
+    return sorted(set(re.findall(r"%\(\w+\)s|\{\w+(?::[^}]*)?\}|</?\w+>", text)))
 
 
 def test_french_has_every_marked_text():
     assert sorted(used_strings() - set(i18n.LANGUAGES["fr"]["strings"])) == []
+
+
+def test_no_fixed_text_is_left_unmarked():
+    """A new page with plain English in it would stay English in every language."""
+    marked = re.compile(r"\{% trans.*?\{% endtrans %\}|\{#.*?#\}|\{\{.*?\}\}|\{%.*?%\}|<(script|style|svg|code|pre)\b.*?</\1>"
+                        r"|<title>.*?</title>", re.S)
+    names = re.compile(r"Agentopolis( demo)?|README|UTC|EUR|CPU|ago|MCP|&\w+;")
+    left = {}
+    for f in (CITY / "web/templates").rglob("*.html"):
+        text = marked.sub(" ", f.read_text(encoding="utf-8"))
+        words = re.findall(r"[A-Za-z]{3,}", names.sub(" ", re.sub(r"<[^>]*>", " ", text)))
+        if words:
+            left[f.name] = words
+    assert left == {}
+
+
+def test_blocks_count_escape_and_translate():
+    env = jinja2.Environment(autoescape=True)
+    i18n.install(env)
+    page = env.from_string("{% trans n=n %}{{ n }} <b>line</b>{% pluralize %}{{ n }} <b>lines</b>{% endtrans %} {{ _(w) }}")
+    assert page.render(n=1, w="Send") == "1 <b>line</b> Send" and page.render(n=0, w="<i>") == "0 <b>lines</b> &lt;i&gt;"
+    quoted = env.from_string("{% trans name=name %}Type {{ name }} to confirm{% endtrans %}")
+    token = i18n._current.set("fr")
+    try:
+        assert quoted.render(name="<x>") == "Tapez &lt;x&gt; pour confirmer"
+        assert i18n._ngettext("%(n)s problem", "%(n)s problems", 0) == "%(n)s problème"
+    finally:
+        i18n._current.reset(token)
 
 
 @pytest.mark.parametrize("code", TRANSLATIONS)

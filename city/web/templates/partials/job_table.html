@@ -1,21 +1,21 @@
 {% if jobs %}
 <table class="stack job-table">
-  <thead><tr><th>#</th><th>Job</th>{% if show_project %}<th>Project</th>{% endif %}<th>Status</th><th>Worker</th><th>Attempts</th><th>Updated</th>{% if show_dismiss %}<th></th>{% endif %}</tr></thead>
+  <thead><tr><th>#</th><th>{% trans %}Job{% endtrans %}</th>{% if show_project %}<th>{% trans %}Project{% endtrans %}</th>{% endif %}<th>{% trans %}Status{% endtrans %}</th><th>{% trans %}Worker{% endtrans %}</th><th>{% trans %}Attempts{% endtrans %}</th><th>{% trans %}Updated{% endtrans %}</th>{% if show_dismiss %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% for j in jobs %}
   <tr>
     <td class="num">{{ j.id }}</td>
-    <td class="lead"><a href="{{ base_path }}/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="muted">{{ j.capability }}{% if j.priority %} · priority {{ j.priority }}{% endif %}{% if j.depends_on %} · after {{ j.depends_on | join(", ") }}{% endif %}</span></td>
-    {% if show_project %}<td data-label="Project"><a href="{{ base_path }}/projects/{{ j.project_id }}">{{ j.project_name }}</a></td>{% endif %}
-    <td data-label="Status"><span class="badge {{ j.status }}">{{ j.status | replace("_", " ") }}</span>{% if j.pause_reason %} <span class="muted">({{ j.pause_reason }})</span>{% endif %}</td>
-    <td data-label="Worker">{% if j.worker_name %}{{ j.worker_name }} {% with w = {"cost_class": j.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% endif %}</td>
-    <td data-label="Attempts">{{ j.attempts }}</td>
-    <td class="muted" data-label="Updated">{{ j.updated_at | ago }}</td>
+    <td class="lead"><a href="{{ base_path }}/jobs/{{ j.id }}">{{ j.title }}</a><br><span class="muted">{{ j.capability }}{% if j.priority %} · {% trans priority=j.priority %}priority {{ priority }}{% endtrans %}{% endif %}{% if j.depends_on %} · {% trans depends_on=j.depends_on | join(", ") %}after {{ depends_on }}{% endtrans %}{% endif %}</span></td>
+    {% if show_project %}<td data-label="{% trans %}Project{% endtrans %}"><a href="{{ base_path }}/projects/{{ j.project_id }}">{{ j.project_name }}</a></td>{% endif %}
+    <td data-label="{% trans %}Status{% endtrans %}"><span class="badge {{ j.status }}">{{ _(j.status | replace("_", " ")) }}</span>{% if j.pause_reason %} <span class="muted">({{ j.pause_reason }})</span>{% endif %}</td>
+    <td data-label="{% trans %}Worker{% endtrans %}">{% if j.worker_name %}{{ j.worker_name }} {% with w = {"cost_class": j.worker_cost} %}{% include "partials/cost.html" %}{% endwith %}{% endif %}</td>
+    <td data-label="{% trans %}Attempts{% endtrans %}">{{ j.attempts }}</td>
+    <td class="muted" data-label="{% trans %}Updated{% endtrans %}">{{ j.updated_at | ago }}</td>
     {% if show_dismiss %}<td>
       <form method="post" action="{{ base_path }}/jobs/{{ j.id }}/dismiss">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="next" value="{{ base_path }}/jobs?status=ideas">
-        <button type="submit" class="secondary">Dismiss</button>
+        <button type="submit" class="secondary">{% trans %}Dismiss{% endtrans %}</button>
       </form>
     </td>{% endif %}
   </tr>
@@ -23,5 +23,5 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">No jobs.</p>
+<p class="muted">{% trans %}No jobs.{% endtrans %}</p>
 {% endif %}

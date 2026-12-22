@@ -60,6 +60,7 @@
     <button type="button" class="install-app" data-install-app aria-haspopup="dialog">{{ _("Install app") }}</button>
   </footer>
   {% endif %}
+  {% if script_texts() %}<script type="application/json" id="script-texts">{{ script_texts() | tojson }}</script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

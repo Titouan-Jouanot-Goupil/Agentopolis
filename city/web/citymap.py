@@ -210,12 +210,12 @@ def problems(view: dict, minutes: int = 1) -> list[str]:
     for s in view["services"]:
         if s["name"] == "dispatcher" and view["stale"]:
             if silent_for(view) > limit:
-                out.append(f"The dispatcher is not reporting ({s['word'].split(': ', 1)[-1]}).")
+                out.append(tr("The dispatcher is not reporting ({split}).", split=s['word'].split(': ', 1)[-1]))
         elif s["color"] == "red" and s["down_s"] > limit:
-            out.append(f"Service {s['name']} is {s['word']} for {s['down_for']}.")
+            out.append(tr("Service {name} is {word} for {down_for}.", name=s['name'], word=s['word'], down_for=s['down_for']))
     for w in view["workers"]:
         if w["status"] == "error" and w["error_s"] > limit:
-            out.append(f"Worker {w['name']} is in error for {w['in_state']}: {w['note'][:160]}")
+            out.append(tr("Worker {name} is in error for {in_state}: {note}", name=w['name'], in_state=w['in_state'], note=w['note'][:160]))
     return out
 
 

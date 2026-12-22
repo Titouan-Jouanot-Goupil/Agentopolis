@@ -15,6 +15,7 @@ from city.projects.credentials import CredentialError
 from city.projects.urls import UrlError, check_name, parse_git_url
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, render
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -114,7 +115,7 @@ async def project_create(request: Request) -> Response:
     project_id = await records.project_create(name, f"{settings.projects_dir}/{name}", url.url if url else None,
                                               credential=credential)
     if project_id is None:
-        return await _projects_page(request, session, error=f"a project named {name} already exists",
+        return await _projects_page(request, session, error=tr("a project named {name} already exists", name=name),
                                     form=values, status=409)
     if url:
         await records.task_create("clone", {}, project_id)
@@ -171,15 +172,15 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
 
     if action == "approve":
         if not await records.project_approve(project_id):
-            return back("This project has no clone request waiting.")
+            return back(tr("This project has no clone request waiting."))
     elif action == "reject":
         if project["status"] != "awaiting_approval":
-            return back("This project has no clone request waiting.")
+            return back(tr("This project has no clone request waiting."))
         await records.project_delete(project_id)        # nothing was cloned: no folder to remove
         return go(request, "/projects")
     elif action == "start":
         if project["repo_state"] != "ready":
-            return back("The repository is not ready yet.")
+            return back(tr("The repository is not ready yet."))
         await records.project_set_status(project_id, "active")
     elif action == "pause":
         await records.project_set_status(project_id, "paused")
@@ -194,15 +195,15 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         await records.task_create("clone" if project["repo_url"] else "init", {"branch": "main"}, project_id)
     elif action == "delete":
         if str(form.get("confirm", "")).strip() != project["name"]:
-            return back("Type the project name to delete it.")
+            return back(tr("Type the project name to delete it."))
         if any(j["status"] == "claimed" for j in await records.job_list(project_id=project_id)):
-            return back("A job is running: pause the project and wait for it to finish.")
+            return back(tr("A job is running: pause the project and wait for it to finish."))
         await records.project_delete(project_id)
         await records.task_create("delete", {"name": project["name"]})
         return go(request, "/projects")
     elif action == "credential":
         if not project["repo_url"]:
-            return back("An empty project needs no credential.")
+            return back(tr("An empty project needs no credential."))
         try:
             url = parse_git_url(project["repo_url"], request.app.state.settings.git_hosts)
             await records.project_set_credential(project_id, _credential_for(request, form, url))
@@ -211,7 +212,7 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
     elif action == "pull-requests":
         allow = str(form.get("allow", "")) == "on"
         if allow and not (project["repo_url"] and project.get("credential")):
-            return back("Pull requests need a remote repository and a saved credential that can write.")
+            return back(tr("Pull requests need a remote repository and a saved credential that can write."))
         await records.project_set_pull_requests(project_id, allow)
         await records.event(None, None, "pull_requests", {"project": project["name"], "allowed": allow,
                                                           "by": session.admin_name})
@@ -233,9 +234,9 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         build = str(form.get("build_cmd", "")).strip()
         output = str(form.get("output_dir", "")).strip().strip("/") or "."
         if any(len(c) > 500 or "\n" in c or "\r" in c for c in (install, build)):
-            return back("Install and build commands are one line of at most 500 characters each.")
+            return back(tr("Install and build commands are one line of at most 500 characters each."))
         if not OUTPUT_RE.fullmatch(output) or ".." in output.split("/"):
-            return back("The output folder is a path inside the repository, such as dist or public.")
+            return back(tr("The output folder is a path inside the repository, such as dist or public."))
         await records.project_preview_set(project_id, install, build, output)
     else:
         return Response("Not found", status_code=404)
@@ -251,26 +252,26 @@ async def _job_create(request: Request, session, form, project: dict) -> Respons
     capability = str(form.get("capability", "code"))
     problems = []
     if not 1 <= len(title) <= 200:
-        problems.append("a title of 1 to 200 characters")
+        problems.append(tr("a title of 1 to 200 characters"))
     if not 1 <= len(goal) <= 20_000:
-        problems.append("a goal of 1 to 20,000 characters")
+        problems.append(tr("a goal of 1 to 20,000 characters"))
     if len(context) > 50_000 or len(done) > 10_000:
-        problems.append("a shorter context or done criteria")
+        problems.append(tr("a shorter context or done criteria"))
     if capability not in CAPABILITIES:
-        problems.append("a known capability")
+        problems.append(tr("a known capability"))
     try:
         priority = int(form.get("priority") or 0)
         if not -100 <= priority <= 100:
             raise ValueError
     except ValueError:
-        problems.append("a priority from -100 to 100")
+        problems.append(tr("a priority from -100 to 100"))
         priority = 0
     depends: list[int] = []
     raw_deps = str(form.get("depends_on", "")).replace(",", " ").split()
     project_jobs = {j["id"] for j in await records.job_list(project_id=project["id"], limit=10_000)}
     for d in raw_deps:
         if not d.isdigit() or int(d) not in project_jobs:
-            problems.append(f"dependencies that are jobs of this project ({d} is not)")
+            problems.append(tr("dependencies that are jobs of this project ({d} is not)", d=d))
             break
         depends.append(int(d))
     if problems:

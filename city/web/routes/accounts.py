@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import logging
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city.web.pages import admin, checked_form, go, render
+from city.web.i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("city.accounts")
@@ -37,11 +40,11 @@ async def remove_member(request: Request) -> Response:
     name = str(form.get("name", "")).strip()
     account = await store.admin_get(name) if name else None
     if account is None:
-        return go(request, "/accounts?error=No+such+account.")
+        return go(request, "/accounts?error=" + quote(tr("No such account.")))
     if getattr(account, "role", "admin") != "member":          # admins: only from the CLI
-        return go(request, "/accounts?error=Admins+are+removed+only+from+the+CLI.")
+        return go(request, "/accounts?error=" + quote(tr("Admins are removed only from the CLI.")))
     if str(form.get("confirm", "")).strip() != name:
-        return go(request, "/accounts?error=Type+the+member%27s+name+to+confirm.")
+        return go(request, "/accounts?error=" + quote(tr("Type the member's name to confirm.")))
     await store.admin_delete(name)
     log.warning("member %s removed by %s", name, session.admin_name)
-    return go(request, f"/accounts?note=Member+{name}+removed+and+signed+out.")
+    return go(request, "/accounts?note=" + quote(tr("Member {name} removed and signed out.", name=name)))

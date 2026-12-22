@@ -1,15 +1,15 @@
 <div id="repo"{% if project.repo_state == "pending" %} hx-get="{{ base_path }}/projects/{{ project.id }}/repo" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
   {% if project.repo_state == "pending" %}
-  <p><span class="dot amber"></span> {{ "Cloning" if project.repo_url else "Creating the repository" }}…{% if task and task.status == "pending" %} (waiting for the dispatcher){% endif %}</p>
+  <p><span class="dot amber"></span> {{ _("Cloning") if project.repo_url else _("Creating the repository") }}…{% if task and task.status == "pending" %} ({% trans %}waiting for the dispatcher{% endtrans %}){% endif %}</p>
   {% if task and task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
   {% elif project.repo_state == "failed" %}
-  <p class="error">The repository could not be {{ "cloned" if project.repo_url else "created" }}{% if task and task.error %}: {{ task.error }}{% endif %}</p>
+  <p class="error">{% if project.repo_url %}{% trans %}The repository could not be cloned{% endtrans %}{% else %}{% trans %}The repository could not be created{% endtrans %}{% endif %}{% if task and task.error %}: {{ task.error }}{% endif %}</p>
   {% if task and task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/reclone">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit" class="secondary">Try again</button>
+    <button type="submit" class="secondary">{% trans %}Try again{% endtrans %}</button>
   </form>
   {% else %}
-  <p><span class="dot idle"></span> Repository ready, default branch <strong>{{ project.default_branch }}</strong>.</p>
+  <p><span class="dot idle"></span> {% trans default_branch=project.default_branch %}Repository ready, default branch <strong>{{ default_branch }}</strong>{% endtrans %}.</p>
   {% endif %}
 </div>

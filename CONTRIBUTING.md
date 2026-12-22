@@ -191,7 +191,7 @@ Claude Code sessions in `/srv/city/app` load them, and the planner gets a copy a
 | A secret | `ops/make-secrets.sh`, the compose `secrets:`, the secrets row of the folder table |
 | A service, image or container kind | `compose.yaml` (with a comment), README-LARGE (layout and its section), the rebuild table above |
 | A planner tool | `city/mcp/server.py`, `images/planner/CLAUDE.md` (the tools list and when to use it), README-LARGE's planner section. `tests/test_docs.py` checks both lists |
-| A text on the website | Mark it with `_("...")` (template) or `tr("...")` (Python) and add its French to `city/web/locales/fr.json` |
+| A text on the website | Mark it with `{% trans %}...{% endtrans %}` or `_("...")` (template), `tr("...")` (Python) or `cityText("...")` (script) and add its French to `city/web/locales/fr.json` |
 | A page, button or API route | README-LARGE's section of that page |
 | A phase or a version | `pyproject.toml`, a row in README-LARGE's Status table, README.md only if its one-paragraph summary changes |
 | A root step | `ops/`, README-LARGE (setup or troubleshooting), the list for the admin |

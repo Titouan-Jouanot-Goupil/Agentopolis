@@ -26,6 +26,7 @@ from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
 from city.notify_push import push_all, vapid_keys
 from city.web.needs import needs_you
+from city.web.i18n import tr
 
 
 def masked_changes(entries: list) -> list:
@@ -160,11 +161,11 @@ async def security_page(request: Request, component: str | None = None, note: st
     if component is not None and component != "vm" and not component.startswith("image:"):
         component = None
     return render(request, "security.html", session, v=await _view(request, component), pip_bundled=PIP_BUNDLED,
-                  note={"queued": "Queued: the security service starts it within a few seconds.",
-                        "test-queued": "Queued: the tester starts it within a few seconds.",
-                        "paused": "Tests paused: the running one stops now, and none starts until you resume.",
-                        "resumed": "Tests resumed.", "drills-on": "Crash drills are on again.",
-                        "busy": "One of those is already waiting or running."}.get(note or ""))
+                  note={"queued": tr("Queued: the security service starts it within a few seconds."),
+                        "test-queued": tr("Queued: the tester starts it within a few seconds."),
+                        "paused": tr("Tests paused: the running one stops now, and none starts until you resume."),
+                        "resumed": tr("Tests resumed."), "drills-on": tr("Crash drills are on again."),
+                        "busy": tr("One of those is already waiting or running.")}.get(note or ""))
 
 
 @router.get("/push/key")
@@ -221,11 +222,11 @@ async def push_test(request: Request):
                          "/city/security")
     res = res if isinstance(res, dict) else {"phones": 0, "sent": 0, "failed": 0, "error": None}
     if not res["phones"]:
-        message = "No phone is registered: open this page on your phone (in the installed app on iPhone) and press Enable first."
+        message = tr("No phone is registered: open this page on your phone (in the installed app on iPhone) and press Enable first.")
     elif res["sent"]:
-        message = f"Test sent to {res['sent']} phone(s)." + (f" {res['failed']} failed: {res['error']}" if res["failed"] else "")
+        message = tr("Test sent to {sent} phone(s).", sent=res['sent']) + (tr(" {failed} failed: {error}", failed=res['failed'], error=res['error']) if res["failed"] else "")
     else:
-        message = f"Sending failed for all {res['phones']} phone(s): {res['error'] or 'unknown error'}"
+        message = tr("Sending failed for all {phones} phone(s): {error}", phones=res['phones'], error=res['error'] or 'unknown error')
     return {"ok": bool(res["sent"]), "message": message, **{k: res[k] for k in ("phones", "sent", "failed")}}
 
 

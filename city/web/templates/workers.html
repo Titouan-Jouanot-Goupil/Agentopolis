@@ -1,47 +1,47 @@
 {% extends "base.html" %}
-{% block title %}Workers · Agentopolis{% endblock %}
+{% block title %}{% trans %}Workers{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 {% from "partials/help.html" import help %}
-<h1>Workers {{ help("workers") }}</h1>
-<nav class="tabs" aria-label="Workers sections">
-  <a href="{{ base_path }}/workers"{% if tab not in ('proposals', 'capabilities') %} aria-current="page"{% endif %}>Workers</a>
-  <a href="{{ base_path }}/workers/capabilities"{% if tab == 'capabilities' %} aria-current="page"{% endif %}>Capabilities</a>
-  <a href="{{ base_path }}/workers?tab=proposals"{% if tab == 'proposals' %} aria-current="page"{% endif %}>Proposals</a>
+<h1>{% trans %}Workers{% endtrans %} {{ help("workers") }}</h1>
+<nav class="tabs" aria-label="{% trans %}Workers sections{% endtrans %}">
+  <a href="{{ base_path }}/workers"{% if tab not in ('proposals', 'capabilities') %} aria-current="page"{% endif %}>{% trans %}Workers{% endtrans %}</a>
+  <a href="{{ base_path }}/workers/capabilities"{% if tab == 'capabilities' %} aria-current="page"{% endif %}>{% trans %}Capabilities{% endtrans %}</a>
+  <a href="{{ base_path }}/workers?tab=proposals"{% if tab == 'proposals' %} aria-current="page"{% endif %}>{% trans %}Proposals{% endtrans %}</a>
 </nav>
 {% if tab == 'proposals' %}
-<p>Free worker setups documented by their maintainers. Limits can change; check each source before relying on them.</p>
+<p>{% trans %}Free worker setups documented by their maintainers. Limits can change; check each source before relying on them.{% endtrans %}</p>
 {% for p in proposals %}
 <section class="panel">
   <h2>{{ p.name }}</h2>
   <dl>
-    <dt>Adapter</dt><dd>{{ p.adapter }}</dd>
-    <dt>Model</dt><dd>{{ p.model }}</dd>
-    <dt>Tier/login</dt><dd>{{ p.tier }}</dd>
-    <dt>Limits</dt><dd>{{ p.limits }}</dd>
-    <dt>How to add</dt><dd>{{ p.how_to_add }}</dd>
-    <dt>Source</dt><dd><a href="{{ p.source_url }}">{{ p.source_url }}</a></dd>
+    <dt>{% trans %}Adapter{% endtrans %}</dt><dd>{{ p.adapter }}</dd>
+    <dt>{% trans %}Model{% endtrans %}</dt><dd>{{ p.model }}</dd>
+    <dt>{% trans %}Tier/login{% endtrans %}</dt><dd>{{ p.tier }}</dd>
+    <dt>{% trans %}Limits{% endtrans %}</dt><dd>{{ p.limits }}</dd>
+    <dt>{% trans %}How to add{% endtrans %}</dt><dd>{{ p.how_to_add }}</dd>
+    <dt>{% trans %}Source{% endtrans %}</dt><dd><a href="{{ p.source_url }}">{{ p.source_url }}</a></dd>
   </dl>
-  <a class="button" href="{{ proposal_url(p) }}">Add</a>
+  <a class="button" href="{{ proposal_url(p) }}">{% trans %}Add{% endtrans %}</a>
 </section>
-{% else %}<p>No proposals are available.</p>{% endfor %}
+{% else %}<p>{% trans %}No proposals are available.{% endtrans %}</p>{% endfor %}
 {% else %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
-<p class="muted">One TOML file per worker in <code>/srv/city/workers/</code>. Adding, editing or deleting a file, here or by hand, takes effect within seconds, with no restart.
-{% if paid.open %}<span class="error">Paid workers are unlocked</span> (<a href="{{ base_path }}/settings">Settings</a>).{% else %}Paid workers are locked (<a href="{{ base_path }}/settings">Settings</a>).{% endif %}</p>
+<p class="muted">{% trans %}One TOML file per worker in <code>/srv/city/workers/</code>. Adding, editing or deleting a file, here or by hand, takes effect within seconds, with no restart.{% endtrans %}
+{% if paid.open %}<span class="error">{% trans %}Paid workers are unlocked{% endtrans %}</span> (<a href="{{ base_path }}/settings">{% trans %}Settings{% endtrans %}</a>).{% else %}{% trans %}Paid workers are locked{% endtrans %} (<a href="{{ base_path }}/settings">{% trans %}Settings{% endtrans %}</a>).{% endif %}</p>
 
 <div hx-get="{{ base_path }}/workers/cards" hx-trigger="every 3s" hx-swap="innerHTML">
   {% include "partials/worker_cards.html" %}
 </div>
 
 <section class="panel">
-  <h2>Add a worker</h2>
-  <p>Pick what it runs. The form writes its file, shows its cost badge before you save, and you can Test it before you Enable it.</p>
+  <h2>{% trans %}Add a worker{% endtrans %}</h2>
+  <p>{% trans %}Pick what it runs. The form writes its file, shows its cost badge before you save, and you can Test it before you Enable it.{% endtrans %}</p>
   <div class="row">
-    <a class="button" href="{{ base_path }}/workers/new">Aider worker</a>
-    <a class="button" href="{{ base_path }}/workers/new?adapter=codex">Codex worker</a>
+    <a class="button" href="{{ base_path }}/workers/new">{% trans %}Aider worker{% endtrans %}</a>
+    <a class="button" href="{{ base_path }}/workers/new?adapter=codex">{% trans %}Codex worker{% endtrans %}</a>
   </div>
-  <p class="muted small">Aider: the local model, or a free API tier. Codex: the Codex CLI signed in with a free ChatGPT account. Worker images are built with <code>docker compose --profile workers build</code>.</p>
+  <p class="muted small">{% trans %}Aider: the local model, or a free API tier. Codex: the Codex CLI signed in with a free ChatGPT account. Worker images are built with <code>docker compose --profile workers build</code>{% endtrans %}.</p>
 </section>
 {% endif %}
 {% endblock %}

@@ -1,3 +1,9 @@
+// The scripts' own texts, in the page's language (city/web/i18n.py SCRIPT_TEXTS).
+window.cityText = (text) => {
+  const block = document.getElementById("script-texts");
+  return (block && JSON.parse(block.textContent)[text]) || text;
+};
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/city/sw.js', { scope: '/city/' }).catch(() => {});
 }

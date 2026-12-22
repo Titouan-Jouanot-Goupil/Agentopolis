@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader
 
-from city.web.i18n import TEMPLATE_GLOBALS
+from city.web import i18n
 from city.web.routes.usage import aggregate_jobs, evaluated_max, read_planner_estimate, tokens_left, valid_quota, window_total
 
 
@@ -94,7 +94,7 @@ def test_invalid_quota_values_are_ignored():
 def test_usage_template_renders_quota_bar_and_unset_hint():
     template_dir = Path(__file__).resolve().parents[1] / "city" / "web" / "templates"
     env = Environment(loader=FileSystemLoader(template_dir))
-    env.globals.update(TEMPLATE_GLOBALS)
+    i18n.install(env)
     env.filters["dt"] = lambda value: str(value or "")
     html = env.get_template("usage.html").render(
         request=SimpleNamespace(url=SimpleNamespace(path="/city/usage")), base_path="/city",

@@ -1,19 +1,19 @@
 {% extends "guest_base.html" %}
 {% block content %}
 <section class="panel guest-demo">
-<h1>Demo city</h1>
-<p>This map uses fictional sample data.</p>
+<h1>{% trans %}Demo city{% endtrans %}</h1>
+<p>{% trans %}This map uses fictional sample data.{% endtrans %}</p>
 {% set c = v.circle %}
-<section class="map" aria-label="Demo planner and workers">
+<section class="map" aria-label="{% trans %}Demo planner and workers{% endtrans %}">
 <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" aria-label="Demo city map">
 {% for n in c.nodes %}<line x1="{{ n.x1 }}" y1="{{ n.y1 }}" x2="{{ n.x2 }}" y2="{{ n.y2 }}" class="spoke {{ n.color }}"/>{% endfor %}
 <circle cx="{{ c.cx }}" cy="{{ c.cy }}" r="38" class="node planner {{ v.planner.color }}"/>
 <text x="{{ c.cx }}" y="{{ c.cy }}" class="label strong" text-anchor="middle">Planner</text>
-{% for n in c.nodes %}<circle cx="{{ n.x }}" cy="{{ n.y }}" r="24" class="node {{ n.color }}"/><text x="{{ n.x }}" y="{{ n.label_y }}" class="label strong" text-anchor="middle">{{ n.name }}</text><text x="{{ n.x }}" y="{{ n.label_y + 14 }}" class="label small" text-anchor="middle">{{ n.word }}</text>{% endfor %}
+{% for n in c.nodes %}<circle cx="{{ n.x }}" cy="{{ n.y }}" r="24" class="node {{ n.color }}"/><text x="{{ n.x }}" y="{{ n.label_y }}" class="label strong" text-anchor="middle">{{ n.name }}</text><text x="{{ n.x }}" y="{{ n.label_y + 14 }}" class="label small" text-anchor="middle">{{ _(n.word) }}</text>{% endfor %}
 </svg>
 </section>
-<h2>Sample project: {{ project.name }}</h2>
-<ul>{% for job in jobs %}<li>Job #{{ job.id }}: {{ job.title }}</li>{% endfor %}</ul>
-<h2>Workers</h2><ul>{% for worker in workers %}<li>{{ worker.name }} is {{ worker.status }}.</li>{% endfor %}</ul>
+<h2>{% trans name=project.name %}Sample project: {{ name }}{% endtrans %}</h2>
+<ul>{% for job in jobs %}<li>{% trans id=job.id %}Job #{{ id }}{% endtrans %}: {{ job.title }}</li>{% endfor %}</ul>
+<h2>{% trans %}Workers{% endtrans %}</h2><ul>{% for worker in workers %}<li>{% trans name=worker.name, status=worker.status %}{{ name }} is {{ status }}{% endtrans %}.</li>{% endfor %}</ul>
 </section>
 {% endblock %}

@@ -4,7 +4,7 @@
     function done(ok) {
       var old = el.getAttribute("data-label") || el.textContent;
       el.setAttribute("data-label", old);
-      if (el.tagName === "BUTTON") { el.textContent = ok ? "Copied" : "Select and copy"; }
+      if (el.tagName === "BUTTON") { el.textContent = cityText(ok ? "Copied" : "Select and copy"); }
       el.classList.add(ok ? "copied" : "copy-failed");
       setTimeout(function () {
         if (el.tagName === "BUTTON") { el.textContent = old; }

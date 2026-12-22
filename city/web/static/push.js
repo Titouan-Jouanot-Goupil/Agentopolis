@@ -18,20 +18,20 @@
   box.querySelector('[data-push-enable]').addEventListener('click', async () => {
     try {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window))
-        throw new Error('Push notifications are not supported here. On iPhone, open the city from its Home Screen app (iOS 16.4 or later).');
-      tell('Asking for permission...');
+        throw new Error(cityText('Push notifications are not supported here. On iPhone, open the city from its Home Screen app (iOS 16.4 or later).'));
+      tell(cityText('Asking for permission...'));
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error(permission === 'denied'
-        ? 'Notifications are blocked for this site: allow them in the browser or phone settings, then press Enable again.'
-        : 'Notification permission was not granted.');
-      tell('Preparing the service worker...');
+        ? cityText('Notifications are blocked for this site: allow them in the browser or phone settings, then press Enable again.')
+        : cityText('Notification permission was not granted.'));
+      tell(cityText('Preparing the service worker...'));
       const registration = await withTimeout(navigator.serviceWorker.ready, 10000,
-        'The service worker is not active yet: reload the page, then press Enable again.');
-      tell('Registering this phone...');
+        cityText('The service worker is not active yet: reload the page, then press Enable again.'));
+      tell(cityText('Registering this phone...'));
       const {publicKey} = await (await fetch(`${base}/push/key`, {credentials: 'same-origin'})).json();
       const subscription = await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64(publicKey)});
       await formPost('/push/subscribe', {subscription: JSON.stringify(subscription)});
-      tell('Notifications enabled on this phone. Press "Send test" to check.');
+      tell(cityText('Notifications enabled on this phone. Press "Send test" to check.'));
     } catch (error) { tell(error.message); }
   });
   box.querySelector('[data-push-disable]').addEventListener('click', async () => {
@@ -42,11 +42,11 @@
         await formPost('/push/unsubscribe', {endpoint: subscription.endpoint});
         await subscription.unsubscribe();
       }
-      tell('Notifications disabled.');
+      tell(cityText('Notifications disabled.'));
     } catch (error) { tell(error.message); }
   });
   box.querySelector('[data-push-test]').addEventListener('click', async () => {
-    try { const r = await formPost('/push/test'); tell(r.message || 'Test sent.'); }
+    try { const r = await formPost('/push/test'); tell(r.message || cityText('Test sent.')); }
     catch (error) { tell(error.message); }
   });
 })();

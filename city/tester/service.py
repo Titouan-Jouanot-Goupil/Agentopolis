@@ -27,6 +27,8 @@ from city.config import WEEKDAYS
 from city.tester import attack, drills, health, layout, restore, review, scanners, website
 from city.tester.incidents import IncidentWatch
 from city.tester.run import PAUSED_KEY, TestRun, city_busy, sync_findings, wait_healthy
+from city.web.i18n import tr
+from city.web.localtime import utc_time
 
 log = logging.getLogger("city.tester")
 HEARTBEAT = Path("/tmp/tester-heartbeat")
@@ -41,20 +43,24 @@ TITLES = {"health": "Health checks", "website": "Website checks", "passive": "ZA
 
 
 def schedule_text(kind: str, settings) -> str:
-    day = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
-           "sat": "Saturday", "sun": "Sunday"}[settings.tester_weekly_day]
+    day = tr({"mon": "Mondays", "tue": "Tuesdays", "wed": "Wednesdays", "thu": "Thursdays", "fri": "Fridays",
+              "sat": "Saturdays", "sun": "Sundays"}[settings.tester_weekly_day])
     if not settings.tests_enabled:
-        return "off (tests_enabled = false)"
+        return tr("off (tests_enabled = false)")
+
+    def weekly(at: str) -> str:
+        return tr("{day} at {time}", day=day, time=utc_time(at))
+
     return {
-        "health": f"every {settings.tester_health_minutes} minutes",
-        "website": f"every {settings.tester_website_hours} hours",
-        "passive": f"daily at {settings.tester_passive_utc} UTC" if settings.public_url else "off (no public_url)",
-        "attack": f"{day}s at {settings.tester_attack_utc} UTC",
-        "drills": f"{day}s at {settings.tester_drills_utc} UTC" if settings.tester_drills
-        else "off (tester_drills = false)",
-        "restore": f"{day}s at {settings.tester_restore_utc} UTC",
-        "review": f"{day}s at {settings.tester_review_utc} UTC",
-        "layout": f"{day}s at {settings.tester_review_utc} UTC, after the code review",
+        "health": tr("every {n} minutes", n=settings.tester_health_minutes),
+        "website": tr("every {n} hours", n=settings.tester_website_hours),
+        "passive": tr("daily at {time}", time=utc_time(settings.tester_passive_utc)) if settings.public_url
+        else tr("off (no public_url)"),
+        "attack": weekly(settings.tester_attack_utc),
+        "drills": weekly(settings.tester_drills_utc) if settings.tester_drills else tr("off (tester_drills = false)"),
+        "restore": weekly(settings.tester_restore_utc),
+        "review": weekly(settings.tester_review_utc),
+        "layout": tr("{when}, after the code review", when=weekly(settings.tester_review_utc)),
     }[kind]
 
 

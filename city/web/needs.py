@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from city.web.i18n import tr
 
 
 LOGIN_RE = re.compile(r"not signed in|login|sign(ed)? out|expired|oauth|authentication", re.I)
@@ -35,7 +36,7 @@ async def needs_you(records) -> list[dict]:
         if LOGIN_RE.search(blob):
             items.append({
                 "key": f"worker-login:{worker['slug']}",
-                "text": f"Log in to {worker['name']} again on the Workers page, then test its login.",
+                "text": tr("Log in to {name} again on the Workers page, then test its login.", name=worker['name']),
             })
 
     enabled = [w for w in workers
@@ -52,14 +53,14 @@ async def needs_you(records) -> list[dict]:
                 until.append(str(value))
         has_errors = any(w["status"] == "error" for w in enabled)
         if has_errors:
-            action = "Fix the worker errors"
-            when = f"; sleeping workers wake by {max(until)}" if until else ""
+            action = tr("Fix the worker errors")
+            when = tr("; sleeping workers wake by {until}", until=max(until)) if until else ""
         else:
-            action = f"Wait until {max(until)}" if until else "Wait for the sleeping workers to wake"
+            action = tr("Wait until {until}", until=max(until)) if until else tr("Wait for the sleeping workers to wake")
             when = ""
         items.append({
             "key": "all-workers-unavailable",
-            "text": f"{action}; ready jobs are waiting{when}.",
+            "text": tr("{action}; ready jobs are waiting{when}.", action=action, when=when),
         })
 
     reviews = await records.reviews_recent(3) if hasattr(records, "reviews_recent") else []
@@ -70,14 +71,14 @@ async def needs_you(records) -> list[dict]:
             if any(r["status"] == "limit" for r in first_three) or LIMIT_RE.search(blob):
                 items.append({
                     "key": "planner-reviews-failed",
-                    "text": "Sign in to Claude on the Planner page or wait for the Pro limit to reset.",
+                    "text": tr("Sign in to Claude on the Planner page or wait for the Pro limit to reset."),
                 })
 
     patch_runs = await records.patch_runs(2) if hasattr(records, "patch_runs") else []
     if len(patch_runs) >= 2 and all(r["result"] == "failed" for r in patch_runs[:2]):
         items.append({
             "key": "patch-failed-twice",
-            "text": "Open the failed patch run on the Security page, fix it, and retry Patch now.",
+            "text": tr("Open the failed patch run on the Security page, fix it, and retry Patch now."),
         })
 
     disk_low = (await records.state_get("patch_disk_low")) if hasattr(records, "state_get") else None
@@ -86,9 +87,7 @@ async def needs_you(records) -> list[dict]:
         min_gb = disk_low.get("min_gb", 10)
         items.append({
             "key": "patch-disk-low",
-            "text": (f"The last patch run was refused: only {free} GB free on the disk "
-                     f"(minimum {min_gb} GB). Free disk space (see Docker images and build cache) "
-                     "and retry Patch now on the Security page, or lower patch_min_free_gb in settings."),
+            "text": (tr("The last patch run was refused: only {free} GB free on the disk (minimum {min_gb} GB). Free disk space (see Docker images and build cache) and retry Patch now on the Security page, or lower patch_min_free_gb in settings.", free=free, min_gb=min_gb)),
         })
 
     await notify_needs_you(items)

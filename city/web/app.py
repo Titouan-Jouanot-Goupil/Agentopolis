@@ -102,7 +102,7 @@ def create_app(
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
     templates.env.globals["help_text"] = HELP.__getitem__        # an unknown key fails loudly
-    templates.env.globals.update(i18n.TEMPLATE_GLOBALS)
+    i18n.install(templates.env)
     templates.env.filters["dt"] = fmt_dt
     templates.env.filters["hm"] = fmt_time
     templates.env.filters["utc_time"] = utc_time

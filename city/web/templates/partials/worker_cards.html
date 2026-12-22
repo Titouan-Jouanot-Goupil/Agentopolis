@@ -7,28 +7,28 @@
     <header><a href="{{ base_path }}/workers/{{ w.slug }}"><strong>{{ w.name }}</strong></a> {% include "partials/cost.html" %}</header>
     <p class="state">{% include "partials/worker_state.html" %}</p>
     <dl class="facts small">
-      <dt>File</dt><dd><code>{{ w.slug }}.toml</code> · {{ w.adapter }}</dd>
-      <dt>Does</dt><dd>{{ w.capabilities | join(", ") }}</dd>
-      <dt>Rank</dt><dd>{{ w.config.rank | default(50) }} · saves {{ (w.config.save_for or []) | join(", ") or "none" }}</dd>
-      <dt>Jobs</dt><dd>{{ w.running }} running of {{ w.max_running }}</dd>
-      <dt>Test</dt><dd>{% if w.test_status in ("pending", "running") %}running…{% elif w.test_status == "done" %}<span class="ok">passed</span> <span class="muted">{{ w.test_at | ago }}</span>{% elif w.test_status in ("failed", "cancelled") %}<span class="error">failed</span> <span class="muted">{{ w.test_at | ago }}</span>{% else %}<span class="muted">never run</span>{% endif %}</dd>
-      {% if w.config.login %}<dt>Login</dt><dd>{% if w.login_status in ("pending", "running") %}{{ w.login_kind }} running…{% elif w.login_kind == "login" and w.login_status == "done" %}<span class="ok">signed in</span> <span class="muted">{{ w.login_at | ago }}</span>{% elif w.login_kind == "logout" and w.login_status == "done" %}<span class="muted">signed out</span>{% else %}<span class="muted">not signed in</span>{% endif %}</dd>{% endif %}
+      <dt>{% trans %}File{% endtrans %}</dt><dd><code>{{ w.slug }}.toml</code> · {{ w.adapter }}</dd>
+      <dt>{% trans %}Does{% endtrans %}</dt><dd>{{ w.capabilities | join(", ") }}</dd>
+      <dt>{% trans %}Rank{% endtrans %}</dt><dd>{{ w.config.rank | default(50) }} · {% trans save_for=(w.config.save_for or []) | join(", ") or "none" %}saves {{ save_for }}{% endtrans %}</dd>
+      <dt>{% trans %}Jobs{% endtrans %}</dt><dd>{% trans running=w.running, max_running=w.max_running %}{{ running }} running of {{ max_running }}{% endtrans %}</dd>
+      <dt>{% trans %}Test{% endtrans %}</dt><dd>{% if w.test_status in ("pending", "running") %}{% trans %}running…{% endtrans %}{% elif w.test_status == "done" %}<span class="ok">{% trans %}passed{% endtrans %}</span> <span class="muted">{{ w.test_at | ago }}</span>{% elif w.test_status in ("failed", "cancelled") %}<span class="error">{% trans %}failed{% endtrans %}</span> <span class="muted">{{ w.test_at | ago }}</span>{% else %}<span class="muted">{% trans %}never run{% endtrans %}</span>{% endif %}</dd>
+      {% if w.config.login %}<dt>{% trans %}Login{% endtrans %}</dt><dd>{% if w.login_status in ("pending", "running") %}{% trans login_kind=w.login_kind %}{{ login_kind }} running…{% endtrans %}{% elif w.login_kind == "login" and w.login_status == "done" %}<span class="ok">{% trans %}signed in{% endtrans %}</span> <span class="muted">{{ w.login_at | ago }}</span>{% elif w.login_kind == "logout" and w.login_status == "done" %}<span class="muted">{% trans %}signed out{% endtrans %}</span>{% else %}<span class="muted">{% trans %}not signed in{% endtrans %}</span>{% endif %}</dd>{% endif %}
     </dl>
     {% if w.last_error %}<p class="{{ 'muted' if w.status == 'locked' else 'error' }} small">{{ w.last_error }}</p>{% endif %}
     {% set rb = (rebuilds or {}).get(w.image) %}
     {% if w.status == "error" and (w.last_error or "").startswith("image ") and rb %}
-      {% if rb.status == "failed" %}<p class="error small">Automatic rebuild failed: {{ rb.error or "unknown error" }}{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">run #{{ rb.run_id }}</a>){% endif %}</p>
-      {% elif rb.status == "requested" %}<p class="muted small">Rebuilding image automatically…</p>
-      {% elif rb.status == "done" and "other adapter code" in w.last_error %}<p class="error small">Automatic rebuild finished, but the image still has other adapter code{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">run #{{ rb.run_id }}</a>){% endif %}.</p>{% endif %}
+      {% if rb.status == "failed" %}<p class="error small">{% trans error=rb.error or _("unknown error") %}Automatic rebuild failed: {{ error }}{% endtrans %}{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">{% trans run_id=rb.run_id %}run #{{ run_id }}{% endtrans %}</a>){% endif %}</p>
+      {% elif rb.status == "requested" %}<p class="muted small">{% trans %}Rebuilding image automatically…{% endtrans %}</p>
+      {% elif rb.status == "done" and "other adapter code" in w.last_error %}<p class="error small">{% trans %}Automatic rebuild finished, but the image still has other adapter code{% endtrans %}{% if rb.run_id %} (<a href="{{ base_path }}/security/runs/{{ rb.run_id }}">{% trans run_id=rb.run_id %}run #{{ run_id }}{% endtrans %}</a>){% endif %}.</p>{% endif %}
     {% endif %}
   </article>
   {% endfor %}
 </div>
 {% else %}
-<p class="muted">No worker yet. Add one below, or put a TOML file in <code>/srv/city/workers/</code>.</p>
+<p class="muted">{% trans %}No worker yet. Add one below, or put a TOML file in <code>/srv/city/workers/</code>{% endtrans %}.</p>
 {% endif %}
 {% if gone %}
-<details class="removed"><summary class="muted">{{ gone | length }} removed worker{{ "s" if gone | length > 1 }} (history kept)</summary>
-  <ul class="plain">{% for w in gone %}<li><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> <span class="muted">{{ w.slug }}.toml · {{ w.adapter }}</span></li>{% endfor %}</ul>
+<details class="removed"><summary class="muted">{% trans n=gone | length %}{{ n }} removed worker (history kept){% pluralize n %}{{ n }} removed workers (history kept){% endtrans %}</summary>
+  <ul class="plain">{% for w in gone %}<li><a href="{{ base_path }}/workers/{{ w.slug }}">{{ w.name }}</a> <span class="muted">{% trans slug=w.slug %}{{ slug }}.toml{% endtrans %} · {{ w.adapter }}</span></li>{% endfor %}</ul>
 </details>
 {% endif %}
