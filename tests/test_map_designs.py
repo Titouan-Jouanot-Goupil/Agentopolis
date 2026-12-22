@@ -29,6 +29,7 @@ def test_design_rules_are_scoped_to_their_design():
         names = re.findall(r"@keyframes ([\w-]+)", css)
         assert all(n.startswith(folder.name + "-") for n in names), (folder.name, names)
         css = re.sub(r"@keyframes [\w-]+ \{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+        css = re.sub(r"@media [^{]*\{", "", css)       # the rules inside a media query stay scoped
         for selector_group in re.findall(r"([^{}]+)\{", css):
             for selector in selector_group.split(","):
                 assert f'.city-scene[data-design="{folder.name}"]' in selector, (folder.name, selector.strip())

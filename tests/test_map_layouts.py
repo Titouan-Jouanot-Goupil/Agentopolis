@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -151,7 +152,7 @@ def test_metro_lines_stations_and_trains():
 
 def test_metro_a_train_moves_only_while_its_worker_transmits():
     live = {"age_s": 1, "services": {"planner": {"state": "running", "health": "healthy"}},
-            "jobs": {"7": {"worker": "busy", "moved_at": NOW.timestamp()}}}
+            "jobs": {"7": {"worker": "busy", "moved_at": time.time()}}}
     view = citymap.city_view(live, WORKERS, {7: ("Do it", "")}, nowdt=NOW)
     assert view["workers"][0]["transmitting"]
     t = maplayout.scene(view, projects(4), {7: 102}, open_jobs(), NOW)["metro"]
