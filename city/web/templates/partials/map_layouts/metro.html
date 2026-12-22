@@ -1,0 +1,48 @@
+{% set t = m.metro %}
+<svg class="metro-svg" viewBox="0 0 {{ t.width }} {{ t.height }}" role="group" aria-label="{{ _("Open jobs as trains on a metro map: one line per project") }}">
+  {% for name in t.stages %}<text class="metro-stage" x="{{ t.stage_x[loop.index0] }}" y="{{ t.top - 10 }}">{{ _(name) }}</text>{% endfor %}
+  {% for l in t.lines %}
+  <g class="metro-line metro-c{{ l.colour }}">
+    <line class="metro-rail" x1="{{ t.start }}" x2="{{ t.stage_x[-1] + 30 }}" y1="{{ l.y }}" y2="{{ l.y }}"/>
+    <a href="{{ base_path }}/projects/{{ l.id }}" class="metro-name" aria-label="{{ l.name }}: {{ _("waiting jobs: {n}", n=l.waiting) }}">
+      <title>{{ l.name }}: {{ _("waiting jobs: {n}", n=l.waiting) }}</title>
+      <circle class="metro-badge" cx="14" cy="{{ l.y - 6 }}" r="10"/><text class="metro-code" x="14" y="{{ l.y - 2.500 }}">{{ l.code }}</text>
+      <text class="metro-title" x="28" y="{{ l.y - 3 }}">{{ l.name[:11] }}{% if l.name | length > 11 %}…{% endif %}</text>
+    </a>
+    {% for s in l.stations %}
+    {% set label = l.name ~ ", " ~ _(s.label) ~ ": " ~ _("jobs: {n}", n=s.count) %}
+    <a href="{{ base_path }}/jobs?project={{ l.id }}&amp;status={{ "ready" if s.key == "ready" else s.key }}" class="metro-station" aria-label="{{ label }}">
+      <title>{{ label }}</title>
+      <circle class="metro-stop{% if s.count %} has-trains{% endif %}" cx="{{ s.x }}" cy="{{ l.y }}" r="6"/>
+    </a>
+    {% for tr in s.trains %}
+    {% set tl = "#" ~ tr.id ~ " " ~ tr.title ~ ": " ~ _(s.label) ~ (", " ~ _("worker {n}", n=tr.worker) if tr.worker else "") ~ (", " ~ _("more than a day here") if tr.stuck else "") %}
+    <a href="{{ base_path }}/jobs/{{ tr.id }}" class="metro-train st-{{ s.key }}{% if tr.stuck %} is-stuck{% endif %}" aria-label="{{ tl }}">
+      <title>{{ tl }}</title>
+      <g transform="translate({{ tr.x }} {{ l.y - 22 }})"><g class="metro-car{% if tr.moving %} is-moving{% endif %}">
+        <rect width="{{ t.train_w }}" height="14" rx="4"/>
+        <text x="{{ t.train_w / 2 }}" y="10.500">{% if tr.worker %}▶{{ tr.worker }}{% else %}{{ tr.id }}{% endif %}</text>
+      </g></g>
+    </a>
+    {% endfor %}
+    {% if s.number %}
+    <a href="{{ base_path }}/jobs?project={{ l.id }}&amp;status={{ s.key }}" class="metro-train metro-many" aria-label="{{ label }}">
+      <title>{{ label }}</title>
+      <g transform="translate({{ s.x }} {{ l.y - 15 }})"><circle r="9"/><text y="3.500">{{ s.number }}</text></g>
+    </a>
+    {% endif %}
+    {% if s.stuck %}<g class="metro-late" transform="translate({{ s.x }} {{ l.y + 14 }})"><rect x="-13" y="-8" width="26" height="12" rx="3"/><text y="1.500">1d+</text></g>{% endif %}
+    {% endfor %}
+  </g>
+  {% endfor %}
+</svg>
+<div>
+  <p class="metro-key">{{ _("A train is an open job at the station of its status. A running train carries its worker's number and moves while that worker transmits. 1d+ marks a job that has stood at a station for more than a day; more than 4 jobs at a station show as a number.") }}</p>
+  <ul class="metro-list" aria-label="{{ _("Open jobs") }}">
+    {% for l in t.lines %}<li><b>{{ l.code }}</b> <a href="{{ base_path }}/projects/{{ l.id }}">{{ l.name }}</a>:
+      {% for s in l.stations if s.count %}<span>{{ _(s.label) }} {{ s.count }}{% if s.stuck %} ({{ _("more than a day here") }}: {{ s.stuck }}){% endif %}{% for j in s.jobs %}{% if loop.first %} — {% endif %}<a href="{{ base_path }}/jobs/{{ j.id }}">#{{ j.id }} {{ j.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% if not loop.last %}; {% endif %}{% else %}<span>{{ _("no open job") }}</span>{% endfor %}
+    </li>{% endfor %}
+    {% if not t.lines %}<li>{{ _("No projects yet") }}</li>{% endif %}
+  </ul>
+  {% include "partials/map_layouts/legend.html" %}
+</div>
