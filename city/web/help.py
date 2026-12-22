@@ -15,6 +15,11 @@ HELP: dict[str, tuple[str, str]] = {
         "for memory, red on an error, grey when disabled or locked. Service cards open the service's log "
         "and its Restart button. Pause the city stops new jobs and preview builds; running jobs finish.",
     ),
+    "news": (
+        "What's new",
+        "Each version of the city and what it changed, newest first. Open an entry for the details. "
+        "The dot in the menu means a version came out since you last opened this page in this browser.",
+    ),
     "projects": (
         "Projects",
         "A project is one git repository the city works on, kept in /srv/city/projects/<name>. "

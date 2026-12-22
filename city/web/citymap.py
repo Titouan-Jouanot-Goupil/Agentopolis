@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from city.dispatcher.live import service_state, worker_color
 from city.web.i18n import tr
-from city.web.localtime import fmt_time
+from city.web.localtime import fmt_near
 
 STALE_SECONDS = 6.0          # three missed 2-second samples: the dispatcher is not reporting
 MOVED_SECONDS = 10.0         # "transmitting": data moved in the last 10 seconds
@@ -106,8 +106,11 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
         if waiting:
             color, word = "amber", tr("waiting: {why}", why=waiting)
     elif status == "sleeping":
-        until = w.get("available_at")
-        word = tr("sleeping until {time} (quota)", time=fmt_time(until)) if until else "sleeping (quota)"
+        until = parse_time(w.get("available_at")) if isinstance(w.get("available_at"), str) else w.get("available_at")
+        if until and w.get("wake_check"):       # a back-off: no known reset, only when it asks again
+            word = tr("sleeping; next check {time} (quota)", time=fmt_near(until, nowdt))
+        else:
+            word = tr("sleeping until {time} (quota)", time=fmt_near(until, nowdt)) if until else "sleeping (quota)"
     elif status == "locked":
         word = "Paid: locked"
     else:
@@ -126,7 +129,12 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
         current.append({"id": w["running_job"], "title": title,
                         "step": "no container right now: preparing its workspace or collecting its branch"})
     since = w.get("status_since")
-    return {
+    sleep = None
+    if status == "sleeping" and until:
+        slept, whole = (nowdt - since).total_seconds() if since else 0, (until - since).total_seconds() if since else 0
+        sleep = {"at": until, "check": bool(w.get("wake_check")),
+                 "share": round(min(max(slept / whole, 0), 1) * 100) if whole > 0 else 0}
+    return {"sleep": sleep,
         "slug": w["slug"], "name": w["name"], "cost_class": w["cost_class"], "status": status, "color": color,
         "working": working,
         "word": word, "jobs": current, "transmitting": bool(moved and now - moved <= MOVED_SECONDS),

@@ -27,6 +27,7 @@ from city.auth.sessions import SessionManager
 from city.auth.throttle import Throttle
 from city.config import Settings
 from city.store import Store
+from city.news import latest
 from city.version import version_text
 from city.web import i18n, pages
 from city.web.localtime import LocalTime, fmt_dt, fmt_time, utc_time
@@ -101,6 +102,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
+    templates.env.globals["news_version"] = latest()              # the menu's "something new" dot
     templates.env.globals["help_text"] = HELP.__getitem__        # an unknown key fails loudly
     i18n.install(templates.env)
     templates.env.filters["dt"] = fmt_dt
@@ -111,7 +113,7 @@ def create_app(
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, language, login, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, language, login, news, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(guest.router)
     inner.include_router(health.router)
@@ -124,6 +126,7 @@ def create_app(
         inner.include_router(settings_routes.router)
         inner.include_router(planner.router)
         inner.include_router(schedule.router)
+        inner.include_router(news.router)
         inner.include_router(status.router)
         inner.include_router(usage.router)
         inner.include_router(admin_notes.router)

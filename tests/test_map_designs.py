@@ -25,6 +25,10 @@ def test_design_rules_are_scoped_to_their_design():
         if not folder.is_dir() or folder.name.startswith("_"):
             continue
         css = re.sub(r"/\*.*?\*/", "", (folder / "design.css").read_text(), flags=re.S)
+        # Keyframes have no selector: their name is what keeps them apart.
+        names = re.findall(r"@keyframes ([\w-]+)", css)
+        assert all(n.startswith(folder.name + "-") for n in names), (folder.name, names)
+        css = re.sub(r"@keyframes [\w-]+ \{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
         for selector_group in re.findall(r"([^{}]+)\{", css):
             for selector in selector_group.split(","):
                 assert f'.city-scene[data-design="{folder.name}"]' in selector, (folder.name, selector.strip())

@@ -33,6 +33,11 @@ def fmt_time(value: datetime) -> str:
     return local(value).strftime("%H:%M %Z")
 
 
+def fmt_near(value: datetime, now: datetime | None = None) -> str:
+    """The time alone when it is today, else with its date."""
+    return fmt_time(value) if local(value).date() == local(now or datetime.now(UTC)).date() else fmt_dt(value)
+
+
 def utc_time(text: object, now: datetime | None = None) -> str:
     """A UTC time of day from a setting ("09:00"), with today's local equivalent beside
     it: "09:00 UTC (10:00 CET)"."""

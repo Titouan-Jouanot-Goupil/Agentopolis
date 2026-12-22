@@ -414,6 +414,7 @@ td meter { max-width: 10rem; }
     background: linear-gradient(180deg, #1d2732 0%, #293847 56%, var(--map-ground) 56%, #2a4032 100%);
   }
 }
+.map-layout { display: none; }                /* shown by the design that uses it */
 .project-district { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.4rem), 7rem)); justify-content: center; align-items: end; gap: .6rem; min-height: 8.6rem; padding: .2rem .25rem .7rem; border-bottom: 4px solid rgb(48 56 66 / .55); }
 .project-building { position: relative; display: flex; flex-direction: column; justify-content: end; align-items: center; min-width: 0; min-height: 7.5rem; padding: 2.4rem .3rem .45rem; border: 2px solid var(--map-building-edge); border-radius: 5px 5px 1px 1px; background: var(--map-building); color: var(--map-ink); text-align: center; text-decoration: none; box-shadow: 3px 3px 0 rgb(35 43 47 / .22); }
 .project-building::before { position: absolute; top: .55rem; left: 50%; width: 72%; height: 4px; transform: translateX(-50%); background: var(--map-building-edge); content: ""; }
@@ -724,3 +725,10 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 .shots figure { margin: 0; }
 .shots img { display: block; width: 100%; height: 14rem; object-fit: cover; object-position: top; border: 1px solid var(--color-border); }
 .shots figcaption { overflow-wrap: anywhere; }
+
+/* ---- What's new ---- */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.news-dot { display: inline-block; width: .5rem; height: .5rem; margin-left: .3rem; border-radius: 50%; background: var(--color-danger); vertical-align: middle; }
+.news-version ul { margin: 0; }
+.news-version summary { min-height: 2.75rem; padding: .55rem 0; cursor: pointer; }
+.news-version h2 { margin-top: 0; }

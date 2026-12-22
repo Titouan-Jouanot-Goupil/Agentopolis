@@ -8,6 +8,7 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city import forecast
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, local_next, render
 from city.web.routes.projects import CAPABILITIES
@@ -94,6 +95,7 @@ async def jobs(request: Request) -> Response:
         rows = await records.job_list(status=status, project_id=project_id, q=q or None)
     return render(request, "jobs.html", session, jobs=rows, current=status, statuses=STATUSES,
                   q=q, project_id=project_id, projects=await records.project_list(),
+                  forecasts=await forecast.for_queue(records, rows),
                   counts=await records.job_counts(), ideas_count=await records.ideas_to_decide_count())
 
 
@@ -113,7 +115,8 @@ async def job_page(request: Request, job_id: int) -> Response:
     project = await records.project_get(job["project_id"])
     return render(request, "job.html", session, job=job, events=events, live=job["status"] in LIVE,
                   diff=diff, diff_lines=citymap.diff_lines(diff["diff"]) if diff else [], project=project,
-                  preview=await records.preview_get(job_id), box=await _box(request, job))
+                  preview=await records.preview_get(job_id), box=await _box(request, job),
+                  forecast=await forecast.for_job(records, job, project))
 
 
 async def _box(request: Request, job: dict) -> dict | None:
@@ -144,8 +147,10 @@ async def job_live(request: Request, job_id: int) -> Response:
     job = await _job(request, job_id)
     if job is None:
         return Response("Not found", status_code=404)
+    records = request.app.state.records
     resp = render(request, "partials/job_live.html", session, job=job, live=job["status"] in LIVE,
-                  box=await _box(request, job))
+                  box=await _box(request, job),
+                  forecast=await forecast.for_job(records, job, await records.project_get(job["project_id"])))
     if job["status"] not in LIVE and request.headers.get("hx-request"):
         resp.headers["HX-Refresh"] = "true"     # the job settled: reload once for the actions and events
     return resp

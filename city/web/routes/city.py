@@ -21,7 +21,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from city import fullstop
-from city.web import citymap
+from city.web import citymap, maplayout
 from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
 from city.web.pages import admin, checked_form, fmt_ago, go, render, signed_in
@@ -48,8 +48,10 @@ async def home_context(request: Request) -> dict:
     claims, city = await records.claims_paused(), await records.city_paused()
     v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
                           + counts.get("retry", 0), claims=claims, city=city)
+    projects = await records.project_list(include_archived=False)
+    v["map"] = maplayout.scene(v, projects, {j["id"]: j["project_id"] for j in claimed})
     return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city, "map_designs": map_designs(),
-            "projects": await records.project_list(include_archived=False),
+            "projects": projects,
             "questions": await records.job_list(status="waiting_input", limit=50),
             "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"],
             "full_stop": await full_stop_context(records, request),

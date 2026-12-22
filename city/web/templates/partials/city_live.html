@@ -69,6 +69,8 @@
       {% if not v.workers %}<span class="muted">{{ _("No worker yet: add one on the Workers page.") }}</span>{% endif %}
     </div>
   </div>
+  {% if v.map %}{% set m = v.map %}{% for d in map_designs if d.layout %}<div class="map-layout map-layout-{{ d.layout }}">{% include "partials/map_layouts/" ~ d.layout ~ ".html" %}</div>
+  {% endfor %}{% endif %}
 </section>
 
 <h2>{{ _("Workers") }}</h2>

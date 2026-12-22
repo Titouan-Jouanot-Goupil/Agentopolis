@@ -14,6 +14,7 @@ from pathlib import Path
 
 DESIGNS_DIR = Path(__file__).resolve().parent / "static" / "map-designs"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+LAYOUTS_DIR = Path(__file__).resolve().parent / "templates" / "partials" / "map_layouts"
 DEFAULT = "classic"
 
 
@@ -30,7 +31,11 @@ def discover(root: Path = DESIGNS_DIR) -> list[dict]:
             continue
         if not isinstance(meta, dict):
             continue
-        designs.append({"slug": folder.name, "name": str(meta.get("name") or folder.name)[:60],
+        # A design may bring its own markup: "layout" names a template of LAYOUTS_DIR.
+        layout = str(meta.get("layout") or "")
+        if layout and not (SLUG_RE.match(layout) and (LAYOUTS_DIR / f"{layout}.html").is_file()):
+            continue
+        designs.append({"layout": layout, "slug": folder.name, "name": str(meta.get("name") or folder.name)[:60],
                         "description": str(meta.get("description") or "")[:200]})
     designs.sort(key=lambda d: (d["slug"] != DEFAULT, d["name"].lower()))
     return designs

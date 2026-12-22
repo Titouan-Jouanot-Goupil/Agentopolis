@@ -20,6 +20,7 @@
   <a href="{{ base_path }}/jobs?status={{ s }}{{ keep }}"{% if current == s %} aria-current="page"{% endif %}>{{ _(s | replace("_", " ")) }} <span class="muted">{{ counts.get(s, 0) }}</span></a>
   {% endfor %}
 </nav>
+{% for f in forecasts %}<p class="note job-forecast"><strong>{% trans capability=f.capability, n=f.jobs %}{{ capability }}, waiting jobs: {{ n }}.{% endtrans %}</strong> {% include "partials/forecast.html" %}</p>{% endfor %}
 {% set show_project = true %}
 {% set show_dismiss = current == "ideas" %}
 {% include "partials/job_table.html" %}

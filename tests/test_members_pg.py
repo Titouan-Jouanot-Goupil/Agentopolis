@@ -14,7 +14,7 @@ from .test_web import PW, csrf_from, login
 
 pytestmark = needs_pg
 ALLOWED = {"/chat", "/chat/live", "/logout", "/", "/login", "/health", "/health/city"}
-READ_ONLY = {"/", "/live", "/workers", "/schedule"}      # members may look at these, without any form
+READ_ONLY = {"/", "/live", "/workers", "/schedule", "/news"}      # members may look at these, without any form
 
 
 def all_routes():

@@ -27,9 +27,9 @@
     {% set here = request.url.path[base_path | length:] %}
     <div class="nav-container" id="main-nav">
       <nav aria-label="{{ _("Main") }}">
-        {% set links = [("/", _("City")), ("/workers", _("Workers")), ("/schedule", _("Schedule")), ("/chat", _("Chat"))] if role == "member" else [("/", _("City")), ("/for-admins", _("For admins")), ("/projects", _("Projects")), ("/jobs", _("Jobs")), ("/workers", _("Workers")), ("/planner", _("Planner")), ("/schedule", _("Schedule")), ("/security", _("Security")), ("/status", _("Status")), ("/usage", _("Usage")), ("/settings", _("Settings")), ("/accounts", _("Accounts")), ("/chat", _("Chat"))] %}
+        {% set links = [("/", _("City")), ("/workers", _("Workers")), ("/schedule", _("Schedule")), ("/news", _("What's new")), ("/chat", _("Chat"))] if role == "member" else [("/", _("City")), ("/for-admins", _("For admins")), ("/projects", _("Projects")), ("/jobs", _("Jobs")), ("/workers", _("Workers")), ("/planner", _("Planner")), ("/schedule", _("Schedule")), ("/security", _("Security")), ("/status", _("Status")), ("/usage", _("Usage")), ("/settings", _("Settings")), ("/accounts", _("Accounts")), ("/news", _("What's new")), ("/chat", _("Chat"))] %}
         {% for href, label in links %}
-        <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
+        <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}{% if href == "/news" and news_version and not news_seen and (request.cookies or {}).get("city_news") != news_version %}<span class="news-dot" aria-hidden="true"></span><span class="visually-hidden"> ({{ _("new") }})</span>{% endif %}</a>
         {% endfor %}
         <button type="button" class="install-app" data-install-app aria-haspopup="dialog">{{ _("Install app") }}</button>
       </nav>
