@@ -680,6 +680,7 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
   /* One anchor name per help (an inline style would break the CSP); tests/test_help.py keeps this list complete. */
   #help-btn-city { anchor-name: --help-city; } #help-city { position-anchor: --help-city; }
   #help-btn-projects { anchor-name: --help-projects; } #help-projects { position-anchor: --help-projects; }
+  #help-btn-news { anchor-name: --help-news; } #help-news { position-anchor: --help-news; }
   #help-btn-project { anchor-name: --help-project; } #help-project { position-anchor: --help-project; }
   #help-btn-task-graph { anchor-name: --help-task-graph; } #help-task-graph { position-anchor: --help-task-graph; }
   #help-btn-preview-settings { anchor-name: --help-preview-settings; } #help-preview-settings { position-anchor: --help-preview-settings; }
