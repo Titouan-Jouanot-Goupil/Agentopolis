@@ -11,7 +11,7 @@
 
   <fieldset><legend>{% trans %}What it runs{% endtrans %}</legend>
     {% for name, spec in adapters.items() %}
-    <label class="choice"><input type="radio" name="adapter" value="{{ name }}"{% if v.adapter == name %} checked{% endif %}> <strong>{{ name }}</strong> <span class="muted">{{ spec.about }}</span></label>
+    <label class="choice"><input type="radio" name="adapter" value="{{ name }}"{% if v.adapter == name %} checked{% endif %}> <strong>{{ name }}</strong> <span class="muted">{{ _(spec.about) }}</span></label>
     {% endfor %}
   </fieldset>
 

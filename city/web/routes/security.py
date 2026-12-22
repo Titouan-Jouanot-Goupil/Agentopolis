@@ -69,7 +69,7 @@ def _when(text) -> datetime | None:
 
 
 def component_label(component: str) -> str:
-    return "the VM (Debian packages)" if component == "vm" else component.removeprefix("image:")
+    return tr("the VM (Debian packages)") if component == "vm" else component.removeprefix("image:")
 
 
 async def _view(request: Request, component: str | None) -> dict:

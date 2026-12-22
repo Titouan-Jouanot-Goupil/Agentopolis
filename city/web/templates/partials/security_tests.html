@@ -11,7 +11,7 @@
     <tbody>{% for k in t.kinds %}
       <tr><td class="lead">{{ _(k.title) }}</td><td data-label="{% trans %}When{% endtrans %}" class="small">{{ k.schedule }}</td>
         <td data-label="{% trans %}Last run{% endtrans %}">{% if k.last %}<a href="{{ base_path }}/security/tests/{{ k.last.id }}">{{ k.last.finished_at | ago }}</a>{% else %}<span class="muted">{% trans %}never{% endtrans %}</span>{% endif %}</td>
-        <td data-label="{% trans %}Result{% endtrans %}">{% if k.last %}<span class="badge {{ {'ok': 'accepted', 'findings': 'retry', 'failed': 'failed', 'skipped': 'cancelled'}.get(k.last.result, 'claimed') }}">{{ t.results.get(k.last.result, k.last.result) }}</span>{% if k.last.summary.findings %} <span class="muted small">{% trans findings=k.last.summary.findings %}{{ findings }} finding(s){% endtrans %}</span>{% endif %}{% endif %}</td>
+        <td data-label="{% trans %}Result{% endtrans %}">{% if k.last %}<span class="badge {{ {'ok': 'accepted', 'findings': 'retry', 'failed': 'failed', 'skipped': 'cancelled'}.get(k.last.result, 'claimed') }}">{{ _(t.results.get(k.last.result, k.last.result)) }}</span>{% if k.last.summary.findings %} <span class="muted small">{% trans findings=k.last.summary.findings %}{{ findings }} finding(s){% endtrans %}</span>{% endif %}{% endif %}</td>
         <td><form method="post" action="{{ base_path }}/security/test" class="inline">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ k.kind }}">
           <button type="submit"{% if t.paused or (k.kind == "passive" and not t.public_url) %} disabled{% endif %}>{% trans %}Run now{% endtrans %}</button></form></td></tr>
@@ -35,7 +35,7 @@
     <tbody>{% for d in t.drills %}
       <tr><td class="lead">{{ d.name }}{% if d.twice %} <span class="badge accepted" title="{% trans %}passed twice in a row{% endtrans %}">✓✓</span>{% endif %}</td>
         <td data-label="{% trans %}Expected{% endtrans %}" class="small">{{ _(d.expected) }}</td>
-        <td data-label="{% trans %}Last two runs{% endtrans %}">{% for r in d.runs %}<a href="{{ base_path }}/security/tests/{{ r.id }}" class="badge {{ 'accepted' if r.result == 'ok' else ('cancelled' if r.result == 'skipped' else 'failed') }}" title="{{ r.summary.error or '' }}">{{ t.results.get(r.result, r.result) }} {{ r.finished_at | ago }}</a> {% else %}<span class="muted">{% if d.name == "reboot" %}{% trans %}after the next reboot{% endtrans %}{% else %}{% trans %}never{% endtrans %}{% endif %}</span>{% endfor %}</td>
+        <td data-label="{% trans %}Last two runs{% endtrans %}">{% for r in d.runs %}<a href="{{ base_path }}/security/tests/{{ r.id }}" class="badge {{ 'accepted' if r.result == 'ok' else ('cancelled' if r.result == 'skipped' else 'failed') }}" title="{{ r.summary.error or '' }}">{{ _(t.results.get(r.result, r.result)) }} {{ r.finished_at | ago }}</a> {% else %}<span class="muted">{% if d.name == "reboot" %}{% trans %}after the next reboot{% endtrans %}{% else %}{% trans %}never{% endtrans %}{% endif %}</span>{% endfor %}</td>
         <td>{% if d.name != "reboot" %}<form method="post" action="{{ base_path }}/security/test" class="inline">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="drills"><input type="hidden" name="only" value="{{ d.name }}">
           <button type="submit" class="small"{% if t.paused or t.drills_off %} disabled{% endif %}>{% trans %}Run{% endtrans %}</button></form>{% else %}<span class="muted small">{% trans %}sudo reboot{% endtrans %}</span>{% endif %}</td></tr>
@@ -43,13 +43,13 @@
   </table>
 
   <h3 id="test-findings">{% trans %}Findings{% endtrans %}</h3>
-  <p>{% for s in ("critical", "high", "medium", "low", "info") %}<span class="badge sev-{{ 'unknown' if s == 'info' else s }}">{{ t.finding_counts.get(s, 0) }} {{ s }}</span> {% endfor %}
+  <p>{% for s in ("critical", "high", "medium", "low", "info") %}<span class="badge sev-{{ 'unknown' if s == 'info' else s }}">{{ t.finding_counts.get(s, 0) }} {{ _(s) }}</span> {% endfor %}
     <span class="muted small">{% trans %}Critical, High and Medium ones go to the status repo in a report.{% endtrans %}</span></p>
   {% if t.findings %}
   <table class="stack">
     <thead><tr><th>{% trans %}Severity{% endtrans %}</th><th>{% trans %}Finding{% endtrans %}</th><th>{% trans %}From{% endtrans %}</th><th>{% trans %}Since{% endtrans %}</th></tr></thead>
     <tbody>{% for f in t.findings %}
-      <tr><td data-label="{% trans %}Severity{% endtrans %}"><span class="badge sev-{{ 'unknown' if f.severity == 'info' else f.severity }}">{{ f.severity }}</span></td>
+      <tr><td data-label="{% trans %}Severity{% endtrans %}"><span class="badge sev-{{ 'unknown' if f.severity == 'info' else f.severity }}">{{ _(f.severity) }}</span></td>
         <td class="lead">{% if f.detail %}<details><summary>{{ f.title }}</summary><p class="small">{{ f.detail }}</p></details>{% else %}{{ f.title }}{% endif %}</td>
         <td data-label="{% trans %}From{% endtrans %}">{{ f.source }}</td>
         <td data-label="{% trans %}Since{% endtrans %}">{{ f.first_seen | ago }}{% if f.reported_at %} <span class="muted small">· {% trans %}reported{% endtrans %}</span>{% endif %}</td></tr>
@@ -59,6 +59,6 @@
   {% if t.resolved %}<details class="small"><summary>{% trans %}Resolved lately{% endtrans %}</summary><ul>{% for f in t.resolved %}<li>{{ f.title }} ({% trans source=f.source, resolved_at=f.resolved_at | ago %}{{ source }}), resolved {{ resolved_at }}{% endtrans %}</li>{% endfor %}</ul></details>{% endif %}
 
   {% if t.recent %}<details class="small"><summary>{% trans %}Recent test runs{% endtrans %}</summary>
-    <ul>{% for r in t.recent %}<li><a href="{{ base_path }}/security/tests/{{ r.id }}">#{{ r.id }} {{ r.kind }}</a> {{ r.started_at | ago }} ({{ r.trigger }}): {{ t.results.get(r.result, r.result) }}</li>{% endfor %}</ul>
+    <ul>{% for r in t.recent %}<li><a href="{{ base_path }}/security/tests/{{ r.id }}">#{{ r.id }} {{ r.kind }}</a> {{ r.started_at | ago }} ({{ r.trigger }}): {{ _(t.results.get(r.result, r.result)) }}</li>{% endfor %}</ul>
   </details>{% endif %}
 </section>

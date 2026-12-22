@@ -23,11 +23,17 @@ def used_strings() -> set[str]:
     from city.tester.drills import EXPECTED
     from city.tester.service import TITLES
     from city.web.help import HELP
+    from city.web.citymap import SERVICES
+    from city.web.routes.security import RESULTS, TASKS, TEST_RESULTS
+    from city.web.routes.status import VOLUMES
     from city.web.routes.workers import RECOMMENDATION_LABELS
+    from city.workers.files import ADAPTER_SPECS
 
     env = jinja2.Environment()
     i18n.install(env)
     out = {*i18n.SCRIPT_TEXTS, *AREA_LABELS.values(), *SETTING_HELP.values(), *EXPECTED.values(), *TITLES.values(),
+           *SERVICES.values(), *RESULTS.values(), *TASKS.values(), *TEST_RESULTS.values(),
+           *(a.about for a in ADAPTER_SPECS.values()), *(t for pair in VOLUMES.values() for t in pair),
            *(t for pair in HELP.values() for t in pair), *(t for t in RECOMMENDATION_LABELS.values() if t)}
     for f in (CITY / "web/templates").rglob("*.html"):
         for _, function, message in extract_from_ast(env.parse(f.read_text(encoding="utf-8"))):
@@ -101,7 +107,7 @@ def test_signed_in_menu_in_french(client, store):
     add_admin(store)
     assert login(client).status_code == 303
     client.get("/city/language/fr")
-    assert "Se déconnecter" in client.get("/city/").text
+    assert "Déconnexion" in client.get("/city/").text
 
 
 @pytest.mark.parametrize("target", ["https://example.com/", "//example.com", "/city//example.com", "/other", ""])

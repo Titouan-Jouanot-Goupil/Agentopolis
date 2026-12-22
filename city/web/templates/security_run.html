@@ -7,7 +7,7 @@
   <dt>{% trans %}Why{% endtrans %}</dt><dd>{{ run.trigger }}</dd>
   <dt>{% trans %}Started{% endtrans %}</dt><dd>{{ run.started_at | dt }}</dd>
   <dt>{% trans %}Ended{% endtrans %}</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}{% trans %}running{% endtrans %}{% endif %}</dd>
-  <dt>{% trans %}Result{% endtrans %}</dt><dd>{{ results.get(run.result, run.result) }}</dd>
+  <dt>{% trans %}Result{% endtrans %}</dt><dd>{{ _(results.get(run.result, run.result)) }}</dd>
 </dl>
 <div id="patch-run-live"{% if not run.finished_at %} hx-get="{{ base_path }}/security/runs/{{ run.id }}" hx-select="#patch-run-live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
 {% if run.images %}

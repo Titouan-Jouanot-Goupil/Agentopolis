@@ -65,7 +65,7 @@
 <section class="panel">
   <h2>{% trans %}Open findings{% endtrans %}</h2>
   <p>
-    {% for s in v.severities[:4] %}<span class="badge sev-{{ s | lower }}">{{ v.totals[s] }} {{ s | lower }}</span> {% endfor %}
+    {% for s in v.severities[:4] %}<span class="badge sev-{{ s | lower }}">{{ v.totals[s] }} {{ _(s | lower) }}</span> {% endfor %}
     {% if v.last_scan %}<span class="muted">· {% trans started_at=v.last_scan.started_at | ago %}last scan {{ started_at }}{% endtrans %} ({{ v.last_scan.result or "running" }})</span>{% else %}<span class="muted">· {% trans %}no scan yet{% endtrans %}</span>{% endif %}
   </p>
   <table class="stack">
@@ -87,7 +87,7 @@
   <table class="stack">
     <thead><tr><th>{% trans %}Severity{% endtrans %}</th><th>{% trans %}Package{% endtrans %}</th><th>{% trans %}Installed{% endtrans %}</th><th>{% trans %}Fixed in{% endtrans %}</th><th>{% trans %}CVE{% endtrans %}</th>{% if not v.component %}<th>{% trans %}Where{% endtrans %}</th>{% endif %}<th>{% trans %}Status{% endtrans %}</th></tr></thead>
     <tbody>{% for x in v.vulns %}
-      <tr><td data-label="{% trans %}Severity{% endtrans %}"><span class="badge sev-{{ x.severity | lower }}">{{ x.severity | lower }}</span></td>
+      <tr><td data-label="{% trans %}Severity{% endtrans %}"><span class="badge sev-{{ x.severity | lower }}">{{ _(x.severity | lower) }}</span></td>
         <td class="lead" title="{{ x.title }}">{{ x.package }} <span class="muted small">{{ x.kind }}</span></td>
         <td data-label="{% trans %}Installed{% endtrans %}"><code>{{ x.installed }}</code></td>
         <td data-label="{% trans %}Fixed in{% endtrans %}">{% if x.fixed_in %}<code>{{ x.fixed_in }}</code>{% else %}<span class="muted">{% trans %}no fix yet{% endtrans %}</span>{% endif %}</td>
@@ -114,7 +114,7 @@
       <tr><td class="lead"><a href="{{ base_path }}/security/runs/{{ r.id }}">#{{ r.id }}</a></td>
         <td data-label="{% trans %}Started{% endtrans %}">{{ r.started_at | dt }}</td><td data-label="{% trans %}Why{% endtrans %}">{{ r.trigger }}</td>
         <td data-label="{% trans %}Images{% endtrans %}">{% for i in r.images %}{{ i.image }}: {{ _(i.result | replace("_", " ")) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">{% trans %}none{% endtrans %}</span>{% endfor %}</td>
-        <td data-label="{% trans %}Result{% endtrans %}"><span class="badge {{ 'accepted' if r.result in ('ok', 'nothing') else ('failed' if r.result in ('failed', 'rolled_back', 'refused') else 'claimed') }}">{{ v.results.get(r.result, r.result) }}</span></td></tr>
+        <td data-label="{% trans %}Result{% endtrans %}"><span class="badge {{ 'accepted' if r.result in ('ok', 'nothing') else ('failed' if r.result in ('failed', 'rolled_back', 'refused') else 'claimed') }}">{{ _(v.results.get(r.result, r.result)) }}</span></td></tr>
     {% else %}<tr><td colspan="5" class="muted">{% trans %}No patch run yet.{% endtrans %}</td></tr>{% endfor %}</tbody>
   </table>
 </section>

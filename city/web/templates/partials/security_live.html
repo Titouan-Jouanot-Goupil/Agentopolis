@@ -3,7 +3,7 @@
   {% if v.paused %}<p><span class="dot amber"></span> {% trans reason=v.paused.reason, by=v.paused.by, at=v.paused.at | ago %}<strong>Job claims are paused</strong> ({{ reason }}, by {{ by }}, {{ at }}): running jobs hand off at their next step and resume after.{% endtrans %}</p>{% endif %}
   {% if v.runs and v.runs[0].result is none %}<p><span class="dot amber"></span> {% trans id=v.runs[0].id %}Patch run #{{ id }} is running.{% endtrans %} <a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">{% trans id=v.runs[0].id %}Follow patch run #{{ id }}{% endtrans %}</a></p>{% endif %}
   {% for t in v.tasks_open %}
-  <p><span class="dot amber"></span> {{ v.task_names.get(t.kind, t.kind) }}: <strong>{{ _(t.status) }}</strong>{% if t.started_at %} {% trans started_at=t.started_at | ago %}since {{ started_at }}{% endtrans %}{% else %}, {% trans created_at=t.created_at | ago %}asked {{ created_at }}{% endtrans %}{% endif %} {% trans requested_by=t.requested_by %}by {{ requested_by }}{% endtrans %}.</p>
+  <p><span class="dot amber"></span> {{ _(v.task_names.get(t.kind, t.kind)) }}: <strong>{{ _(t.status) }}</strong>{% if t.started_at %} {% trans started_at=t.started_at | ago %}since {{ started_at }}{% endtrans %}{% else %}, {% trans created_at=t.created_at | ago %}asked {{ created_at }}{% endtrans %}{% endif %} {% trans requested_by=t.requested_by %}by {{ requested_by }}{% endtrans %}.</p>
   {% else %}
   {% if not v.runs or v.runs[0].result is not none %}<p class="muted">{% trans nightly=v.nightly | dt, nightly2=v.nightly | ago %}Nothing running. The next night starts at {{ nightly }} ({{ nightly2 }}): scan, backup, release check{% endtrans %}{% if v.auto_patch %}, {% trans %}then a patch run{% endtrans %}{% endif %}.</p>{% endif %}
   {% endfor %}
@@ -16,7 +16,7 @@
     {% for kind in ("scan", "patch", "backup") %}
     <form method="post" action="{{ base_path }}/security/task" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}">
-      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{{ v.task_names[kind] }}</button>
+      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{{ _(v.task_names[kind]) }}</button>
     </form>
     {% endfor %}
   </div>
@@ -32,5 +32,5 @@
       <button type="submit" class="dangerous"{% if v.tasks_open %} disabled{% endif %}>{% trans %}Roll back the last patch run{% endtrans %}</button>
     </form>
   </details>
-  {% if v.tasks and not v.tasks_open %}<p class="muted small">{% trans %}Last:{% endtrans %} {% for t in v.tasks[:3] %}{{ v.task_names.get(t.kind, t.kind) | lower }} {{ t.status }} {{ (t.finished_at or t.created_at) | ago }}{% if t.error %} (<span title="{{ t.error }}">{{ t.error | truncate(140) }}</span>){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if v.tasks and not v.tasks_open %}<p class="muted small">{% trans %}Last:{% endtrans %} {% for t in v.tasks[:3] %}{{ _(v.task_names.get(t.kind, t.kind)) | lower }} {{ t.status }} {{ (t.finished_at or t.created_at) | ago }}{% if t.error %} (<span title="{{ t.error }}">{{ t.error | truncate(140) }}</span>){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 </section>

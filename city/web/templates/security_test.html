@@ -7,7 +7,7 @@
   <dt>{% trans %}Why{% endtrans %}</dt><dd>{{ run.trigger }}</dd>
   <dt>{% trans %}Started{% endtrans %}</dt><dd>{{ run.started_at | dt }}</dd>
   <dt>{% trans %}Ended{% endtrans %}</dt><dd>{% if run.finished_at %}{{ run.finished_at | dt }}{% else %}{% trans %}running{% endtrans %}{% endif %}</dd>
-  <dt>{% trans %}Result{% endtrans %}</dt><dd>{{ results.get(run.result, run.result) }}</dd>
+  <dt>{% trans %}Result{% endtrans %}</dt><dd>{{ _(results.get(run.result, run.result)) }}</dd>
   {% if run.summary.expected %}<dt>{% trans %}Expected{% endtrans %}</dt><dd>{{ _(run.summary.expected) }}</dd>{% endif %}
   {% if run.summary.error %}<dt>{% trans %}Why it failed{% endtrans %}</dt><dd class="error">{{ run.summary.error }}</dd>{% endif %}
 </dl>

@@ -84,7 +84,7 @@
   <h2>{% trans %}Events{% endtrans %}</h2>
   <ul class="plain events">
     {% for e in events %}
-    <li><span class="muted">{{ e.at | dt }}</span> {{ e.kind }}{% if e.worker_name %} · {{ e.worker_name }}{% endif %}{% if e.payload %} <span class="muted">{{ e.payload | tojson }}</span>{% endif %}</li>
+    <li><span class="muted">{{ e.at | dt }}</span> {{ _(e.kind | replace("_", " ")) }}{% if e.worker_name %} · {{ e.worker_name }}{% endif %}{% if e.payload %} <span class="muted">{{ e.payload | tojson }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>
