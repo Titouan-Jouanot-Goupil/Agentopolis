@@ -374,3 +374,47 @@ def test_a_push_task_is_refused_or_runs_with_the_projects_credential(pg_dsn, tmp
             await pool.close()
 
     asyncio.run(body())
+
+
+def test_an_audit_day_starts_one_run_once_the_admin_is_quiet(pg_dsn, tmp_path):
+    from city import audits
+
+    settings = Settings(projects_dir=str(tmp_path / "projects"), workers_dir=str(tmp_path / "workers"))
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        docker = AutoDocker(tmp_path / "aider")
+        d = Dispatcher(settings, records, docker)
+
+        async def check():
+            d._audit_checked = -1e9
+            await d.maybe_audit()
+            if d.review_task:
+                await d.review_task
+
+        async def last():
+            return (await records.state_get(audits.LAST_KEY) or {}).get("date")
+
+        try:
+            today = datetime.now(UTC)
+            await records.state_set(audits.STATE_KEY, audits.normalize(
+                {"enabled": True, "days": [audits.WEEKDAYS[today.weekday()]], "time": "00:00", "areas": ["bugs"]}))
+            docker.answers["idle"] = (1, "busy: the admin used the planner 2 min ago\n", "")
+            await check()
+            assert await records.reviews_recent() == [] and await last() is None      # it waits, the day stays open
+            docker.answers["idle"] = (0, "idle\n", "")
+            docker.answers["review"] = (0, 'CITY-RESULT {"status": "busy"}\n', "")
+            await check()
+            assert await last() is None                                              # a skipped run is tried again
+            docker.answers["review"] = (0, 'CITY-RESULT {"status": "done", "summary": "3 jobs filed"}\n', "")
+            await check()
+            run = (await records.reviews_recent())[0]
+            assert (run["kind"], run["status"], run["summary"]) == ("audit", "done", "3 jobs filed")
+            assert await last() == today.date().isoformat()
+            n = len(docker.execs)
+            await check()
+            assert len(docker.execs) == n                                            # once a day
+        finally:
+            await pool.close()
+
+    asyncio.run(body())

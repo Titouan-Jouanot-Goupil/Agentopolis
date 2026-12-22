@@ -1383,8 +1383,8 @@ class Dispatcher:
             if code != 0:
                 log.debug("audit waits: %s", out.strip()[-200:])
                 return
+        rid = await self.records.review_start([], "audit")      # first: a day only counts once its run exists
         await self.records.state_set(audits.LAST_KEY, {"date": now.date().isoformat()})
-        rid = await self.records.review_start([], "audit")
         log.info("audit run %s: %s", rid, ", ".join(settings["areas"]))
         self.review_task = asyncio.create_task(self.run_review(rid, [], [], audit=settings))
 
@@ -1505,6 +1505,8 @@ class Dispatcher:
             sleep_until = parse_utc(res.get("resets_at")) if res.get("resets_at") else None
             await self.records.review_finish(rid, status, summary=str(res.get("summary") or ""),
                                              error=res.get("error"), turns=res.get("turns"), sleep_until=sleep_until)
+            if audit and status == "busy":       # the admin came back in the last minute: try again today
+                await self.records.state_set(audits.LAST_KEY, {})
             if issues and status == "done":       # only a finished run took them; any other one leaves them pending
                 await self.records.issues_handled(self.settings.issues_repo, issues, rid)
             log.info("automatic review %s: %s%s", rid, status,

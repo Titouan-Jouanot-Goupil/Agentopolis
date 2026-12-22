@@ -8,14 +8,16 @@
   <p class="muted small">{% trans %}Admins see everything and change the city; members only chat and look at the map, the workers and the schedule. Removing a member signs them out at once and deletes their messages. Admins are created and removed only from the VM:{% endtrans %}</p>
   <div class="command"><pre><code>docker compose exec web city admin create &lt;name&gt; --member --generate
 docker compose exec web city admin delete &lt;name&gt;</code></pre></div>
-  <div class="table-wrap"><table>
+  <table class="stack">
     <thead><tr><th>{% trans %}Name{% endtrans %}</th><th>{% trans %}Role{% endtrans %}</th><th>{% trans %}Created{% endtrans %}</th><th>{% trans %}Last active{% endtrans %}</th><th>{% trans %}Sessions{% endtrans %}</th><th></th></tr></thead>
     <tbody>
     {% for a in accounts %}
-      <tr><td>{{ a.name }}{% if a.name == admin %} <span class="muted small">({% trans %}you{% endtrans %})</span>{% endif %}</td>
-          <td><span class="badge {{ a.role }}">{{ a.role }}</span></td>
-          <td>{{ a.created_at|dt }}</td><td>{{ a.last_seen|dt if a.last_seen else "never" }}</td><td>{{ a.sessions }}</td>
-          <td>{% if a.role == "member" %}
+      <tr><td class="lead"><strong>{{ a.name }}</strong>{% if a.name == admin %} <span class="muted small">({% trans %}you{% endtrans %})</span>{% endif %}</td>
+          <td data-label="{% trans %}Role{% endtrans %}"><span class="badge {{ a.role }}">{{ _(a.role) }}</span></td>
+          <td data-label="{% trans %}Created{% endtrans %}">{{ a.created_at|dt }}</td>
+          <td data-label="{% trans %}Last active{% endtrans %}">{{ a.last_seen|dt if a.last_seen else _("never") }}</td>
+          <td data-label="{% trans %}Sessions{% endtrans %}">{{ a.sessions }}</td>
+          <td class="note-cell">{% if a.role == "member" %}
             <form method="post" action="{{ base_path }}/accounts/remove-member" class="row tight">
               <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ a.name }}">
               <input type="text" name="confirm" placeholder="{% trans name=a.name %}type {{ name }}{% endtrans %}" aria-label="{% trans name=a.name %}Type {{ name }} to confirm{% endtrans %}" autocomplete="off" required>
@@ -23,6 +25,6 @@ docker compose exec web city admin delete &lt;name&gt;</code></pre></div>
             </form>{% else %}<span class="muted small">{% trans %}CLI only{% endtrans %}</span>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
-  </table></div>
+  </table>
 </section>
 {% endblock %}

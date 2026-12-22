@@ -556,7 +556,17 @@ pre.diff .meta { color: var(--muted); }
 .qa dd { margin: .2rem 0 0; white-space: pre-wrap; }
 
 /* ---- narrow screens ---- */
-@media (max-width: 90rem) { .top .who { display: none; } .top nav { flex-wrap: wrap; } .top nav a { padding-inline: var(--space-2); } }      /* the menu needs the room, above all in French */
+/* A line of its own for the menu: 14 entries do not fit beside the name, the languages and Sign out. */
+@media (min-width: 70.01rem) {
+  :root { --header-height: 6.6rem; }
+  .top { flex-wrap: wrap; row-gap: 0; padding-block: var(--space-1); }
+  .top .languages { margin-left: auto; }
+  .top .nav-container { order: 1; flex: 1 0 100%; }
+  .top nav { flex-wrap: wrap; gap: 0; }
+  .top nav a { padding-inline: .6rem; }
+  .top nav button.install-app { min-height: 36px; margin-left: auto; padding: var(--space-1) var(--space-3); }
+}
+@media (min-width: 70.01rem) and (max-width: 85rem) { .top nav a { padding-inline: .4rem; } }
 @media (max-width: 70rem) {
   .top { gap: var(--space-3); padding-inline: var(--space-4); }
   .top .nav-toggle { display: block; }

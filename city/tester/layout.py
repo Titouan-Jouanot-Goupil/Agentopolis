@@ -62,13 +62,16 @@ def problems(results: list[dict]) -> list[tuple[str, str, str, str]]:
             add("cut", item, item["cut"])
         if item["taps"] and item["width"] <= PHONE:
             add("tap", item, [f"{n} is {h} px high" for n, h in item["taps"]])
+        if item.get("over"):
+            add("over", item, item["over"])
         if item["small"]:
             add("text", item, [f"{n} is {size} px" for n, size in item["small"]])
         if item["help"]:
             add("help", item, [f"{w} x {h} px" for w, h in item["help"]])
     titles = {"error": ("medium", "could not be opened"), "overflow": ("medium", "is wider than the screen"),
               "cut": ("low", "has cut text"), "tap": ("low", "has buttons under 44 px"),
-              "text": ("low", "has text under 12 px"), "help": ("low", "has ? buttons that are not round")}
+              "text": ("low", "has text under 12 px"), "help": ("low", "has ? buttons that are not round"),
+              "over": ("medium", "has a header whose parts overlap")}
     out = []
     for (page, kind), entry in sorted(found.items()):
         severity, words = titles[kind]

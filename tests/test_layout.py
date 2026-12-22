@@ -126,3 +126,8 @@ def test_every_test_can_be_queued_and_recorded(city):  # noqa: F811
     for kind in KINDS:
         assert city.call(city.records.stask_create, kind, "test", {}), kind
         assert city.call(city.records.test_start, kind, "test"), kind
+
+
+def test_header_parts_on_top_of_each_other_are_found():
+    found = layout.problems([item(width=1536, screen="1536x864", over=["a over button.link"])])
+    assert [(k, s) for k, s, *_ in found] == [("over:" + item()["page"], "medium")]

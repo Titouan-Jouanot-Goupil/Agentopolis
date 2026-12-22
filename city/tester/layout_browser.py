@@ -14,6 +14,7 @@ IN, OUT = Path("/in"), Path("/out")
 # name, width, height, device scale, screenshot
 SCREENS = [("360x740", 360, 740, 1, True), ("390x844", 390, 844, 1, False), ("390x844@3x", 390, 844, 3, False),
            ("844x390", 844, 390, 1, False), ("768x1024", 768, 1024, 1, True), ("1280x800", 1280, 800, 1, True),
+           ("1536x864", 1536, 864, 1, False),
            ("1280x800 zoomed 200%", 640, 400, 2, False), ("1920x1080", 1920, 1080, 1, False)]
 MAX_SHOT = 6000              # pixels of a page kept in its screenshot
 
@@ -43,6 +44,16 @@ MEASURE = """() => {
       .map(e => [name(e), Math.round(e.getBoundingClientRect().height)]).filter(x => x[1] < 44).slice(0, 12),
     small: all.filter(e => ownText(e) && parseFloat(css(e).fontSize) < 12)
       .map(e => [name(e), Math.round(parseFloat(css(e).fontSize) * 10) / 10]).slice(0, 12),
+    over: (() => {                 // parts of the header on top of each other, or out of it
+      const top = document.querySelector('header.top'); if (!top) return [];
+      const parts = [...top.querySelectorAll('a, button, .who, .nav-toggle-label')].filter(seen).filter(e => !e.matches('.nav-toggle'));
+      const box = e => e.getBoundingClientRect(), T = box(top), bad = [];
+      parts.forEach((e, i) => { const r = box(e);
+        if (r.bottom > T.bottom + 1 || r.left < -1) bad.push(name(e));
+        for (const o of parts.slice(i + 1)) { const q = box(o);
+          if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 2 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 2)
+            bad.push(name(e) + ' over ' + name(o)); } });
+      return bad.slice(0, 6); })(),
     help: all.filter(e => e.matches('button.help') && !round(e))
       .map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }).slice(0, 3),
   };
