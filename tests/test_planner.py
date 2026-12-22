@@ -275,3 +275,16 @@ def test_image_files_are_consistent():
     assert "`questions`" in rules and "must never invent" in rules and "Never scrape" in rules
     dockerfile = (images / "Dockerfile").read_text()
     assert "ANTHROPIC_API_KEY" not in dockerfile and "| bash" not in dockerfile.replace("`curl | bash`", "")
+
+
+def test_the_planner_image_has_every_city_module_its_code_imports():
+    """Only parts of the city are copied into it: a missing one crashes at the first use (the audit runs did)."""
+    import re
+
+    dockerfile = REPO / "images/planner/Dockerfile"
+    if not dockerfile.is_file():
+        pytest.skip("not in the image")
+    copied = " ".join(re.findall(r"^COPY (city/.*)$", dockerfile.read_text(), re.M))
+    for f in [*(REPO / "city/planner").glob("*.py"), *(REPO / "city/mcp").glob("*.py"), REPO / "city/audits.py"]:
+        for module in re.findall(r"^\s*(?:from|import) city\.(\w+)", f.read_text(), re.M):
+            assert f"city/{module}/" in copied or f"city/{module}.py" in copied, (f.name, module)

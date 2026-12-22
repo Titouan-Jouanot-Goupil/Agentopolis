@@ -66,7 +66,7 @@ COPY --from=fetch /out/docker-compose /out/docker-buildx /usr/local/lib/docker/c
 # updates, no telemetry), its only MCP server, and the planner's rules.
 COPY images/planner/managed-settings.json images/planner/managed-mcp.json images/planner/CLAUDE.md /etc/claude-code/
 COPY images/planner/tmux.conf /etc/tmux.conf
-COPY city/__init__.py /opt/city/city/__init__.py
+COPY city/__init__.py city/audits.py /opt/city/city/
 COPY city/planner/ /opt/city/city/planner/
 COPY city/mcp/ /opt/city/city/mcp/
 # The planner user is in group 0: nothing it runs from may be group-writable,
