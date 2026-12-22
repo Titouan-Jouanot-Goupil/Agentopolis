@@ -15,7 +15,7 @@ def test_every_design_folder_is_complete_and_discovered():
     for folder in folders:
         assert (folder / "design.json").is_file() and (folder / "design.css").is_file(), folder
         assert folder.name in found, folder
-    assert {"classic", "night", "blueprint", "clear"} <= found
+    assert {"classic", "night", "blueprint", "clear", "compact"} <= found
     assert discover()[0]["slug"] == "classic"
     assert (DESIGNS_DIR / "_template" / "design.css").is_file() and "_template" not in found
 
@@ -40,3 +40,10 @@ def test_selector_and_script_use_the_designs():
 def test_clear_design_is_discovered_with_name_and_description():
     clear = next(d for d in discover() if d["slug"] == "clear")
     assert clear["name"] and clear["description"]
+
+
+def test_compact_design_is_described_and_needs_no_breakpoint():
+    compact = next(d for d in discover() if d["slug"] == "compact")
+    assert compact["name"] == "Compact" and compact["description"]
+    css = (DESIGNS_DIR / "compact" / "design.css").read_text()
+    assert "@media" not in css and "@keyframes" not in css and "url(" not in css

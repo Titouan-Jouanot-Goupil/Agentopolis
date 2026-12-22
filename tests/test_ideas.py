@@ -196,37 +196,44 @@ def test_idea_conversion_preserves_markdown_multiline_sections():
     assert fields["context"] == "city/stats.py\ntests/test_stats.py"
 
 
-def test_turn_into_job_creates_a_research_work_job(monkeypatch):
+def turn_into_job(monkeypatch, form, converted=77):
     class Records:
-        created = None
+        calls = []
 
         async def job_get(self, job_id):
             return {"id": job_id, "project_id": 17, "kind": "idea", "status": "in_review"}
 
-        async def job_create(self, *args, **kwargs):
-            self.created = (args, kwargs)
-
-        async def job_accept(self, job_id, admin_name):
-            self.accepted = (job_id, admin_name)
-            return True
+        async def idea_convert(self, *args):
+            self.calls.append(args)
+            return converted
 
     records = Records()
+    records.calls = []
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(records=records)))
 
     async def admin(_request):
         return SimpleNamespace(admin_name="admin")
 
     async def checked_form(_request, _session):
-        return {"title": "Title", "goal": "Goal", "context": "Context", "done_criteria": "Done"}
+        return {"title": "Title", "goal": "Goal", "context": "Context", "done_criteria": "Done", **form}
 
     monkeypatch.setattr(jobs_route, "admin", admin)
     monkeypatch.setattr(jobs_route, "checked_form", checked_form)
     monkeypatch.setattr(jobs_route, "go", lambda _request, path: path)
+    return asyncio.run(jobs_route.job_action(request, 42, "turn-into-job")), records.calls
 
-    response = asyncio.run(jobs_route.job_action(request, 42, "turn-into-job"))
-    assert response == "/jobs/42"
-    assert records.created == ((17, "Title", "Goal", "Context", "Done"), {"capability": "research", "kind": "work"})
-    assert records.accepted == (42, "admin")
+
+def test_turn_into_job_creates_a_work_job_and_opens_it(monkeypatch):
+    fields = (42, "admin", 17, "Title", "Goal", "Context", "Done")
+    assert turn_into_job(monkeypatch, {}) == ("/jobs/77", [(*fields, "research")])
+    assert turn_into_job(monkeypatch, {"capability": "hard"}) == ("/jobs/77", [(*fields, "hard")])
+
+
+def test_turn_into_job_refuses_a_stale_idea_and_an_unknown_capability(monkeypatch):
+    response, _ = turn_into_job(monkeypatch, {}, converted=None)
+    assert response.status_code == 400
+    response, calls = turn_into_job(monkeypatch, {"capability": "magic"})
+    assert response.status_code == 400 and calls == []
 
 
 def test_idea_conversion_reads_markdown_headings_and_other_label_names():

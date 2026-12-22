@@ -37,3 +37,4 @@ that ignore `html.animations-off`. No images, fonts or scripts from outside: pla
 - `night`: Night city: dark sky, moon and stars, lit windows where jobs wait, neon badges.
 - `blueprint`: a technical drawing, white lines on a blue grid, monospace labels.
 - `clear`: high contrast; worker and planner status shown by outline style (dashed resting, thick solid working, dotted sleeping or error) and a text badge, not by colour.
+- `compact`: a low control-room view for phones: short project tiles, the planner as a bar, small robots.

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 
 from city.dispatcher.live import service_state, worker_color
 from city.web.i18n import tr
+from city.web.localtime import fmt_time
 
 STALE_SECONDS = 6.0          # three missed 2-second samples: the dispatcher is not reporting
 MOVED_SECONDS = 10.0         # "transmitting": data moved in the last 10 seconds
@@ -106,7 +107,7 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
             color, word = "amber", tr("waiting: {why}", why=waiting)
     elif status == "sleeping":
         until = w.get("available_at")
-        word = tr("sleeping until {time} UTC (quota)", time=f"{until.astimezone(UTC):%H:%M}") if until else "sleeping (quota)"
+        word = tr("sleeping until {time} (quota)", time=fmt_time(until)) if until else "sleeping (quota)"
     elif status == "locked":
         word = "Paid: locked"
     else:

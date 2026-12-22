@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.82 | `display_timezone`: every date on the website in your zone; an idea becomes a job in one step (capability chosen, lands on the new job, never twice); Compact map design; the workspace of a closed job is removed within a minute; a scanner's upstream image goes with it after the scan | Built |
 | 9.81 | Daily ideas on a topic are no longer limited to small improvements: the topic decides the size (S, M or L) | Built |
 | 9.80 | Monthly quotas: `[limits] reset = "monthly"` (Copilot) sleeps until the 1st instead of testing every 2 hours; a back-off now says it is only the next check, not a reset time | Built |
 | 9.79 | Languages: a button on every page switches the website to French; one JSON file per language (`city/web/locales/`). Translated so far: menu, sign-in, Chat, City map, Workers (members), Schedule. Chat: your own messages are readable in dark mode | Built |
@@ -324,6 +325,7 @@ git pull && ./ops/make-secrets.sh && docker compose build && docker compose --pr
 | `city_update_repo` | `""` | Public `owner/repo` checked for tagged city releases; empty disables the check |
 | `city_update_mode` | `"notify"` | `notify` or `auto`; auto fast-forwards a clean checkout after the 7-day cool-down only when the current HEAD is an ancestor of the release, then runs the normal nightly image patch |
 | `city_self_project` | `""` | the city's own project (e.g. `agentopolis-main`): each night its default branch is fast-forwarded into /srv/city/app and every image deployed; a failed deploy goes back and files a fix job. Empty: off |
+| `display_timezone` | `"UTC"` | Zone of every date shown on the website (IANA name, for example `Europe/Paris`), with its abbreviation; editable on the Settings page. Storage, logs, schedules and the settings that are times stay in UTC, and their fields show the local equivalent |
 | `city_publish_after_hours` | `24` | self-publish: a self-deployed commit that ran this long (1-168 h) with no failed patch run gets a pull request (branch `agentopolis/release-<commit>`) |
 | `expected_ports` | [] | Other public ports on this VM (besides 22, 80 and 443), so the tester does not report them |
 | `public_url` | `""` | The city's public address (`https://example.com/city/`): the website checks, TLS and the ZAP baseline need it. Without it, the website checks use the web container and the passive scan is off |
@@ -372,6 +374,8 @@ remain file-only. These overrides are ordinary settings and are not listed on
 the Security page.
 
 Environment: `CITY_SETTINGS` (path of the settings file), `CITY_SECRETS_DIR` (default `/run/secrets`), `CITY_PORT` in `.env` (host port, default 3032).
+
+The workspace of an accepted or cancelled job (`<project>/work/<id>`) is removed within a minute: its branch is in `<project>/repo`, and its logs stay.
 
 The dispatcher checks job cleanup once an hour. It can delete only accepted,
 cancelled, failed and split jobs older than `jobs_cleanup_days`. A job stays if
@@ -622,7 +626,7 @@ docker compose exec tester city-tester findings [--all]
 docker compose exec tester city-tester pause         # resume, drills-on
 ```
 
-The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others.
+The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others. The tester builds a missing one when a scan starts, and removes it afterwards with the upstream image it is built from (official base images stay: the city shares them).
 
 **Where this differs from PLAN.md:**
 - **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 03:30 UTC, and the VM's upgrades may reboot it at 06:30 local time.

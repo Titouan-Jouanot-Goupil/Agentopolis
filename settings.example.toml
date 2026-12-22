@@ -64,6 +64,8 @@ city_self_project = ""
 # Self-publish: a self-deployed commit that ran this many hours with no failed or rolled-back
 # patch run is pushed to that project's remote default branch (fast-forward only; 1-168).
 city_publish_after_hours = 24
+# Time zone of the dates shown on the website (IANA name, like "Europe/Paris"). Schedules stay in UTC.
+display_timezone = "UTC"
 
 # The tester. public_url is the city's address on the internet, checked from
 # outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.

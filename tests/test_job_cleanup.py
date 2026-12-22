@@ -104,3 +104,25 @@ def test_remove_job_files_continues_when_git_fails(tmp_path):
     assert not (root / "demo" / "logs" / "13").exists()
     assert not (root / "demo" / "work" / "13").exists()
     assert len(removed) == 2
+
+
+def test_workspaces_of_closed_jobs_go_and_the_others_stay(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from city.dispatcher.service import Dispatcher
+
+    for name in ("1", "2", "3", "notes"):
+        (tmp_path / "demo" / "work" / name).mkdir(parents=True)
+    (tmp_path / "demo" / "logs" / "1").mkdir(parents=True)
+
+    class Records:
+        async def jobs_closed(self, ids):
+            assert sorted(ids) == [1, 2]
+            return [1]                                       # 2 is in review
+
+    d = SimpleNamespace(settings=SimpleNamespace(projects_dir=str(tmp_path)), records=Records(),
+                        jobs={3: None}, _workspaces_pruned=float("-inf"), _workspaces_kept=set())
+    asyncio.run(Dispatcher.prune_workspaces(d))              # 3 is running, whatever its status says
+    assert sorted(p.name for p in (tmp_path / "demo" / "work").iterdir()) == ["2", "3", "notes"]
+    assert (tmp_path / "demo" / "logs" / "1").is_dir()

@@ -318,6 +318,8 @@ class Dispatcher:
         self.deps_in_use: dict[str, int] = {}            # "<project>/<key>" -> containers mounting it
         self._deps_pruned = 0.0
         self._jobs_pruned = 0.0
+        self._workspaces_pruned = float("-inf")
+        self._workspaces_kept: set[int] = set()
         self._ideas_checked = 0.0
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
@@ -611,6 +613,7 @@ class Dispatcher:
         await self.maybe_publish()
         await self.file_ideas()
         await self.prune_deps()
+        await self.prune_workspaces()
         await self.prune_jobs()
 
     async def file_ideas(self) -> None:
@@ -1168,6 +1171,23 @@ class Dispatcher:
                                                deps.busy_keys(self, name))
         if removed:
             log.info("dependency installs removed: %s", ", ".join(removed))
+
+    async def prune_workspaces(self) -> None:
+        """An accepted or cancelled job needs its clone no more (its branch is in
+        <project>/repo): gone within a minute. Its logs stay until prune_jobs."""
+        if time.monotonic() - self._workspaces_pruned < 60:
+            return
+        self._workspaces_pruned = time.monotonic()
+        root = Path(self.settings.projects_dir)
+        found = await asyncio.to_thread(job_cleanup.workspaces, root)
+        ids = [i for i in found if i not in self.jobs and i not in self._workspaces_kept]
+        for job_id in await self.records.jobs_closed(ids) if ids else []:
+            try:
+                await asyncio.to_thread(job_cleanup.remove_workspace, root, found[job_id])
+                log.info("job %s is closed: its workspace is removed", job_id)
+            except (OSError, ValueError) as exc:
+                self._workspaces_kept.add(job_id)          # logged once, not every minute
+                log.warning("job %s: could not remove its workspace: %s", job_id, exc)
 
     async def prune_jobs(self, *, force: bool = False) -> None:
         if not force and time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:

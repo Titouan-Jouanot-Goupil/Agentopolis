@@ -63,7 +63,7 @@ async def full_stop_context(records, request: Request) -> dict:
     return {"timer_ok": fullstop.timer_ok(now), "open": open_task,
             "last": {k: last.get(k) for k in ("wake_at", "stopped_at", "back_at")} if last.get("wake_at") else None,
             "error": request.query_params.get("full_stop_error", "")[:200],
-            "min": (now + fullstop.MIN_AHEAD).strftime("%Y-%m-%dT%H:%M"),
+            "now": now.strftime("%H:%M"), "min": (now + fullstop.MIN_AHEAD).strftime("%Y-%m-%dT%H:%M"),
             "max": (now + fullstop.MAX_AHEAD).strftime("%Y-%m-%dT%H:%M")}
 
 

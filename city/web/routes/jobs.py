@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from city.web import citymap
 from city.web.pages import admin, checked_form, go, local_next, render
+from city.web.routes.projects import CAPABILITIES
 from city.web.routes.city import preview_url
 
 router = APIRouter()
@@ -159,7 +160,7 @@ async def turn_into_job_form(request: Request, job_id: int) -> Response:
     if job.get("kind") != "idea" or job["status"] != "in_review":
         return Response("Only an idea in review can become a job", status_code=400)
     summary = str((job.get("report") or {}).get("summary") or "")
-    return render(request, "idea_to_job.html", session, job=job, fields=idea_conversion_fields(summary))
+    return render(request, "idea_to_job.html", session, job=job, capabilities=CAPABILITIES, fields=idea_conversion_fields(summary))
 
 
 @router.post("/jobs/{job_id}/{action}")
@@ -206,9 +207,14 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
         done = str(form.get("done_criteria", "")).strip()
         if not 1 <= len(title) <= 200 or not 1 <= len(goal) <= 20_000 or len(context) > 50_000 or len(done) > 10_000:
             return Response("Title, goal, context or done criteria is too long or empty", status_code=400)
-        await records.job_create(job["project_id"], title, goal, context, done, capability="research", kind="work")
-        if not await records.job_accept(job_id, session.admin_name):
+        capability = str(form.get("capability") or "research")
+        if capability not in CAPABILITIES:
+            return Response("Unknown capability", status_code=400)
+        new_id = await records.idea_convert(job_id, session.admin_name, job["project_id"], title, goal, context, done,
+                                            capability)
+        if new_id is None:
             return Response("Idea is no longer in review", status_code=400)
+        return go(request, local_next(request, form.get("next")) or f"/jobs/{new_id}")
     else:
         return Response("Not found", status_code=404)
     back = local_next(request, form.get("next"))

@@ -44,7 +44,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="choice"><input type="checkbox" name="enabled" value="on"{% if project.ideas_enabled %} checked{% endif %}> Enable daily ideas</label>
     <div class="cols two">
-      <div><label for="ideas-time">Time (UTC, HH:MM)</label><input id="ideas-time" name="time" type="time" required value="{{ project.ideas_time }}"></div>
+      <div><label for="ideas-time">Time (UTC, HH:MM); saved: {{ project.ideas_time | utc_time }}</label><input id="ideas-time" name="time" type="time" required value="{{ project.ideas_time }}"></div>
       <div><label for="ideas-focus">Focus</label><select id="ideas-focus" name="focus">
         <option value="new"{% if project.ideas_focus == "new" %} selected{% endif %}>New feature</option>
         <option value="improve"{% if project.ideas_focus == "improve" %} selected{% endif %}>Improve existing</option>

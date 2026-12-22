@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from city import audits, schedule
 from city.web.i18n import tr
+from city.web.localtime import local
 from city.web.pages import render, signed_in
 
 router = APIRouter()
@@ -31,6 +32,7 @@ async def schedule_page(request: Request) -> Response:
         self_publish=await records.state_get("self_publish") or {})
     by_day: dict[str, list[dict]] = {}
     for e in items:
-        by_day.setdefault(f'{tr(e["at"].strftime("%A"))} {e["at"]:%d} {tr(e["at"].strftime("%B"))}', []).append(e)
+        at = local(e["at"])
+        by_day.setdefault(f'{tr(at.strftime("%A"))} {at:%d} {tr(at.strftime("%B"))}', []).append(e)
     return render(request, "schedule.html", session, by_day=by_day, days=days, now=now,
                   recurring=schedule.recurring(settings))

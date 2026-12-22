@@ -12,6 +12,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
+from zoneinfo import ZoneInfo
 
 DEFAULT_SETTINGS_PATH = "/srv/city/settings.toml"
 DEFAULT_SECRETS_DIR = "/run/secrets"
@@ -74,6 +75,7 @@ class Settings:
     city_update_mode: str = "notify"
     city_self_project: str = ""          # the city's own project: its main is deployed nightly (self-deploy)
     city_publish_after_hours: int = 24   # then pushed to its remote's default branch after this long without problems
+    display_timezone: str = "UTC"        # zone of the dates shown on the website; schedules stay in UTC
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
     public_url: str = ""
@@ -129,6 +131,10 @@ class Settings:
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        try:
+            ZoneInfo(self.display_timezone)
+        except (KeyError, ValueError, OSError, TypeError):         # ZoneInfoNotFoundError is a KeyError
+            raise ConfigError(f"unknown display_timezone (like Europe/Paris): {self.display_timezone!r}") from None
         if not 1 <= int(self.city_publish_after_hours) <= 168:
             raise ConfigError("invalid city_publish_after_hours (1-168): " + repr(self.city_publish_after_hours))
         if self.city_self_project and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.city_self_project):
@@ -225,6 +231,7 @@ EDITABLE = frozenset({
     "incident_minutes", "deps_keep", "build_on_review", "planner_auto_review",
     "planner_review_minutes", "planner_reviews_per_day", "planner_idle_minutes",
     "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run", "ideas_max_open",
+    "display_timezone",
 })
 
 SETTING_HELP: dict[str, str] = {
@@ -247,6 +254,7 @@ SETTING_HELP: dict[str, str] = {
     "issues_project": "City project where issue runs file their jobs.",
     "issues_check_minutes": "How often the dispatcher reads issues, in minutes (15 to 1440).",
     "issues_per_run": "Maximum issues in one issue run (1 to 20).",
+    "display_timezone": "Time zone of the dates shown on the website, for example Europe/Paris. Schedules stay in UTC.",
     "ideas_max_open": "No new daily idea while this many ideas are waiting, all projects together (1 to 50).",
 }
 

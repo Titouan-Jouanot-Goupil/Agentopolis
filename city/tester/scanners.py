@@ -9,6 +9,7 @@ city image, so the security service scans and rebuilds them too.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shlex
 from contextlib import asynccontextmanager
@@ -22,6 +23,7 @@ TESTSSL = "city-scanner-testssl:latest"
 ZAP = "city-scanner-zap:latest"
 NUCLEI = "city-scanner-nuclei:latest"
 SCANNERS = {TESTSSL: "scanner-testssl", ZAP: "scanner-zap", NUCLEI: "scanner-nuclei"}
+DOCKERFILES = Path(APP) / "images" / "scanners"
 UA = "agentopolis-tester"
 TESTSSL_SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 ZAP_RISK = {"3": "high", "2": "medium", "1": "low", "0": "info"}
@@ -45,8 +47,22 @@ async def scanner_image(image: str):
     try:
         yield
     finally:
-        # Best effort: a failed removal must never hide the scan's result or error.
-        await run_cmd(["docker", "image", "rm", image], timeout=120, keep=None)
+        # Best effort: a failed removal must never hide the scan's result or error. The
+        # upstream image goes too (ZAP: 3.5 GB); the next weekly scan pulls it again.
+        for name in [image, *upstream(image)]:
+            await run_cmd(["docker", "image", "rm", name], timeout=120, keep=None)
+
+
+def upstream(image: str) -> list[str]:
+    """The images a scanner is built FROM, but never an official base image (no "/" in its
+    name, python:3.13-slim for example): the city's own images share those."""
+    try:
+        text = (DOCKERFILES / SCANNERS[image].removeprefix("scanner-") / "Dockerfile").read_text()
+    except OSError:
+        return []
+    args = dict(re.findall(r"^ARG (\w+)=(\S+)", text, re.M))
+    names = [re.sub(r"\$\{(\w+)\}", lambda m: args.get(m[1], ""), n) for n in re.findall(r"^FROM (\S+)", text, re.M)]
+    return [n for n in names if "/" in n]
 
 
 def hardened(image: str, *, network: str, memory: str, tmpfs: list[str] | None = None,
@@ -137,8 +153,6 @@ def in_scope(uri: str, scope: str) -> bool:
 
 
 def strip_html(text: str) -> str:
-    import re
-
     return re.sub(r"<[^>]+>", " ", str(text)).strip()
 
 

@@ -101,6 +101,15 @@ def prune_archive(root: Path, days: int, now: datetime | None = None) -> int:
     return removed
 
 
+def workspaces(root: Path) -> dict[int, Path]:
+    """Every job workspace on the disk: {job id: <project>/work/<id>}."""
+    return {int(p.name): p for p in root.glob("*/work/*") if p.name.isdigit() and p.is_dir() and not p.is_symlink()}
+
+
+def remove_workspace(root: Path, path: Path) -> None:
+    shutil.rmtree(_under(root, path))
+
+
 def remove_job_files(root: Path, job: dict) -> list[str]:
     """Remove a job's logs/work folders and its merged job branches."""
     project = str(job.get("project_name") or "")

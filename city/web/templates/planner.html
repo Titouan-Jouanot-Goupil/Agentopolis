@@ -74,7 +74,7 @@
     <fieldset><legend>Days</legend>
       {% for d in weekdays %}<label class="choice"><input type="checkbox" name="days" value="{{ d }}"{% if d in audit.days %} checked{% endif %}> {{ d | capitalize }}</label> {% endfor %}
     </fieldset>
-    <label for="audit-time">Start time (UTC)</label>
+    <label for="audit-time">Start time (UTC); saved: {{ audit.time | utc_time }}</label>
     <input id="audit-time" name="time" type="time" value="{{ audit.time }}" required>
     <fieldset><legend>Areas</legend>
       {% for key, label in audit_areas.items() %}<label class="choice"><input type="checkbox" name="areas" value="{{ key }}"{% if key in audit.areas %} checked{% endif %}> {{ label }}</label>{% endfor %}

@@ -570,6 +570,32 @@ class Records:
             await self.notify("job")
         return n == 1
 
+    async def jobs_closed(self, ids: list[int]) -> list[int]:
+        """Which of these jobs are accepted or cancelled."""
+        rows = await self._all("SELECT id FROM jobs WHERE id = ANY(%s) AND status IN ('accepted', 'cancelled')", (ids,))
+        return [r["id"] for r in rows]
+
+    async def idea_convert(self, idea_id: int, by: str, project_id: int, title: str, goal: str, context: str,
+                           done_criteria: str, capability: str) -> int | None:
+        """Accept an idea in review and create its work job, both or neither. None: the
+        idea is no longer in review (dismissed, or converted by another click)."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE jobs SET status = 'accepted', updated_at = now()"
+                " WHERE id = %s AND kind = 'idea' AND status = 'in_review'", (idea_id,))
+            if cur.rowcount != 1:
+                return None
+            cur = await conn.execute(
+                "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, kind)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 'work') RETURNING id",
+                (project_id, title, goal, context, done_criteria, capability))
+            row = await cur.fetchone()
+            new_id = row["id"] if isinstance(row, dict) else row[0]
+        await self.event(idea_id, None, "accepted", {"by": by, "job": new_id})
+        await self.event(new_id, None, "created", {"idea": idea_id})
+        await self.notify("job")
+        return new_id
+
     async def jobs_create(self, project_id: int, jobs: list[dict], parent_id: int | None = None) -> list[int]:
         """Create a batch of jobs in one transaction. depends_on holds job ids, or
         "#n" for the n-th job of this batch (1-based, earlier jobs only, so no cycles).

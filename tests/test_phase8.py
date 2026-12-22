@@ -457,15 +457,19 @@ def test_scanner_image_is_built_when_missing_then_removed(monkeypatch):
 
     monkeypatch.setattr(scanners, "run_cmd", run_cmd)
     monkeypatch.setattr(scanners, "Compose", FakeCompose)
+    monkeypatch.setattr(scanners, "DOCKERFILES", Path(__file__).resolve().parents[1] / "images" / "scanners")
+    if not scanners.DOCKERFILES.is_dir():
+        pytest.skip("the app image has no images/ folder")
 
     async def body():
         async with scanners.scanner_image(scanners.ZAP):
             events.append(("scan", None))
 
     asyncio.run(body())
-    assert [event[0] for event in events] == ["docker", "compose", "build", "scan", "docker"]
+    assert [event[0] for event in events] == ["docker", "compose", "build", "scan", "docker", "docker"]
     assert events[2][1][-1] == "scanner-zap"
-    assert events[-1][1][-2:] == ["rm", scanners.ZAP]
+    assert events[-2][1][-2:] == ["rm", scanners.ZAP]
+    assert events[-1][1][-2] == "rm" and events[-1][1][-1].startswith("zaproxy/zap-stable:2.")
 
 
 # ---------- the code review ----------

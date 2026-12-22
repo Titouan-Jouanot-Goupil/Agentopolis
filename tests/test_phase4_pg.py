@@ -295,6 +295,10 @@ def test_idea_conversion_and_dismiss_require_admin_and_csrf(city):
     source = city.call(city.records.job_get, idea)
     created = city.call(city.records.job_list, project_id=pid)[0]
     assert source["status"] == "accepted"
+    assert r.headers["location"] == f"/city/jobs/{created['id']}"
+    before = len(city.call(city.records.job_list, project_id=pid))
+    assert city.call(city.records.idea_convert, idea, "alice", pid, "Twice", "g", "", "", "code") is None
+    assert len(city.call(city.records.job_list, project_id=pid)) == before     # one job per idea, at most
     assert (created["title"], created["goal"], created["context"], created["done_criteria"], created["kind"],
             created["status"], created["capability"]) == ("Real task", "Build it", "Edited context", "Tests pass",
                                                                "work", "ready", "research")

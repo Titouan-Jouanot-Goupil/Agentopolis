@@ -8,13 +8,13 @@
     <a class="button{% if days == 1 %} secondary{% endif %}" href="{{ base_path }}/schedule">{{ _("This week") }}</a>
   </div>
 </div>
-<p class="muted small">{% if days == 1 %}{{ _("What the city will do by itself until midnight UTC.") }}{% else %}{{ _("What the city will do by itself over the next 7 days.") }}{% endif %} {{ _("Times are UTC (now: {time} UTC).", time=now.strftime("%H:%M")) }}</p>
+<p class="muted small">{% if days == 1 %}{{ _("What the city will do by itself until midnight UTC.") }}{% else %}{{ _("What the city will do by itself over the next 7 days.") }}{% endif %} {{ _("Now: {time}.", time=now | hm) }}</p>
 {% for day, items in by_day.items() %}
 <section class="panel schedule-day">
   <h2>{{ day }}</h2>
   <ul class="plain schedule-list">
     {% for e in items %}
-    <li class="schedule-item"><span class="schedule-time">{{ e.at.strftime("%H:%M") }}</span> <span class="badge {{ e.kind }}">{{ _(e.kind) }}</span> <strong>{{ e.title }}</strong>{% if e.detail %}<br><span class="muted small">{{ e.detail }}</span>{% endif %}</li>
+    <li class="schedule-item"><span class="schedule-time">{{ e.at | hm }}</span> <span class="badge {{ e.kind }}">{{ _(e.kind) }}</span> <strong>{{ e.title }}</strong>{% if e.detail %}<br><span class="muted small">{{ e.detail }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>
