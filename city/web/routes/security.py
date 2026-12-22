@@ -10,15 +10,18 @@ at once.
 
 from __future__ import annotations
 
+import re
+
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from city.dispatcher.settings_watch import shown
 from city.security.trivy import PIP_BUNDLED
 from city.tester import drills as tester_drills
 from city.tester import service as tester_service
+from city.tester.layout import SHOTS
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
 from city.notify_push import push_all, vapid_keys
@@ -289,6 +292,16 @@ async def test_run_page(request: Request, run_id: int) -> Response:
         raise HTTPException(404, "no such test run")
     return render(request, "security_test.html", session, run=run, results=TEST_RESULTS,
                   title=tester_service.TITLES.get(run["kind"], run["kind"]))
+
+
+@router.get("/security/tests/{run_id}/shots/{name}")
+async def test_run_shot(request: Request, run_id: int, name: str) -> Response:
+    """A screenshot of the last layout check."""
+    await admin(request)
+    path = SHOTS / str(run_id) / "out" / name
+    if not re.fullmatch(r"\d{2,3}-\d{3,4}\.jpg", name) or not path.is_file():
+        raise HTTPException(404, "no such screenshot (only the last layout check keeps its own)")
+    return FileResponse(path, media_type="image/jpeg", headers={"cache-control": "private, max-age=3600"})
 
 
 @router.get("/security/runs/{run_id}", response_class=HTMLResponse)

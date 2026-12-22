@@ -35,6 +35,7 @@ TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-preview": [["node", "--version"], ["npm", "--version"], ["corepack", "--version"]],
     "city-scanner-testssl": [["testssl.sh", "--version"]],
     "city-scanner-zap": [["java", "-version"], ["test", "-x", "/zap/zap-baseline.py"]],
+    "city-scanner-layout": [["python", "-c", "import playwright.sync_api"]],
     "city-scanner-nuclei": [["nuclei", "-version"], ["test", "-d", "/opt/nuclei-templates/http"]],
 }
 CANARY_IMAGES = ("city-app", "city-db")

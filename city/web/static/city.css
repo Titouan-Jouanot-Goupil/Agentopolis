@@ -717,3 +717,9 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 .chat-msg.worker, .chat-msg.city { align-self: flex-start; }
 .chat-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-form textarea { width: 100%; }
+
+/* ---- Layout check screenshots ---- */
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3); }
+.shots figure { margin: 0; }
+.shots img { display: block; width: 100%; height: 14rem; object-fit: cover; object-position: top; border: 1px solid var(--color-border); }
+.shots figcaption { overflow-wrap: anywhere; }

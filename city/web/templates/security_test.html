@@ -13,10 +13,15 @@
 </dl>
 <section class="panel">
   <h2>Summary</h2>
-  <dl class="facts small">{% for k, val in run.summary | dictsort %}{% if k not in ("expected", "error") %}
+  <dl class="facts small">{% for k, val in run.summary | dictsort %}{% if k not in ("expected", "error", "shots") %}
     <dt>{{ k | replace("_", " ") }}</dt><dd>{% if val is mapping %}{% for a, b in val | dictsort %}{{ a }}: {{ b }}{% if not loop.last %} · {% endif %}{% endfor %}{% elif val is iterable and val is not string %}{{ val | join(", ") }}{% else %}{{ val }}{% endif %}</dd>
   {% endif %}{% endfor %}</dl>
 </section>
+{% if run.summary.shots %}<section class="panel">
+  <h2>Screenshots</h2>
+  <p class="muted small">At 360, 768 and 1280 px wide. Only the last layout check keeps them.</p>
+  <div class="shots">{% for s in run.summary.shots %}{% set name, page = s.split(" ", 1) %}<figure><a href="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}"><img src="{{ base_path }}/security/tests/{{ run.id }}/shots/{{ name }}" alt="{{ page }}, {{ name[3:-4] }} px wide" loading="lazy"></a><figcaption class="small">{{ page }} · {{ name[3:-4] }} px</figcaption></figure>{% endfor %}</div>
+</section>{% endif %}
 <section class="panel">
   <h2>Log</h2>
   <pre class="log"{% if not run.finished_at %} hx-get="{{ base_path }}/security/tests/{{ run.id }}" hx-select="pre.log" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>{{ run.log | plain }}</pre>

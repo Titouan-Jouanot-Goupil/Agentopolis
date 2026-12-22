@@ -218,6 +218,7 @@ def run_web(settings: Settings) -> int:
         app.app.state.inner.state.settings = apply_overrides(
             app.app.state.inner.state.base_settings, await records.settings_overrides())
         from city.web import pagecheck
+        tasks.append(asyncio.create_task(pagecheck.snapshot_loop(app, app.app.state.inner)))
         tasks.append(asyncio.create_task(pagecheck.loop(app, app.app.state.inner)))   # every page, every 15 min
 
     app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)

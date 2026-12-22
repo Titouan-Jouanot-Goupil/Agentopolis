@@ -24,20 +24,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from city.config import WEEKDAYS
-from city.tester import attack, drills, health, restore, review, scanners, website
+from city.tester import attack, drills, health, layout, restore, review, scanners, website
 from city.tester.incidents import IncidentWatch
 from city.tester.run import PAUSED_KEY, TestRun, city_busy, sync_findings, wait_healthy
 
 log = logging.getLogger("city.tester")
 HEARTBEAT = Path("/tmp/tester-heartbeat")
-KINDS = ("health", "website", "passive", "attack", "drills", "restore", "review")
+KINDS = ("health", "website", "passive", "attack", "drills", "restore", "review", "layout")
 SCHEDULE_KEY = "tester_schedule"
 BOOT_KEY = "tester_boot"
 WINDOW = timedelta(hours=3)          # a daily or weekly test missed by more (VM off) waits for the next one
 STATUS_REPORTS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status")) / "reports"
 TITLES = {"health": "Health checks", "website": "Website checks", "passive": "ZAP baseline of the live site",
           "attack": "Attack scan on a throwaway copy", "drills": "Crash drills", "restore": "Backup restore test",
-          "review": "Code review"}
+          "review": "Code review", "layout": "Layout of every page, in a browser"}
 
 
 def schedule_text(kind: str, settings) -> str:
@@ -54,6 +54,7 @@ def schedule_text(kind: str, settings) -> str:
         else "off (tester_drills = false)",
         "restore": f"{day}s at {settings.tester_restore_utc} UTC",
         "review": f"{day}s at {settings.tester_review_utc} UTC",
+        "layout": f"{day}s at {settings.tester_review_utc} UTC, after the code review",
     }[kind]
 
 
@@ -71,7 +72,7 @@ def due(kind: str, now: datetime, settings, last_start: datetime | None, sched: 
         return last_start is None or now - last_start >= timedelta(hours=settings.tester_website_hours)
     at = {"passive": settings.tester_passive_utc, "attack": settings.tester_attack_utc,
           "drills": settings.tester_drills_utc, "restore": settings.tester_restore_utc,
-          "review": settings.tester_review_utc}[kind]
+          "review": settings.tester_review_utc, "layout": settings.tester_review_utc}[kind]
     if kind != "passive" and now.weekday() != WEEKDAYS.index(settings.tester_weekly_day):
         return False
     if kind == "passive" and not settings.public_url:
@@ -150,7 +151,7 @@ class TesterService:
                 continue
             if kind in ("attack", "drills") and await city_busy(self.records):
                 continue                                   # a patch run: try again in a moment
-            if kind in ("passive", "attack", "drills", "restore", "review"):
+            if kind in ("passive", "attack", "drills", "restore", "review", "layout"):
                 sched[kind] = window_start(now, getattr(self.settings, f"tester_{kind}_utc")).date().isoformat()
                 sched.pop("at", None)
                 await self.records.state_set(SCHEDULE_KEY, sched)
@@ -233,6 +234,9 @@ class TesterService:
             await restore.restore(self, run)
         elif kind == "review":
             await review.review(self, run)
+        elif kind == "layout":
+            if await layout.check(self, run) == "failed":
+                return "failed"
         else:
             run.log(f"unknown test {kind}")
             return "failed"

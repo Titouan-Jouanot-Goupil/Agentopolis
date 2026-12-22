@@ -108,6 +108,45 @@ async def check_pages(app, inner, now: datetime | None = None) -> dict:
     return result
 
 
+async def snapshot(app, inner, now: datetime | None = None) -> dict:
+    """The HTML of every whole page, signed in, and of the sign-in page: {"base", "pages":
+    [{"name", "html"}]}. For the layout check, whose browser gets no session."""
+    now = now or inner.state.clock()
+    store, records, sessions = inner.state.store, inner.state.records, inner.state.sessions
+    base = inner.state.settings.base_path
+    admins, values, pages = await store.admin_list(), await samples(records), []
+    if not admins:
+        return {"base": base, "pages": []}
+    token = await sessions.create(admins[0].id, now)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1",
+                                     cookies={COOKIE_NAME: token}, timeout=30) as client:
+            banner = (await client.get(base + "/banner", headers={"HX-Request": "true"})).text
+            for path in page_paths(inner):
+                url = fill(path, values)
+                r = await client.get(base + url) if url else None
+                if r is not None and r.status_code == 200 and "<html" in r.text[:200]:
+                    html = re.sub(r'<div id="banner"[^>]*></div>', lambda _: banner, r.text)
+                    pages.append({"name": path, "html": html})
+    finally:
+        await store.session_delete(sessions.token_hash(token))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as visitor:
+        pages.append({"name": "sign-in", "html": (await visitor.get(base + "/")).text})
+    return {"base": base, "pages": pages}
+
+
+async def snapshot_loop(app, inner, seconds: int = 10) -> None:
+    """Hands the pages over when the tester asks (city/tester/layout.py)."""
+    records = inner.state.records
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            if await records.state_get("layout_request") and not await records.state_get("layout_pages"):
+                await records.state_set("layout_pages", await snapshot(app, inner))
+        except Exception:                         # noqa: BLE001 - never stops the website
+            log.exception("page snapshot failed")
+
+
 async def loop(app, inner, minutes: int = PAGE_CHECK_MINUTES) -> None:
     """The website's background page check (started by the web server)."""
     await asyncio.sleep(60)

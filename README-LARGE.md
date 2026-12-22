@@ -17,6 +17,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 | 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
 | 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
 | 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
+| 9.83 | Layout check (issue #22): every page in a real browser at eight screen sizes, findings and screenshots on the test run's page | Built |
 | 9.82 | `display_timezone`: every date on the website in your zone; an idea becomes a job in one step (capability chosen, lands on the new job, never twice); Compact map design; the workspace of a closed job is removed within a minute; a scanner's upstream image goes with it after the scan | Built |
 | 9.81 | Daily ideas on a topic are no longer limited to small improvements: the topic decides the size (S, M or L) | Built |
 | 9.80 | Monthly quotas: `[limits] reset = "monthly"` (Copilot) sleeps until the 1st instead of testing every 2 hours; a back-off now says it is only the next check, not a reset time | Built |
@@ -106,7 +107,7 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
 | Security | Trivy 0.76.2, Docker CLI 29.10.1 with Compose v5.8.1 and Buildx v0.39.1 (all SHA-256 pinned, in `city-security`) | Scans, rebuilds and rollouts through the rootless socket |
-| Tester | testssl.sh 3.2, ZAP 2.17.1, Nuclei 3.11.1 with its templates baked in (images `city-scanner-testssl`, `city-scanner-zap`, `city-scanner-nuclei`, non-root) | TLS settings, a passive scan of the live site, attack scans of a throwaway copy |
+| Tester | testssl.sh 3.2, ZAP 2.17.1, Nuclei 3.11.1 with its templates baked in (images `city-scanner-testssl`, `city-scanner-zap`, `city-scanner-nuclei`, non-root), Playwright 1.65.3 with Chromium (`city-scanner-layout`) | TLS settings, a passive scan of the live site, attack scans of a throwaway copy |
 | Status reporter | Python standard library and git | Works even when Docker and the database are down |
 
 ## Repository layout
@@ -196,7 +197,7 @@ Everything the city writes lives under `/srv/city`; only `app/` is in this repo.
 | `/srv/city/wake/` | Full stop: `wake-at` written by the security service, `timer-ok` and `wake.log` written by `ops/wake.py`; read-only in the website | 2775 |
 | `/srv/city/security/` | The security service's clean clone for builds (`build/`), the throwaway stack's secrets (`canary/`), the VM's package list (`vm/`) | 2770 |
 | `/srv/city/backups/` | Database dumps, the last 14 kept | 2770 |
-| `/srv/city/tester/` | The tester's work: the code review's export of `HEAD`, the attack scan's throwaway secrets (`attack/`) | 2770 |
+| `/srv/city/tester/` | The tester's work: the code review's export of `HEAD`, the attack scan's throwaway secrets (`attack/`), the last layout check's screenshots (`layout/`, read by the website) | 2770 |
 | `/srv/city/home/` | HOME of `city`, including rootless Docker's data and `~/.config/docker/daemon.json` | |
 
 Secret files are group-readable (640) inside a 700 folder because rootless Docker mounts them as owned by root inside the container; the city's container users are in group 0, so they can read them without running as root. No other user on the VM can enter the folder.
@@ -626,7 +627,9 @@ docker compose exec tester city-tester findings [--all]
 docker compose exec tester city-tester pause         # resume, drills-on
 ```
 
-The scanner images (compose services `scanner-testssl`, `scanner-zap` and `scanner-nuclei`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others. The tester builds a missing one when a scan starts, and removes it afterwards with the upstream image it is built from (official base images stay: the city shares them).
+- **Layout check** (weekly after the code review, **Run now** on the Tests table, or `docker compose exec tester city-tester layout`): the website renders each of its pages, signed in, and hands over the HTML; a headless Chromium (`city-scanner-layout`, Playwright pinned in `images/scanners/layout`) opens those files with no network and no session, at 360x740, 390x844 (also at 3x), 844x390, 768x1024, 1280x800 (also zoomed 200%) and 1920x1080. Findings, one per page and problem with every screen size: wider than the screen with the elements that stick out (Medium); cut text, buttons under 44 px on phones, text under 12 px, ? buttons that are not round (Low). The run's page shows the screenshots at 360, 768 and 1280 px; only the last run keeps them.
+
+The scanner images (compose services `scanner-testssl`, `scanner-zap`, `scanner-nuclei` and `scanner-layout`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others. The tester builds a missing one when a scan starts, and removes it afterwards with the upstream image it is built from (official base images stay: the city shares them).
 
 **Where this differs from PLAN.md:**
 - **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 03:30 UTC, and the VM's upgrades may reboot it at 06:30 local time.
@@ -969,7 +972,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - A scan fails with `mkdir /cache/trivy/db: permission denied`: the `trivy-cache` volume was made by an older image. Run `docker compose rm -sf security && docker volume rm city_trivy-cache && docker compose up -d security`.
 - A service is back on its previous image after a patch run: the run's page (Security page, Patch runs) has the log and the check that failed, and the incident report is in the status repo. The candidate was deleted; the next night tries again.
 - `bind source path does not exist: /srv/city/security` (or `backups`, or `status/requests`): run `./ops/make-secrets.sh` and `./ops/status.py install-user-units` (phase 7 added those folders).
-- `bind source path does not exist: /srv/city/tester`: run `./ops/make-secrets.sh` (phase 8 added that folder).
+- `bind source path does not exist: /srv/city/tester` or `/srv/city/tester/layout`: run `./ops/make-secrets.sh` (phase 8 added that folder).
 - A test says "image city-scanner-... not found": `docker compose --profile scanners build`.
 - The crash drills are off ("Crash drills are off" on the Security page): a drill's fault was not recovered from within 10 minutes. The drill's run page and the incident report say what stayed broken. Fix it, then press "Turn the crash drills back on" (or `city-tester drills-on`).
 - A finding `TLS: BREACH` stays open: add `gzip off;` to the city's `location` block in nginx (as in `ops/nginx/city.location.conf`), then `nginx -t && systemctl reload nginx` as root.

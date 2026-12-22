@@ -59,6 +59,8 @@ def compose_config(root: Path = ROOT) -> dict:
                         "build": {"context": str(root / "images" / "scanners" / "zap"), "dockerfile": "Dockerfile"}},
         "scanner-nuclei": {"image": "city-scanner-nuclei:latest", "profiles": ["scanners"],
                            "build": {"context": str(root / "images" / "scanners" / "nuclei"), "dockerfile": "Dockerfile"}},
+        "scanner-layout": {"image": "city-scanner-layout:latest", "profiles": ["scanners"],
+                           "build": {"context": str(root / "images" / "scanners" / "layout"), "dockerfile": "Dockerfile"}},
     }}
 
 
@@ -68,7 +70,7 @@ def test_the_catalog_of_city_images():
     assert [i.name for i in cat] == ["city-db", "city-app", "city-ollama", "city-planner", "city-worker-aider",
                                      "city-worker-codex", "city-worker-claude", "city-worker-grok", "city-worker-kiro", "city-worker-copilot", "city-worker-antigravity",
                                      "city-preview", "city-scanner-testssl", "city-scanner-zap",
-                                     "city-scanner-nuclei", "city-security"]
+                                     "city-scanner-nuclei", "city-scanner-layout", "city-security"]
     by = {i.name: i for i in cat}
     assert by["city-app"].services == ["web", "dispatcher"] and by["city-app"].build_service == "web"
     assert by["city-app"].base == "python:3.13-slim"                 # FROM base -> the stage's own base

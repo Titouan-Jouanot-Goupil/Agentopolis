@@ -22,7 +22,8 @@ from city.tester.run import TestRun
 TESTSSL = "city-scanner-testssl:latest"
 ZAP = "city-scanner-zap:latest"
 NUCLEI = "city-scanner-nuclei:latest"
-SCANNERS = {TESTSSL: "scanner-testssl", ZAP: "scanner-zap", NUCLEI: "scanner-nuclei"}
+LAYOUT = "city-scanner-layout:latest"       # a headless browser (city/tester/layout.py)
+SCANNERS = {TESTSSL: "scanner-testssl", ZAP: "scanner-zap", NUCLEI: "scanner-nuclei", LAYOUT: "scanner-layout"}
 DOCKERFILES = Path(APP) / "images" / "scanners"
 UA = "agentopolis-tester"
 TESTSSL_SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low"}

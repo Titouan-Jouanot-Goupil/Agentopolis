@@ -55,6 +55,7 @@ def events(settings, now: datetime, *, projects: list[dict], workers: list[dict]
                 add(_at(day, settings.tester_drills_utc), "tester", tr("Weekly crash drills"))
             add(_at(day, settings.tester_restore_utc), "tester", tr("Weekly backup restore test"))
             add(_at(day, settings.tester_review_utc), "tester", tr("Weekly code review"))
+            add(_at(day, settings.tester_review_utc), "tester", tr("Weekly layout check"), tr("every page at phone, tablet and desktop sizes"))
         for p in projects:
             if p.get("ideas_enabled") and p.get("status") == "active":
                 per_day = int(p.get("ideas_per_day") or 1)
