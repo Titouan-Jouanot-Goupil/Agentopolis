@@ -398,6 +398,12 @@ class Records:
             {"p": project_id, "s": status, "n": limit, "like": like, "jid": job_id},
         )
 
+    async def jobs_open(self) -> list[dict]:
+        """The open jobs the Metro map draws (id, title, status, project, last change); no text fields."""
+        return await self._all(
+            "SELECT id, title, status, project_id, updated_at FROM jobs"
+            " WHERE status IN ('ready', 'retry', 'claimed', 'in_review') ORDER BY id")
+
     async def job_counts(self) -> dict[str, int]:
         rows = await self._all("SELECT status, count(*) AS n FROM jobs GROUP BY status")
         return {r["status"]: r["n"] for r in rows}

@@ -1,5 +1,5 @@
 """Where things stand on the City map's designs that bring their own markup ("layout" in
-design.json): Orbit and Isometric. Pure functions over citymap.city_view's result.
+design.json): Orbit, Isometric and Metro. Pure functions over citymap.city_view's result.
 
 The site's Content-Security-Policy refuses inline styles, so a position is either an SVG
 attribute (Orbit) or a number the design's stylesheet has a class for (Isometric).
@@ -8,6 +8,7 @@ attribute (Orbit) or a number the design's stylesheet has a class for (Isometric
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime, timedelta
 
 MAX_PROJECTS = 24        # what both pictures have room for; the list below names the others
 MAX_MOONS = 7            # from 8 waiting jobs on, a number
@@ -32,8 +33,9 @@ def sign(w: dict) -> str:
     return {"sleeping": "z", "error": "!", "disabled": "×", "locked": "×"}.get(w["status"], "•")
 
 
-def scene(view: dict, projects: list[dict], job_projects: dict[int, int]) -> dict:
-    """Everything the two layouts and their shared list draw."""
+def scene(view: dict, projects: list[dict], job_projects: dict[int, int], open_jobs: list[dict] | None = None,
+          now: datetime | None = None) -> dict:
+    """Everything the layouts and their shared list draw. open_jobs: id, title, status, project_id, updated_at."""
     shown = [{"id": p["id"], "name": p["name"], "waiting": int(p.get("jobs_ready") or 0), "code": letter(i)}
              for i, p in enumerate(projects)]
     places = {p["id"]: i for i, p in enumerate(shown[:MAX_PROJECTS])}
@@ -42,7 +44,8 @@ def scene(view: dict, projects: list[dict], job_projects: dict[int, int]) -> dic
         at = next((places[pid] for j in w["jobs"] if (pid := job_projects.get(j["id"])) in places), None)
         workers.append({**w, "code": str(i), "sign": sign(w), "place": at if w["working"] else None})
     return {"projects": shown, "workers": workers, "planner": view["planner"],
-            "orbit": orbit(shown[:MAX_PROJECTS], workers), "iso": isometric(shown[:MAX_PROJECTS], workers)}
+            "orbit": orbit(shown[:MAX_PROJECTS], workers), "iso": isometric(shown[:MAX_PROJECTS], workers),
+            "metro": metro(shown[:MAX_PROJECTS], workers, open_jobs or [], now or datetime.now(UTC))}
 
 
 # ---------- Orbit ----------
@@ -118,3 +121,48 @@ def isometric(projects: list[dict], workers: list[dict]) -> dict:
             parked += 1
             cars.append({**w, "x": x, "y": y, "side": None})
     return {"n": n, "cells": n + 2, "middle": middle, "buildings": buildings, "cars": cars}
+
+
+# ---------- Metro ----------
+
+STAGES = (("ready", "Ready"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"))
+STATION_OF = {"ready": "ready", "retry": "ready", "claimed": "claimed", "in_review": "in_review"}
+MAX_TRAINS = 4           # standing at one station; from 5 on, a number
+STUCK = timedelta(days=1)
+METRO_W, TOP, ROW = 440, 34, 46
+STATION_X = (112, 205, 298, 391)
+TRAIN_W, TRAIN_GAP = 20, 2
+COLOURS = 8              # the stylesheet has one class per line colour
+
+
+def metro(projects: list[dict], workers: list[dict], jobs: list[dict], now: datetime) -> dict:
+    """A horizontal line per project, a station per stage; every open job is a train at its station.
+    A job that has stood at its station for more than a day carries a sign ("stuck")."""
+    code_of = {j["id"]: w["code"] for w in workers if w["working"] for j in w["jobs"]}
+    moving = {j["id"] for w in workers if w["transmitting"] for j in w["jobs"]}
+    by_project: dict[int, dict[str, list[dict]]] = {}
+    for j in sorted(jobs, key=lambda j: j["id"]):
+        station = STATION_OF.get(j["status"])
+        if station is None:
+            continue
+        since = j.get("updated_at")
+        stuck = bool(since and now - since > STUCK)
+        by_project.setdefault(j["project_id"], {}).setdefault(station, []).append({
+            "id": j["id"], "title": j["title"], "stuck": stuck, "worker": code_of.get(j["id"]),
+            "moving": j["id"] in moving and station == "claimed"})
+    lines = []
+    for i, p in enumerate(projects):
+        y = TOP + ROW * i + ROW // 2 + 6
+        stations = []
+        for (key, label), x in zip(STAGES, STATION_X, strict=True):
+            here = by_project.get(p["id"], {}).get(key, [])
+            shown = here if len(here) <= MAX_TRAINS else []
+            width = len(shown) * TRAIN_W + max(len(shown) - 1, 0) * TRAIN_GAP
+            trains = [{**t, "x": round(x - width / 2 + n * (TRAIN_W + TRAIN_GAP), 1)} for n, t in enumerate(shown)]
+            stations.append({"key": key, "label": label, "x": x, "count": len(here), "trains": trains,
+                             "number": len(here) if len(here) > MAX_TRAINS else 0,
+                             "stuck": sum(1 for t in here if t["stuck"]), "jobs": here})
+        lines.append({**p, "y": y, "colour": i % COLOURS, "stations": stations,
+                      "stuck": sum(s["stuck"] for s in stations)})
+    return {"width": METRO_W, "height": TOP + ROW * max(len(projects), 1) + 4, "top": TOP, "stage_x": STATION_X,
+            "stages": [label for _, label in STAGES], "lines": lines, "train_w": TRAIN_W, "start": 62}

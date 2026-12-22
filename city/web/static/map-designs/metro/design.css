@@ -1,0 +1,44 @@
+/* Metro: the city as a transit map. Positions come from the server as SVG (city/web/maplayout.py). */
+.city-scene[data-design="metro"] { --map-ink: #f1f3f8; --map-line: #3a4258; --map-link: #a9c8ff; border-color: #3a4258; background: #14171f; image-rendering: auto; }
+.city-scene[data-design="metro"] .map-layout-metro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.city-scene[data-design="metro"] .project-district, .city-scene[data-design="metro"] .city-centre { display: none; }
+.city-scene[data-design="metro"] .metro-svg { display: block; width: 100%; max-width: 44rem; height: auto; margin: 0 auto; }
+.city-scene[data-design="metro"] .metro-svg text { fill: #f1f3f8; font: 700 11px system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
+.city-scene[data-design="metro"] .metro-svg a:focus-visible { outline: 3px solid #ffd479; outline-offset: 2px; }
+.city-scene[data-design="metro"] .metro-stage { font-size: 11px; fill: #c9d1e6; }
+.city-scene[data-design="metro"] .metro-rail { stroke: var(--line); stroke-width: 6; stroke-linecap: round; }
+.city-scene[data-design="metro"] .metro-badge { fill: var(--line); }
+.city-scene[data-design="metro"] .metro-code { fill: #101319; font-size: 12px; }
+.city-scene[data-design="metro"] .metro-title { text-anchor: start; font-size: 10px; fill: #f1f3f8; font-weight: 600; }
+.city-scene[data-design="metro"] .metro-stop { fill: #14171f; stroke: #f1f3f8; stroke-width: 2.500; }
+.city-scene[data-design="metro"] .metro-stop.has-trains { fill: var(--line); }
+.city-scene[data-design="metro"] .metro-car rect { fill: #f1f3f8; stroke: var(--line); stroke-width: 2; }
+.city-scene[data-design="metro"] .metro-car text { fill: #101319; font-size: 8.500px; }
+.city-scene[data-design="metro"] .metro-train.st-claimed .metro-car rect { fill: var(--line); stroke: #f1f3f8; }
+.city-scene[data-design="metro"] .metro-train.st-claimed .metro-car text { fill: #101319; }
+.city-scene[data-design="metro"] .metro-train.st-in_review .metro-car rect { stroke-dasharray: 3 2; }
+.city-scene[data-design="metro"] .metro-train.is-stuck .metro-car rect { stroke: #ffb020; stroke-width: 3; }
+.city-scene[data-design="metro"] .metro-many circle { fill: #f1f3f8; stroke: #ffd479; stroke-width: 2; }
+.city-scene[data-design="metro"] .metro-many text { fill: #101319; font-size: 11px; }
+.city-scene[data-design="metro"] .metro-late rect { fill: #ffb020; }
+.city-scene[data-design="metro"] .metro-late text { fill: #101319; font-size: 9px; }
+.city-scene[data-design="metro"] .metro-car.is-moving { animation: metro-run 1.2s ease-in-out infinite alternate; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="metro"] .metro-key { margin: 0 0 .5rem; color: var(--map-ink); font-size: .85rem; }
+.city-scene[data-design="metro"] .metro-list { list-style: none; margin: 0 0 .75rem; padding: 0; font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="metro"] .metro-list li { padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="metro"] .metro-list a, .city-scene[data-design="metro"] .map-legend a { color: var(--map-link); display: inline-block; padding: .15rem 0; }
+.city-scene[data-design="metro"] .map-legend { font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="metro"] .map-legend ul { list-style: none; margin: .5rem 0 0; padding: 0; }
+.city-scene[data-design="metro"] .map-legend li, .city-scene[data-design="metro"] .map-legend-planner { margin: 0; padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="metro"] .map-legend b, .city-scene[data-design="metro"] .metro-list b { display: inline-block; min-width: 1.5rem; padding: 0 .25rem; border: 1px solid var(--map-ink); border-radius: 3px; text-align: center; }
+.city-scene[data-design="metro"] .metro-c0 { --line: #e6194b; }
+.city-scene[data-design="metro"] .metro-c1 { --line: #3cb44b; }
+.city-scene[data-design="metro"] .metro-c2 { --line: #4da3ff; }
+.city-scene[data-design="metro"] .metro-c3 { --line: #f58231; }
+.city-scene[data-design="metro"] .metro-c4 { --line: #b57cff; }
+.city-scene[data-design="metro"] .metro-c5 { --line: #2fd4c8; }
+.city-scene[data-design="metro"] .metro-c6 { --line: #ffe119; }
+.city-scene[data-design="metro"] .metro-c7 { --line: #f78fb3; }
+@keyframes metro-run { from { transform: translateX(-7px); } to { transform: translateX(7px); } }
+@media (prefers-reduced-motion: reduce) { .city-scene[data-design="metro"] .metro-car.is-moving { animation: none; } }
+html.animations-off .city-scene[data-design="metro"] .metro-car { animation: none; }

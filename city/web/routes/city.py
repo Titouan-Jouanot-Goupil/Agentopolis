@@ -49,7 +49,8 @@ async def home_context(request: Request) -> dict:
     v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
                           + counts.get("retry", 0), claims=claims, city=city)
     projects = await records.project_list(include_archived=False)
-    v["map"] = maplayout.scene(v, projects, {j["id"]: j["project_id"] for j in claimed})
+    v["map"] = maplayout.scene(v, projects, {j["id"]: j["project_id"] for j in claimed},
+                            await records.jobs_open())
     return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city, "map_designs": map_designs(),
             "projects": projects,
             "questions": await records.job_list(status="waiting_input", limit=50),

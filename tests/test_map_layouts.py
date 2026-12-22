@@ -1,7 +1,8 @@
-"""The City map's designs with their own markup: Orbit and Isometric."""
+"""The City map's designs with their own markup: Orbit, Isometric and Metro."""
 
 import math
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -30,11 +31,19 @@ WORKERS = [worker("busy", "working", running=1),
            worker("idle"), worker("broken", "error", last_error="x"), worker("off", "disabled")]
 
 
+def open_jobs(n=4):
+    old = NOW - timedelta(days=2)
+    rows = [(7, "Do it", "claimed", 102, NOW), (8, "Wait", "ready", 102, old), (9, "Retry", "retry", 102, NOW),
+            (10, "Look", "in_review", 102, old), (11, "Question", "waiting_input", 102, old)]
+    rows += [(20 + k, f"Many {k}", "ready", 103, NOW) for k in range(6)]
+    return [{"id": i, "title": t, "status": s, "project_id": p, "updated_at": u} for i, t, s, p, u in rows]
+
+
 def scene(n=4, **kw):
     live = {"age_s": 1, "services": {"planner": {"state": "running", "health": "healthy"}},
             "jobs": {"7": {"worker": "busy"}}}
     view = citymap.city_view(live, WORKERS, {7: ("Do it", "")}, nowdt=NOW)
-    return maplayout.scene(view, projects(n, **kw), {7: 102})
+    return maplayout.scene(view, projects(n, **kw), {7: 102}, open_jobs(), NOW)
 
 
 def render(layout, m, language="en"):
@@ -105,7 +114,7 @@ def test_the_isometric_lots(n):
         assert re.search(rf"\.{name}\b", css), name
 
 
-@pytest.mark.parametrize("layout", ["orbit", "isometric"])
+@pytest.mark.parametrize("layout", ["orbit", "isometric", "metro"])
 def test_everything_is_a_labelled_link_and_said_in_words(layout):
     m = scene()
     page = render(layout, m)
@@ -125,3 +134,36 @@ def test_motion_can_be_stopped():
     assert "html.animations-off *" in base and "animation: none !important" in base
     js = Path(HERE / "static/city-map.js").read_text()
     assert "--turn" in js and "data-map-turn" in js and "applyView();" in js and "ArrowLeft" in js
+
+
+def test_metro_lines_stations_and_trains():
+    t = scene()["metro"]
+    line = next(l for l in t["lines"] if l["id"] == 102)
+    ready, running, review, accepted = line["stations"]
+    assert [x["count"] for x in line["stations"]] == [2, 1, 1, 0]        # retry joins ready; waiting_input has no station
+    assert running["trains"][0]["worker"] == "1" and not running["trains"][0]["moving"]   # the worker is not transmitting
+    assert [j["stuck"] for j in ready["jobs"]] == [True, False] and review["stuck"] == 1 and line["stuck"] == 2
+    many = next(l for l in t["lines"] if l["id"] == 103)["stations"][0]
+    assert many["number"] == 6 and many["trains"] == []                  # more than 4: a number
+    assert line["code"] == "C" and len({l["y"] for l in t["lines"]}) == len(t["lines"])
+    xs = [x["x"] for x in ready["trains"]]
+    assert xs == sorted(xs) and xs[1] - xs[0] >= maplayout.TRAIN_W
+
+
+def test_metro_a_train_moves_only_while_its_worker_transmits():
+    live = {"age_s": 1, "services": {"planner": {"state": "running", "health": "healthy"}},
+            "jobs": {"7": {"worker": "busy", "moved_at": time.time()}}}
+    view = citymap.city_view(live, WORKERS, {7: ("Do it", "")}, nowdt=NOW)
+    assert view["workers"][0]["transmitting"]
+    t = maplayout.scene(view, projects(4), {7: 102}, open_jobs(), NOW)["metro"]
+    page = render("metro", maplayout.scene(view, projects(4), {7: 102}, open_jobs(), NOW))
+    assert next(l for l in t["lines"] if l["id"] == 102)["stations"][1]["trains"][0]["moving"]
+    assert page.count("metro-car is-moving") == 1 and "▶1" in page
+    assert "1d+" in page and "more than a day here" in page and "metro-many" in page
+    assert "metro-car is-moving" not in render("metro", scene())
+
+
+def test_metro_motion_stops_and_fits_a_phone():
+    css = (DESIGNS_DIR / "metro/design.css").read_text()
+    assert "html.animations-off" in css and "prefers-reduced-motion" in css
+    assert maplayout.METRO_W <= 440 and "max-width: 44rem" in css and "width: 100%" in css   # a viewBox scales to 360 px
