@@ -18,7 +18,9 @@
 {% endif %}
 
 {% if v %}
-<div class="map-tools"><span class="muted small">{{ _("Live city map · workers transmitting: {n} · refreshes every 2 seconds", n=v.transmitting) }}</span><span class="map-buttons">{% if map_designs | length > 1 %}<label class="map-design-picker">{{ _("Design") }} <select data-map-design aria-label="{{ _("City map design") }}">{% for d in map_designs %}<option value="{{ d.slug }}" title="{{ _(d.description) }}">{{ _(d.name) }}</option>{% endfor %}</select></label>{% endif %}<button type="button" class="secondary map-motion" data-motion-toggle data-label-on="{{ _("Animations on") }}" data-label-off="{{ _("Animations off") }}" aria-pressed="false">{{ _("Animations off") }}</button></span></div>
+<div class="map-tools"><span class="muted small">{{ _("Live city map · workers transmitting: {n} · refreshes every 2 seconds", n=v.transmitting) }}</span><span class="map-buttons"><button type="button" class="secondary map-motion" data-motion-toggle data-label-on="{{ _("Animations on") }}" data-label-off="{{ _("Animations off") }}" aria-pressed="false">{{ _("Animations off") }}</button></span></div>
+{% if map_designs | length > 1 %}<div class="map-designs" role="group" aria-label="{{ _("City map design") }}"><strong>{{ _("Design") }}</strong> {# buttons, not a list: the refresh every 2 seconds would close an open list #}
+{% for d in map_designs %}<button type="button" class="secondary" data-map-design="{{ d.slug }}" title="{{ _(d.description) }}" aria-pressed="{{ "true" if d.slug == "classic" else "false" }}">{{ _(d.name) }}</button>{% endfor %}</div>{% endif %}
 <section class="city-scene" data-design="classic" aria-label="{{ _("City map: projects, planner and workers") }}">
   <div class="project-district" aria-label="{{ _("Projects") }}">
     {% for project in projects %}

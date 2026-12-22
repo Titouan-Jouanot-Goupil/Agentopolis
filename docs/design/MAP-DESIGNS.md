@@ -1,14 +1,14 @@
 # Live City map designs
 
-The City page's map can be drawn in several designs; the **Design** selector next to the
-animations button switches between them, and each browser remembers its choice. Designs
+The City page's map can be drawn in several designs; the **Design** buttons above the
+map switch between them, and each browser remembers its choice. Designs
 are plug-ins: the city lists every folder it finds in `city/web/static/map-designs/`.
 
 ## Add a design in 3 steps
 
 1. Copy `city/web/static/map-designs/_template/` to `map-designs/<slug>/` (slug: lower
    case letters, digits and `-`).
-2. Edit `design.json` (`name` shown in the selector, `description` as its tooltip) and
+2. Edit `design.json` (`name` on its button, `description` as its tooltip) and
    `design.css`. Scope **every** rule to `.city-scene[data-design="<slug>"]`, or it will
    leak into the other designs (a test checks this).
 3. Deploy the city (the list is read when the website starts). No Python or template

@@ -30,17 +30,16 @@
     try { return localStorage.getItem(designKey) || "classic"; } catch (_) { return "classic"; }
   };
   const applyDesign = () => {
-    const pickers = document.querySelectorAll("[data-map-design]");
+    const buttons = [...document.querySelectorAll("[data-map-design]")];
     let design = readDesign();
-    const known = [...(pickers[0]?.options || [])].map(o => o.value);
-    if (known.length && !known.includes(design)) design = "classic";
+    if (buttons.length && !buttons.some(b => b.dataset.mapDesign === design)) design = "classic";
     document.querySelectorAll(".city-scene").forEach(scene => { scene.dataset.design = design; });
-    pickers.forEach(select => { select.value = design; });
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mapDesign === design)));
   };
-  document.addEventListener("change", event => {
-    const select = event.target.closest("[data-map-design]");
-    if (!select) return;
-    try { localStorage.setItem(designKey, select.value); } catch (_) { /* storage may be disabled */ }
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-map-design]");
+    if (!button) return;
+    try { localStorage.setItem(designKey, button.dataset.mapDesign); } catch (_) { /* storage may be disabled */ }
     applyDesign();
   });
   // The live block is replaced every 2 seconds. The view's turn, and the clock that keeps
@@ -102,7 +101,7 @@
   });
   // Keyboard focus survives the refresh too: the link or button at the same place in the
   // new copy, when it still leads to the same page.
-  const stops = () => [...document.querySelectorAll("#city-live a, #city-live button, #city-live select")];
+  const stops = () => [...document.querySelectorAll("#city-live a, #city-live button")];
   let focused = null;
   document.addEventListener("htmx:beforeSwap", () => {
     const index = stops().indexOf(document.activeElement);

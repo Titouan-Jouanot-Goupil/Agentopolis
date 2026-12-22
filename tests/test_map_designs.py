@@ -36,6 +36,7 @@ def test_design_rules_are_scoped_to_their_design():
 
 def test_selector_and_script_use_the_designs():
     live = (ROOT / "city/web/templates/partials/city_live.html").read_text()
+    assert "<select" not in live                  # the refresh every 2 seconds would close an open list
     assert "data-map-design" in live and 'data-design="classic"' in live
     js = (ROOT / "city/web/static/city-map.js").read_text()
     assert "city-map-design" in js and "scene.dataset.design" in js and "htmx:afterSwap" in js
