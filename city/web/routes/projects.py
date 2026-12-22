@@ -212,6 +212,10 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
         try:
             url = parse_git_url(project["repo_url"], request.app.state.settings.git_hosts)
             await records.project_set_credential(project_id, _credential_for(request, form, url))
+            # Chosen again after a repair, under the same name too: check it now, not tonight.
+            checks = await records.state_get(CREDENTIAL_CHECKS_KEY) or {}
+            await records.state_set(CREDENTIAL_CHECKS_KEY,
+                                    {k: v for k, v in checks.items() if k not in ("at", str(project_id))})
         except (UrlError, CredentialError) as exc:
             return back(str(exc))
     elif action == "pull-requests":

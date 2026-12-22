@@ -399,10 +399,11 @@ class Records:
         )
 
     async def jobs_open(self) -> list[dict]:
-        """The open jobs the Metro map draws (id, title, status, project, last change); no text fields."""
+        """The jobs the Metro map draws: open ones, and those accepted in the last 24 hours."""
         return await self._all(
             "SELECT id, title, status, project_id, updated_at FROM jobs"
-            " WHERE status IN ('ready', 'retry', 'claimed', 'in_review') ORDER BY id")
+            " WHERE kind NOT IN ('review', 'chat') AND (status IN ('ready', 'retry', 'claimed', 'in_review')"
+            "   OR (status = 'accepted' AND updated_at > now() - interval '24 hours')) ORDER BY id")
 
     async def job_counts(self) -> dict[str, int]:
         rows = await self._all("SELECT status, count(*) AS n FROM jobs GROUP BY status")

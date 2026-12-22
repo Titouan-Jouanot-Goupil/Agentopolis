@@ -37,7 +37,7 @@
   {% endfor %}
 </svg>
 <div>
-  <p class="metro-key">{{ _("A train is an open job at the station of its status. A running train carries its worker's number and moves while that worker transmits. 1d+ marks a job that has stood at a station for more than a day; more than 4 jobs at a station show as a number.") }}</p>
+  <p class="metro-key">{{ _("A train is an open job at the station of its status. A running train carries its worker's number and moves while that worker transmits. 1d+ marks a job that has stood at a station for more than a day; more than 4 jobs at a station show as a number. Accepted shows the last 24 hours.") }}</p>
   <ul class="metro-list" aria-label="{{ _("Open jobs") }}">
     {% for l in t.lines %}<li><b>{{ l.code }}</b> <a href="{{ base_path }}/projects/{{ l.id }}" aria-label="{{ l.name }}: {{ _("waiting jobs: {n}", n=l.waiting) }}">{{ l.name }}</a>:
       {% for s in l.stations if s.count %}<span>{{ _(s.label) }} {{ s.count }}{% if s.stuck %} ({{ _("more than a day here") }}: {{ s.stuck }}){% endif %}{% for j in s.jobs %}{% if loop.first %} — {% endif %}<a href="{{ base_path }}/jobs/{{ j.id }}" aria-label="#{{ j.id }} {{ j.title }}: {{ _(s.label) }}">#{{ j.id }} {{ j.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% if not loop.last %}; {% endif %}{% else %}<span>{{ _("no open job") }}</span>{% endfor %}

@@ -1436,7 +1436,7 @@ class Dispatcher:
         except Exception as exc:  # noqa: BLE001
             ok, res = False, f"{type(exc).__name__}"
         if not ok:
-            entry["error"] = str(res)[:300]       # no verdict: the credential was not tested
+            entry["error"] = redact(str(res))[:300]       # no verdict: the credential was not tested
             log.info("project %s: credential check gave no answer: %s", project["name"], entry["error"])
             return entry
         entry.update(verdict=res.get("verdict") if res.get("verdict") in ("ok", "refused") else last.get("verdict"),

@@ -167,3 +167,10 @@ def test_metro_motion_stops_and_fits_a_phone():
     css = (DESIGNS_DIR / "metro/design.css").read_text()
     assert "html.animations-off" in css and "prefers-reduced-motion" in css
     assert maplayout.METRO_W <= 440 and "max-width: 44rem" in css and "width: 100%" in css   # a viewBox scales to 360 px
+
+
+def test_metro_accepted_station_shows_recent_jobs_never_as_stuck():
+    jobs = [{"id": 1, "title": "Old", "status": "accepted", "project_id": 100, "updated_at": NOW - timedelta(days=3)}]
+    view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, WORKERS, {}, nowdt=NOW)
+    line = maplayout.scene(view, projects(1), {}, jobs, NOW)["metro"]["lines"][0]
+    assert line["stations"][3]["count"] == 1 and line["stations"][3]["stuck"] == 0 and line["stuck"] == 0

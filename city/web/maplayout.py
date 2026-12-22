@@ -126,7 +126,7 @@ def isometric(projects: list[dict], workers: list[dict]) -> dict:
 # ---------- Metro ----------
 
 STAGES = (("ready", "Ready"), ("claimed", "Running"), ("in_review", "In review"), ("accepted", "Accepted"))
-STATION_OF = {"ready": "ready", "retry": "ready", "claimed": "claimed", "in_review": "in_review"}
+STATION_OF = {"ready": "ready", "retry": "ready", "claimed": "claimed", "in_review": "in_review", "accepted": "accepted"}
 MAX_TRAINS = 4           # standing at one station; from 5 on, a number
 STUCK = timedelta(days=1)
 METRO_W, TOP, ROW = 440, 34, 46
@@ -146,7 +146,7 @@ def metro(projects: list[dict], workers: list[dict], jobs: list[dict], now: date
         if station is None:
             continue
         since = j.get("updated_at")
-        stuck = bool(since and now - since > STUCK)
+        stuck = bool(since and now - since > STUCK) and station != "accepted"
         by_project.setdefault(j["project_id"], {}).setdefault(station, []).append({
             "id": j["id"], "title": j["title"], "stuck": stuck, "worker": code_of.get(j["id"]),
             "moving": j["id"] in moving and station == "claimed"})
