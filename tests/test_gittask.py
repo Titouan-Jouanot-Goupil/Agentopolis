@@ -164,3 +164,69 @@ def test_main_prints_result_line(root, monkeypatch, capsys):
     assert capsys.readouterr().out.startswith("CITY-RESULT {")
     assert gittask.main() == 1
     assert "CITY-ERROR this project already has a repository" in capsys.readouterr().out
+
+
+# ---------- credential check (job 310) ----------
+
+def _remote_and_project(root, tmp_path):
+    pdir = str(root / "sandbox")
+    run({"op": "init", "project_dir": pdir})
+    remote = tmp_path / "remote.git"
+    sh("init", "--bare", str(remote), cwd=tmp_path)
+    return pdir, remote
+
+
+def test_pushcheck_dry_run_writes_nothing(root, tmp_path, monkeypatch):
+    import json
+    pdir, remote = _remote_and_project(root, tmp_path)
+    cred = tmp_path / "cred.json"
+    cred.write_text(json.dumps({"kind": "token", "host": "example.com", "username": "u", "token": "tok-SECRET-123"}))
+    monkeypatch.setenv("CITY_GIT_CREDENTIAL", str(cred))
+    monkeypatch.setattr(gittask, "TMP", tmp_path)
+    monkeypatch.setattr(gittask, "load_credential", lambda: {"kind": "token", "token": "tok-SECRET-123"})
+    monkeypatch.setattr(gittask, "parse_git_url",
+                        lambda u, h: type("U", (), {"url": f"file://{remote}", "host": "example.com", "path": "r"})())
+    monkeypatch.setattr(gittask, "git_env", lambda network: {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"})
+    res = run({"op": "pushcheck", "project_dir": pdir, "url": "x", "default_branch": "main"})
+    assert res["verdict"] == "ok"
+    assert sh("branch", "-a", cwd=remote).strip() == ""          # nothing reached the remote
+
+
+def test_pushcheck_refusal_and_network_error_are_told_apart(root, tmp_path, monkeypatch):
+    pdir, _ = _remote_and_project(root, tmp_path)
+    monkeypatch.setenv("CITY_GIT_CREDENTIAL", str(tmp_path / "unused"))
+    monkeypatch.setattr(gittask, "TMP", tmp_path)
+    monkeypatch.setattr(gittask, "load_credential",
+                        lambda: {"kind": "ssh", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAkeybody\n"
+                                 "-----END OPENSSH PRIVATE KEY-----"})
+    monkeypatch.setattr(gittask, "parse_git_url",
+                        lambda u, h: type("U", (), {"url": "ssh://git@example.com/r.git", "host": "example.com",
+                                                    "path": "r"})())
+
+    def fake(stderr):
+        def _run(cmd, **kw):
+            if "push" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", stderr)
+            return real(cmd, **kw)
+        return _run
+
+    real = subprocess.run
+    spec = {"op": "pushcheck", "project_dir": pdir, "url": "x", "default_branch": "main"}
+    monkeypatch.setattr(gittask.subprocess, "run", fake("ERROR: The key you've used is read-only\nfatal: Could not "
+                                                        "read from remote repository. AAAAkeybody"))
+    res = run(spec)
+    assert res["verdict"] == "refused" and "read-only" in res["message"]
+    assert "AAAAkeybody" not in res["message"]
+    monkeypatch.setattr(gittask.subprocess, "run", fake("ssh: Could not resolve hostname example.com\nfatal: Could "
+                                                        "not read from remote repository."))
+    assert run(spec)["verdict"] == "unreachable"
+    monkeypatch.setattr(gittask.subprocess, "run", fake("fatal: unable to access: The requested URL returned error: 403"
+                                                        " token tok-SECRET-123"))
+    monkeypatch.setattr(gittask, "load_credential", lambda: {"kind": "token", "token": "tok-SECRET-123"})
+    res = run(spec)
+    assert res["verdict"] == "refused" and "tok-SECRET-123" not in res["message"]
+
+
+def test_scrub_removes_secrets_and_url_passwords():
+    out = gittask.scrub("https://u:hunter2pass@example.com/r failed with tok-SECRET-123", ["tok-SECRET-123"])
+    assert "hunter2pass" not in out and "tok-SECRET-123" not in out

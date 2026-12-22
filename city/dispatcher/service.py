@@ -96,7 +96,9 @@ LOG_TAIL_LINES = 200
 TICK = 5.0
 MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900,
-                "publish": 900}
+                "publish": 900, "pushcheck": 300}
+CREDENTIAL_CHECKS_KEY = "credential_checks"      # city_state: {project id: the last check of its credential}
+CREDENTIAL_CHECK_HOUR = 3                        # UTC: the nightly check starts at this hour
 REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
 SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
@@ -324,6 +326,7 @@ class Dispatcher:
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
         self._audit_checked = 0.0
+        self._credcheck_checked = 0.0
         self._publish_checked = 0.0
         self._issues_checked: float | None = None        # monotonic time of the last GitHub check
         self.settings_path = os.environ.get("CITY_SETTINGS", DEFAULT_SETTINGS_PATH)
@@ -610,6 +613,7 @@ class Dispatcher:
         await self.pre_reviews()
         await self.maybe_review()
         await self.maybe_audit()
+        await self.maybe_check_credentials()
         await self.maybe_publish()
         await self.file_ideas()
         await self.prune_deps()
@@ -1387,6 +1391,61 @@ class Dispatcher:
         await self.records.state_set(audits.LAST_KEY, {"date": now.date().isoformat()})
         log.info("audit run %s: %s", rid, ", ".join(settings["areas"]))
         self.review_task = asyncio.create_task(self.run_review(rid, [], [], audit=settings))
+
+    # ----- git credentials: can each one still push? -----
+
+    async def maybe_check_credentials(self) -> None:
+        """Once a night, and as soon as a project's credential changes, run a dry-run push for each
+        active project with pull requests on. A network error keeps the earlier verdict."""
+        if self.docker is None or time.monotonic() - self._credcheck_checked < 60:
+            return
+        self._credcheck_checked = time.monotonic()
+        now = datetime.now(UTC)
+        saved = await self.records.state_get(CREDENTIAL_CHECKS_KEY) or {}
+        checks = {k: v for k, v in saved.items() if k != "at"}
+        changed = False
+        for project in await self.records.project_list(include_archived=False):
+            key = str(project["id"])
+            if project.get("status") != "active" or not (
+                    project.get("allow_pull_requests") and project.get("repo_url") and project.get("credential")):
+                if checks.pop(key, None) is not None:
+                    changed = True
+                continue
+            last = checks.get(key) or {}
+            same = last.get("credential") == project["credential"] and last.get("url") == project["repo_url"]
+            nightly = now.hour >= CREDENTIAL_CHECK_HOUR and last.get("date") != now.date().isoformat()
+            if same and not nightly:
+                continue
+            entry = await self.check_credential(project, now, last if same else {})
+            if entry is not None:
+                checks[key] = entry
+                changed = True
+        if changed:
+            await self.records.state_set(CREDENTIAL_CHECKS_KEY, checks)
+
+    async def check_credential(self, project: dict, now: datetime, last: dict) -> dict | None:
+        pdir = self.projects_root / project["name"]
+        entry = {"credential": project["credential"], "url": project["repo_url"], "date": now.date().isoformat(),
+                 "at": now.isoformat(timespec="seconds"), "verdict": last.get("verdict"),
+                 "kind": last.get("kind"), "message": last.get("message", ""), "error": None}
+        try:
+            ok, res, _ = await self.git("pushcheck", {
+                "url": project["repo_url"], "allowed_hosts": self.settings.git_hosts,
+                "default_branch": project.get("default_branch") or "main"}, pdir, network=True,
+                credential=project["credential"])
+        except Exception as exc:  # noqa: BLE001
+            ok, res = False, f"{type(exc).__name__}"
+        if not ok:
+            entry["error"] = str(res)[:300]       # no verdict: the credential was not tested
+            log.info("project %s: credential check gave no answer: %s", project["name"], entry["error"])
+            return entry
+        entry.update(verdict=res.get("verdict") if res.get("verdict") in ("ok", "refused") else last.get("verdict"),
+                     kind=res.get("kind"), message=str(res.get("message") or "")[:500])
+        if res.get("verdict") not in ("ok", "refused"):
+            entry["error"] = entry["message"] or "unreachable"
+            entry["message"] = last.get("message", "")
+        log.info("project %s: credential check: %s", project["name"], res.get("verdict"))
+        return entry
 
     # ----- automatic issue runs (the repo owner's GitHub issues) -----
 
