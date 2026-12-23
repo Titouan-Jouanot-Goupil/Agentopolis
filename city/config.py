@@ -74,7 +74,7 @@ class Settings:
     city_update_repo: str = ""
     city_update_mode: str = "notify"
     city_self_project: str = ""          # the city's own project: its main is deployed nightly (self-deploy)
-    city_publish_after_hours: int = 24   # then pushed to its remote's default branch after this long without problems
+    city_publish_after_hours: int = 24   # then offered as a release pull request after this long without problems
     display_timezone: str = "UTC"        # zone of the dates shown on the website; schedules stay in UTC
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
