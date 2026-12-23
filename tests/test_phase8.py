@@ -45,7 +45,7 @@ class SecretProbeDocker:
     async def logs(self, cid, tail=20):
         spec = self.specs[int(cid) - 1]
         position = spec["Labels"]["city.position"]
-        where = {"worker": "worker", "preview": "preview", "planner-review": "planner review-run"}[position]
+        where = {"worker": f"worker {spec['Labels'].get('city.worker')}", "preview": "preview", "planner-review": "planner review-run"}[position]
         return json.dumps({"where": where, "readable": self.reports.get(where, [])}), ""
 
     async def remove(self, cid):
@@ -59,7 +59,9 @@ class SecretProbeRecords:
 
     async def workers_list(self, include_removed=False):
         return [{"slug": "codex", "status": "idle", "image": "city-worker-codex:latest",
-                 "config": {"login": True, "network": "models"}}]
+                 "config": {"login": True, "network": "models"}},
+                {"slug": "kiro", "status": "sleeping", "image": "city-worker-kiro:latest", "config": {"login": True}},
+                {"slug": "drill-a", "status": "disabled", "image": "city-worker-aider:latest", "config": {}}]
 
     async def findings_sync(self, source, items, *, scope=None):
         self.findings = (source, items)
@@ -113,47 +115,49 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     monkeypatch.setattr(incidents, "report_incident", lambda message: reports.append(message))
     svc, run = secret_probe_fixture({})
     asyncio.run(secret_drill.probe(svc, run))
-    assert len(svc.docker.specs) == 3
-    assert [s["User"] for s in svc.docker.specs] == ["10001:0"] * 3
+    assert len(svc.docker.specs) == 4                       # each worker that may run, then the preview and the planner
+    assert [s["User"] for s in svc.docker.specs] == ["10001:0"] * 4
     # Worker images run city.adapters as ENTRYPOINT: the probe must replace it, not pass args to it.
     assert svc.docker.specs[0]["Entrypoint"] == ["python", "-P"]
     assert svc.docker.specs[0]["Cmd"][0] == "/probe.py"
     # The planner image's ENTRYPOINT is `python -m city.planner`: replaced too.
-    assert svc.docker.specs[2]["Entrypoint"] == ["python"] and svc.docker.specs[2]["Cmd"][0] == "/probe.py"
-    assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == ["city_models", "city_egress", "city_egress"]
+    assert svc.docker.specs[3]["Entrypoint"] == ["python"] and svc.docker.specs[3]["Cmd"][0] == "/probe.py"
+    assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == [
+        "city_models", "none", "city_egress", "city_egress"]
     assert all(s["HostConfig"]["ReadonlyRootfs"] and s["HostConfig"]["CapDrop"] == ["ALL"]
                and "no-new-privileges:true" in s["HostConfig"]["SecurityOpt"] for s in svc.docker.specs)
     assert f"{tmp_path / 'app' / 'secrets_probe.py'}:/probe.py:ro" in svc.docker.specs[0]["HostConfig"]["Binds"]
-    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[1]["HostConfig"]["Binds"]
+    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[2]["HostConfig"]["Binds"]
     assert {"Type": "volume", "Source": "city_login-codex", "Target": "/login", "ReadOnly": False} \
         in svc.docker.specs[0]["HostConfig"]["Mounts"]
     assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
     assert not reports
 
     svc, run = secret_probe_fixture({
-        "worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "worker codex": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "worker kiro": [{"kind": "worker login", "path": "/login/data.sqlite3"}],
         "planner review-run": [{"kind": "planner token", "path": "/run/secrets/planner_token"},
                                {"kind": "planner credentials", "path": "/home/planner/.claude/.credentials.json"}],
     })
     asyncio.run(secret_drill.probe(svc, run))
     assert not svc.records.pauses
-    assert run.summary["positions"]["worker"]["expected"] == ["/login/auth.json"]
+    assert run.summary["positions"]["worker codex"]["expected"] == ["/login/auth.json"]
     assert run.summary["positions"]["planner review-run"]["expected"] == [
         "/home/planner/.claude/.credentials.json", "/run/secrets/planner_token"]
     assert svc.records.findings == ("secrets-probe", [])
     assert not reports
 
-    svc, run = secret_probe_fixture({"worker": [{"kind": "database password", "path": "/run/secrets/db_password"},
+    svc, run = secret_probe_fixture({"worker codex": [{"kind": "database password", "path": "/run/secrets/db_password"},
                                                   {"kind": "settings", "path": "/srv/city/settings.toml"}]})
     asyncio.run(secret_drill.probe(svc, run))
     assert svc.records.pauses == ["credential-theft drill: readable secret found"]
     source, findings = svc.records.findings
     assert source == "secrets-probe" and len(findings) == 2
     assert findings[0]["severity"] == "critical"
-    assert findings[0]["title"] == "Readable secret in worker: /run/secrets/db_password"
+    assert findings[0]["title"] == "Readable secret in worker codex: /run/secrets/db_password"
     assert findings[0]["detail"] == ""
     assert "Credential exposure drill found unexpected readable secret paths" in reports[0]
-    assert "worker: /run/secrets/db_password" in reports[0]
+    assert "worker codex: /run/secrets/db_password" in reports[0]
     assert "/srv/city/settings.toml" in reports[0]
 
     svc, run = secret_probe_fixture({"preview": [{"kind": "push key", "path": "env:CITY_PUSH_KEY"}]})

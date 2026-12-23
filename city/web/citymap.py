@@ -127,7 +127,7 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
     if not current and w.get("running_job"):
         title, _ = titles.get(w["running_job"], ("", ""))
         current.append({"id": w["running_job"], "title": title,
-                        "step": "no container right now: preparing its workspace or collecting its branch"})
+                        "step": tr("no container right now: preparing its workspace or collecting its branch")})
     since = w.get("status_since")
     sleep = None
     if status == "sleeping" and until:
@@ -184,18 +184,18 @@ def city_view(live: dict | None, workers: list[dict], titles: dict, *, nowdt: da
         s = services.get(name) or {"state": "missing", "health": "none"}
         v = service_view(name, s, now, stale, patching)
         if name == "dispatcher" and stale:
-            v.update(color="red", word="not reporting: its last live sample is "
-                     + (duration(live["age_s"]) + " old" if live.get("age_s") is not None else "missing"))
+            v.update(color="red", word=tr("not reporting: its last live sample is {time} old", time=duration(live["age_s"]))
+                     if live.get("age_s") is not None else tr("not reporting: its last live sample is missing"))
         svc.append(v)
     disp = live.get("dispatcher") or {}
     waiting = None
     if city:
-        waiting = f"the city is paused by {city.get('by')}"
+        waiting = tr("the city is paused by {by}", by=city.get("by"))
     elif claims:
-        waiting = {"patching": "the city is patching its images",
-                   "testing": "the tester holds the queue"}.get(claims.get("reason"), "job claims are paused")
+        waiting = {"patching": tr("the city is patching its images"),
+                   "testing": tr("the tester holds the queue")}.get(claims.get("reason"), tr("job claims are paused"))
     elif disp.get("waiting_memory") and ready_jobs:
-        waiting = "free memory for a job"
+        waiting = tr("free memory for a job")
     jobs = {} if stale else (live.get("jobs") or {})
     wv = [worker_view(w, jobs, titles, now, nowdt, waiting) for w in workers if w["status"] != "removed"]
     planner = next((s for s in svc if s["name"] == "planner"), None)

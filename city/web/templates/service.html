@@ -21,7 +21,7 @@
 {% if restarts %}
 <section class="panel">
   <h2>{% trans %}Restarts asked for on the website{% endtrans %}</h2>
-  <ul class="plain events">{% for t in restarts %}<li><span class="muted">{{ t.created_at | dt }}</span> {% trans requested_by=t.requested_by %}by {{ requested_by }}{% endtrans %}: {{ t.status }}{% if t.error %} <span class="error">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ul>
+  <ul class="plain events">{% for t in restarts %}<li><span class="muted">{{ t.created_at | dt }}</span> {% trans requested_by=t.requested_by %}by {{ requested_by }}{% endtrans %}: {{ _(t.status) }}{% if t.error %} <span class="error">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% endblock %}

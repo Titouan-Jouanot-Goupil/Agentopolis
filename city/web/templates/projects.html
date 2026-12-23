@@ -13,7 +13,7 @@
   <tr>
     <td class="lead"><a href="{{ base_path }}/projects/{{ p.id }}"><strong>{{ p.name }}</strong></a></td>
     <td class="muted url" data-label="{% trans %}Source{% endtrans %}">{{ p.repo_url or "empty" }}</td>
-    <td data-label="{% trans %}Repository{% endtrans %}">{{ p.repo_state }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
+    <td data-label="{% trans %}Repository{% endtrans %}">{{ _(p.repo_state) }}{% if p.default_branch %} · {{ p.default_branch }}{% endif %}</td>
     <td data-label="{% trans %}Status{% endtrans %}"><span class="badge {{ p.status }}">{{ _(p.status) }}</span></td>
     <td data-label="{% trans %}Jobs{% endtrans %}">{% trans jobs_ready=p.jobs_ready, jobs_running=p.jobs_running, jobs_in_review=p.jobs_in_review, jobs_total=p.jobs_total %}{{ jobs_ready }} ready · {{ jobs_running }} running · {{ jobs_in_review }} in review · {{ jobs_total }} total{% endtrans %}</td>
   </tr>

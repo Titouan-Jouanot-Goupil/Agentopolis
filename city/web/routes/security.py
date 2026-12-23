@@ -93,14 +93,14 @@ async def _view(request: Request, component: str | None) -> dict:
     vm = await records.state_get("vm_host")
     releases = []
     for r in await records.releases():
-        state = "check failed" if r["error"] and not r["latest"] else "up to date"
+        state = tr("check failed") if r["error"] and not r["latest"] else tr("up to date")
         if r["latest"] and r["latest"] != r["installed"]:
             from city.security.releases import newer
 
             if newer(r["latest"], r["installed"]):
                 ends = r["cooldown_ends"]
-                state = (f"{r['latest']} in cool-down until {ends:%Y-%m-%d}" if ends and ends > now
-                         else f"{r['latest']} can be adopted: bump the pin")
+                state = (tr("{version} in cool-down until {day}", version=r["latest"], day=f"{ends:%Y-%m-%d}") if ends and ends > now
+                         else tr("{version} can be adopted: bump the pin", version=r["latest"]))
         releases.append({**r, "state": state})
     city_release = await records.state_get("city_release") or {}
     city_release = ({**city_release, "cooldown_ends": _when(city_release.get("cooldown_ends"))}
