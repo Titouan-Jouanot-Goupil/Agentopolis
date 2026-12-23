@@ -40,6 +40,13 @@
 .city-scene[data-design="isometric"] .iside3 { --w: .26; --d: .44; margin-left: calc(var(--cell) * -.45); }
 .city-scene[data-design="isometric"] .iso-car.is-working { animation: isometric-drive 2s ease-in-out infinite alternate; animation-delay: calc(-1 * var(--clock, 0s)); }
 .city-scene[data-design="isometric"] .iso-car.iside1.is-working, .city-scene[data-design="isometric"] .iso-car.iside3.is-working { animation-name: isometric-drive-y; }
+.city-scene[data-design="isometric"] .iso-block > i > .iso-lights { position: absolute; inset: 18% 10%; display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(2, 1fr); gap: 12% 14%; }
+.city-scene[data-design="isometric"] .iso-lights b { background: #ffd84a; box-shadow: 0 0 4px #ffb52e; min-width: 2px; min-height: 2px; }
+.city-scene[data-design="isometric"] .iso-block > .iso-mast { left: 50%; top: 50%; width: 3px; height: calc(var(--cell) * .55); margin-left: -1px; border: 0; background: #d98a1f; transform-origin: top; transform: translateZ(calc(var(--cell) * var(--h))) rotateX(90deg); }
+.city-scene[data-design="isometric"] .iso-block > .iso-jib { left: 50%; top: 50%; width: calc(var(--cell) * .5); height: 3px; margin-top: -1px; border: 0; background: #d98a1f; transform: translateZ(calc(var(--cell) * (var(--h) + .55))); }
+.city-scene[data-design="isometric"] .iso-n-review, .city-scene[data-design="isometric"] .iso-n-done { padding: 0 .15rem; border-radius: 3px; background: #fff; }
+.city-scene[data-design="isometric"] .iso-truck { --w: .3; --d: .18; --h: .14; --roof: #3b8f5a; --side: #2a6b42; pointer-events: none; opacity: 0; animation: isometric-truck 4s ease-in forwards; animation-delay: calc(-1 * var(--elapsed, 0s)); }
+html.animations-off .city-scene[data-design="isometric"] .iso-truck { display: none; }
 .city-scene[data-design="isometric"] .iso-block:focus-visible { outline: none; }
 .city-scene[data-design="isometric"] .iso-block:focus-visible > .iso-top { outline: 3px solid #1d4f91; }
 .city-scene[data-design="isometric"] .iso-block:focus-visible > .iso-tag { outline: 3px solid #1d4f91; }
@@ -70,3 +77,4 @@ html.animations-off .city-scene[data-design="isometric"] .iso-ground, html.anima
 @keyframes isometric-beam { from { transform: translateZ(calc(var(--cell) * var(--h) + 2px)) rotateZ(0); } to { transform: translateZ(calc(var(--cell) * var(--h) + 2px)) rotateZ(360deg); } }
 @keyframes isometric-drive { from { transform: translateX(calc(var(--cell) * -.2)); } to { transform: translateX(calc(var(--cell) * .2)); } }
 @keyframes isometric-drive-y { from { transform: translateY(calc(var(--cell) * -.2)); } to { transform: translateY(calc(var(--cell) * .2)); } }
+@keyframes isometric-truck { 0% { opacity: 1; transform: translate(0, 0); } 50% { opacity: 1; transform: translate(0, calc(var(--cell) * var(--dy))); } 95% { opacity: 1; transform: translate(calc(var(--cell) * var(--dx)), calc(var(--cell) * var(--dy))); } 100% { opacity: 0; transform: translate(calc(var(--cell) * var(--dx)), calc(var(--cell) * var(--dy))); } }

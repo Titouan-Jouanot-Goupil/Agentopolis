@@ -24,6 +24,41 @@
       projectCounts.set(id, count);
     });
   };
+  // A job accepted while the page is open sends a truck to the gate, once. The page sees its ids
+  // in data-done on each building; the first reading, and any refresh, only learn them. The live
+  // block is replaced every 2 seconds, so a running truck is put back with its elapsed time.
+  const TRUCK_MS = 4000;
+  const seenDone = new Map();
+  const trucks = [];
+  let doneKnown = false;
+  const trucksSync = () => {
+    const now = Date.now();
+    document.querySelectorAll(".iso-building[data-project]").forEach(b => {
+      const ids = (b.dataset.done || "").split(",").filter(Boolean);
+      const before = seenDone.get(b.dataset.project);
+      if (doneKnown && before) ids.filter(id => !before.has(id)).forEach(() => {
+        trucks.push({ project: b.dataset.project, start: now });
+      });
+      seenDone.set(b.dataset.project, new Set([...(before || []), ...ids]));
+    });
+    if (document.querySelector(".iso-building[data-project]")) doneKnown = true;
+    while (trucks.length && now - trucks[0].start > TRUCK_MS) trucks.shift();
+    document.querySelectorAll(".iso-truck").forEach(t => t.remove());      // put back below, not twice
+    if (document.documentElement.classList.contains("animations-off")) return;
+    const template = document.getElementById("iso-truck-template");
+    const ground = document.querySelector(".iso-ground");
+    if (!template || !ground) return;
+    trucks.forEach(t => {
+      const b = ground.querySelector(`.iso-building[data-project="${t.project}"]`);
+      if (!b) return;
+      const truck = template.content.firstElementChild.cloneNode(true);
+      truck.className += " " + [...b.classList].filter(c => /^i[xy]\d+$/.test(c)).join(" ");
+      truck.style.setProperty("--dx", b.dataset.gateDx);
+      truck.style.setProperty("--dy", b.dataset.gateDy);
+      truck.style.setProperty("--elapsed", `${((now - t.start) / 1000).toFixed(2)}s`);
+      ground.appendChild(truck);
+    });
+  };
   // The map's design (city/web/static/map-designs/<slug>/), remembered per browser.
   const designKey = "city-map-design";
   const readDesign = () => {
@@ -98,6 +133,7 @@
   applyDesign();
   applyClock();
   markNewJobs();
+  trucksSync();
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-motion-toggle]");
     if (!button) return;
@@ -107,6 +143,7 @@
   });
   const syncAfterSwap = () => {
     setOff(readOff());
+    trucksSync();
     applyDesign();
     applyView();
     markNewJobs();

@@ -176,3 +176,44 @@ def test_metro_accepted_station_shows_recent_jobs_never_as_stuck():
     view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, WORKERS, {}, nowdt=NOW)
     line = maplayout.scene(view, projects(1), {}, jobs, NOW)["metro"]["lines"][0]
     assert line["stations"][3]["count"] == 1 and line["stations"][3]["stuck"] == 0 and line["stuck"] == 0
+
+
+def _work_scene(accepted, midnight=None):
+    live = {"age_s": 1, "services": {"planner": {"state": "running", "health": "healthy"}}, "jobs": {}}
+    view = citymap.city_view(live, WORKERS, {}, nowdt=NOW)
+    jobs = [{"id": 1, "title": "R", "status": "in_review", "project_id": 100, "updated_at": NOW},
+            {"id": 2, "title": "R2", "status": "in_review", "project_id": 100, "updated_at": NOW}]
+    jobs += [{"id": 10 + k, "title": "A", "status": "accepted", "project_id": 100, "updated_at": u}
+             for k, u in enumerate(accepted)]
+    return maplayout.scene(view, projects(2), {}, jobs, NOW, midnight)
+
+
+def test_a_crane_per_building_in_review_and_a_lit_window_per_job_accepted_today():
+    midnight = NOW.replace(hour=0)
+    m = _work_scene([NOW, NOW - timedelta(hours=11), NOW - timedelta(hours=13)], midnight)
+    a, b = m["iso"]["buildings"][:2]
+    assert (a["review"], len(a["done"]), a["windows"], a["more"]) == (2, 2, 2, False)
+    assert (b["review"], b["windows"]) == (0, 0)
+    page = render("isometric", m)
+    assert page.count('class="iso-mast"') == 1 and "⚙2" in page
+    assert "in review (a crane on the roof): 2" in page and "accepted today (lit windows): 2" in page
+    assert "style=" not in page
+
+
+def test_windows_stop_at_twelve_then_a_number_and_go_out_at_midnight():
+    m = _work_scene([NOW] * 15)
+    a = m["iso"]["buildings"][0]
+    assert (a["windows"], a["more"]) == (12, True) and "✦15" in render("isometric", m)
+    later = maplayout.scene(citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, WORKERS, {}, nowdt=NOW),
+                            projects(1), {}, [{"id": 1, "title": "A", "status": "accepted", "project_id": 100,
+                                               "updated_at": NOW}], NOW, NOW + timedelta(hours=1))
+    assert later["iso"]["buildings"][0]["windows"] == 0
+
+
+def test_the_truck_is_a_script_matter_and_is_hidden_when_animations_are_off():
+    css = (DESIGNS_DIR / "isometric/design.css").read_text()
+    js = (HERE / "static/city-map.js").read_text()
+    page = render("isometric", _work_scene([NOW]))
+    assert 'id="iso-truck-template"' in page and 'data-done="10"' in page and "data-gate-dx" in page
+    assert 'html.animations-off .city-scene[data-design="isometric"] .iso-truck { display: none; }' in css
+    assert "doneKnown" in js and "animations-off" in js
