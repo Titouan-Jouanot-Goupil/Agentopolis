@@ -290,3 +290,24 @@ def test_the_suite_tests_the_installed_code():
     text = (Path(__file__).resolve().parents[1] / "Dockerfile")
     if text.exists():                                             # not in the image itself
         assert "ln -s" in text.read_text() and "city.__file__" in text.read_text()
+
+
+@pytest.mark.parametrize("output,tries,ok", [
+    ("urllib.error.URLError: <urlopen error [Errno -3] Temporary failure in name resolution>", 2, True),
+    ("SyntaxError: invalid syntax", 1, False)])
+def test_a_build_the_network_failed_is_tried_once_more(fake_run, monkeypatch, output, tries, ok):  # noqa: F811
+    docker, *_ = fake_run
+    monkeypatch.setattr(patch, "BLIP_WAIT", 0)
+    real, seen = patch.Compose, []
+
+    class Blinking(real):
+        async def __call__(self, *args, **kw):
+            if "build" in args:
+                seen.append(args)
+                if len(seen) == 1:
+                    return 1, output
+            return await super().__call__(*args, **kw)
+    monkeypatch.setattr(patch, "Compose", Blinking)
+    result, row, _ = run_patch(docker, only=["city-worker-codex"], force=True)
+    assert len(seen) == tries and (result == "ok") is ok
+    assert (results(row)["city-worker-codex"] == "rolled_out") is ok

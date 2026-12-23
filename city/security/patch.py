@@ -75,6 +75,13 @@ def now() -> str:
     return datetime.now(UTC).strftime("%H:%M:%S")
 
 
+# A download that fails this way says nothing about the image: worth one more try.
+NETWORK_BLIP_RE = re.compile(r"temporary failure in name resolution|temporary failure resolving|connection reset by peer"
+                             r"|tls handshake timeout|i/o timeout|connection timed out|\b50[234] (?:bad gateway|service"
+                             r" unavailable|gateway time-?out)", re.I)
+BLIP_WAIT = 30
+
+
 class PatchRun:
     def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
                  drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False, all_or_nothing: bool = False,
@@ -414,6 +421,10 @@ class PatchRun:
             self.log(f"{img.name}: a Critical fix: pip's 7-day cool-down is skipped for this build")
         self.log(f"{img.name}: building {candidate}")
         code, out = await build(*args, img.build_service, timeout=3600)
+        if code != 0 and NETWORK_BLIP_RE.search(out[-6000:]):
+            self.log(f"{img.name}: the network failed during the build: once more in {BLIP_WAIT} s")
+            await asyncio.sleep(BLIP_WAIT)
+            code, out = await build(*args, img.build_service, timeout=3600)
         if code != 0:
             return self.fail(item, "the build failed", out[-1500:], result="failed")
         if item.get("drill"):
