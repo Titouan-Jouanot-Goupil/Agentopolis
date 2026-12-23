@@ -1,5 +1,5 @@
 """Where things stand on the City map's designs that bring their own markup ("layout" in
-design.json): Orbit, Isometric and Metro. Pure functions over citymap.city_view's result.
+design.json): Orbit, Isometric, Metro and Deep sea. Pure functions over citymap.city_view's result.
 
 The site's Content-Security-Policy refuses inline styles, so a position is either an SVG
 attribute (Orbit) or a number the design's stylesheet has a class for (Isometric).
@@ -45,7 +45,8 @@ def scene(view: dict, projects: list[dict], job_projects: dict[int, int], open_j
         workers.append({**w, "code": str(i), "sign": sign(w), "place": at if w["working"] else None})
     return {"projects": shown, "workers": workers, "planner": view["planner"],
             "orbit": orbit(shown[:MAX_PROJECTS], workers), "iso": isometric(shown[:MAX_PROJECTS], workers),
-            "metro": metro(shown[:MAX_PROJECTS], workers, open_jobs or [], now or datetime.now(UTC))}
+            "metro": metro(shown[:MAX_PROJECTS], workers, open_jobs or [], now or datetime.now(UTC)),
+            "sea": deepsea(shown, workers, open_jobs or [], now or datetime.now(UTC))}
 
 
 # ---------- Orbit ----------
@@ -166,3 +167,111 @@ def metro(projects: list[dict], workers: list[dict], jobs: list[dict], now: date
                       "stuck": sum(s["stuck"] for s in stations)})
     return {"width": METRO_W, "height": TOP + ROW * max(len(projects), 1) + 4, "top": TOP, "stage_x": STATION_X,
             "stages": [label for _, label in STAGES], "lines": lines, "train_w": TRAIN_W, "start": 62}
+
+
+# ---------- Deep sea ----------
+
+SEA_W, SEA_H = 440, 440
+SEA_LEFT, SEA_RIGHT = 84.0, 432.0     # the water's room: reefs and jobs; the levels' names stand on the left
+SURFACE, FLOOR = 66.0, 352.0
+MAX_REEFS = 12           # columns the picture has room for; the list below names the others
+MAX_PER_REEF = 12        # jobs drawn on one reef; the others are a number
+JOB_W, JOB_H = 13.0, 10.0
+# Waiting time (days) -> depth, linear between the marks: a job sinks a little each day it waits.
+LEVELS = ((0, "today", "Today"), (1, "days", "A few days"), (7, "week", "A week"), (14, "more", "More"))
+LEVEL_Y = (SURFACE, 126.0, 198.0, 262.0)
+DEEPEST_DAYS, DEEPEST_Y = 30, 312.0
+SEA_WAITING = ("ready", "retry", "in_review", "claimed")
+
+
+def sea_depth(days: float) -> float:
+    """The depth of a job that has waited this many days. Never above the surface, never below DEEPEST_Y."""
+    marks = [lv[0] for lv in LEVELS]
+    if days >= DEEPEST_DAYS:
+        return DEEPEST_Y
+    for (d0, y0), (d1, y1) in zip(zip(marks, LEVEL_Y), zip(marks[1:] + [DEEPEST_DAYS], LEVEL_Y[1:] + (DEEPEST_Y,)),
+                                  strict=True):
+        if days < d1:
+            return round(y0 + (y1 - y0) * max(days - d0, 0) / (d1 - d0), 1)
+    return DEEPEST_Y
+
+
+def sea_level(days: float) -> str:
+    return next(key for d, key, _ in reversed(LEVELS) if days >= d)
+
+
+def sea_age(waited: timedelta) -> tuple[str, str]:
+    """(short, long): '3h' on the job, '3 hours' in words (never for a hundred days or more: 99+)."""
+    minutes = max(int(waited.total_seconds() // 60), 0)
+    if minutes < 60:
+        return f"{minutes}m", f"{minutes} min"
+    if minutes < 1440:
+        return f"{minutes // 60}h", f"{minutes // 60} h"
+    days = minutes // 1440
+    return (f"{days}d" if days < 100 else "99+"), f"{days} d"
+
+
+def deepsea(projects: list[dict], workers: list[dict], jobs: list[dict], now: datetime) -> dict:
+    """Seen from the side, under water. A reef per project, side by side; every open job hangs in the
+    water above its reef at the depth of the time it has waited. A working worker's submarine stands
+    beside its job with its lamp on; the others rest on the sea floor, a sleeping one with the time it wakes.
+    The waiting time counts from created_at (the time the job was filed), so a retry, a handoff or a review
+    does not make an old job look new; updated_at is only the fallback when created_at is missing."""
+    reefs_in = projects[:MAX_REEFS]
+    width = (SEA_RIGHT - SEA_LEFT) / max(len(reefs_in), 1)
+    slots = max(1, min(4, int(width // (JOB_W + 1))))
+    index = {p["id"]: i for i, p in enumerate(reefs_in)}
+    by_reef: dict[int, list[dict]] = {}
+    for j in sorted(jobs, key=lambda j: j["id"]):
+        i = index.get(j["project_id"])
+        if j["status"] not in SEA_WAITING or i is None:
+            continue
+        since = j.get("created_at") or j.get("updated_at")
+        waited = max(now - since, timedelta(0)) if since else timedelta(0)
+        days = waited.total_seconds() / 86400
+        short, words = sea_age(waited)
+        by_reef.setdefault(i, []).append({"id": j["id"], "title": j["title"], "status": j["status"], "y": sea_depth(days),
+                                          "level": sea_level(days), "age": short, "age_words": words,
+                                          "running": j["status"] == "claimed"})
+    reefs = []
+    spot: dict[int, tuple[float, float]] = {}
+    for i, p in enumerate(reefs_in):
+        left = SEA_LEFT + width * i
+        mine = by_reef.get(i, [])
+        # The deepest first: where two would touch, the shallower one moves up, so the bottom stays true.
+        top = [DEEPEST_Y + JOB_H + 2] * slots
+        for j in sorted(mine, key=lambda j: -j["y"])[:MAX_PER_REEF]:
+            s = max(range(slots), key=lambda n: (min(j["y"], top[n] - JOB_H - 2), -n))
+            if min(j["y"], top[s] - JOB_H - 2) < SURFACE:
+                continue                  # no room left below the surface: it stays in the list as a number
+            j["y"] = round(min(j["y"], top[s] - JOB_H - 2), 1)
+            top[s] = j["y"]
+            j["x"] = round(left + (width - slots * (JOB_W + 1)) / 2 + s * (JOB_W + 1) + (JOB_W + 1) / 2, 1)
+            j["drawn"] = True
+            spot[j["id"]] = (j["x"], j["y"])
+        shown = [j for j in mine if j.get("drawn")]
+        reefs.append({**p, "x": round(left + width / 2, 1), "left": round(left, 1), "width": round(width, 1),
+                      "jobs": shown, "more": len(mine) - len(shown), "all": mine,
+                      "deepest": max((j["level"] for j in mine), key=lambda k: [lv[1] for lv in LEVELS].index(k),
+                                     default=None)})
+    subs, rest = [], []
+    for w in workers:
+        job = next((j["id"] for j in w["jobs"] if j["id"] in spot), None) if w["working"] else None
+        (subs if job is not None else rest).append((w, job))
+    out, taken = [], {}
+    for w, job in subs:
+        x, y = spot[job]
+        k = taken[job] = taken.get(job, -1) + 1
+        out.append({**w, "job": job, "x": round(min(x + JOB_W / 2 + 15 + 26 * k, SEA_W - 16), 1), "y": y, "floor": False})
+    step = (SEA_RIGHT - SEA_LEFT) / max(len(rest), 1)
+    for n, (w, _) in enumerate(rest):
+        sleep = w.get("sleep")
+        wake = None
+        if sleep:
+            at = sleep["at"]
+            wake = {"time": f"{'~' if sleep['check'] else ''}{at:%H:%M}", "date": "" if at.date() == now.date() else f"{at:%m-%d}"}
+        out.append({**w, "job": None, "x": round(SEA_LEFT + step * (n + .5), 1), "y": 388.0, "floor": True, "wake": wake})
+    return {"w": SEA_W, "h": SEA_H, "left": SEA_LEFT, "right": SEA_RIGHT, "surface": SURFACE, "floor": FLOOR,
+            "levels": [{"key": key, "label": label, "y": y} for (_, key, label), y in zip(LEVELS, LEVEL_Y, strict=True)],
+            "reefs": reefs, "subs": out, "job_w": JOB_W, "job_h": JOB_H,
+            "unplaced": max(len(projects) - len(reefs_in), 0)}

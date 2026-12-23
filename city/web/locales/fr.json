@@ -1420,6 +1420,15 @@
   "{version} in cool-down until {day}": "{version} en attente de sécurité jusqu'au {day}",
   "{when}, after the code review": "{when}, après la relecture de code",
   "{worker} wakes up": "{worker} se réveille",
-  "🎙 Dictate": "🎙 Dicter"
+  "🎙 Dictate": "🎙 Dicter",
+  "Deep sea": "Grand fond",
+  "The city under water: the longer a job has waited, the deeper it lies. Projects are reefs, workers are submarines, the planner is the lighthouse.": "La ville sous l'eau : plus une tâche attend, plus elle est profonde. Les projets sont des récifs, les ouvriers des sous-marins, le planificateur le phare.",
+  "A few days": "Quelques jours",
+  "A week": "Une semaine",
+  "in_review": "en revue",
+  "job {n}": "tâche {n}",
+  "waiting {time}": "attend depuis {time}",
+  "Open jobs under water: the longer a job has waited, the deeper it lies": "Tâches ouvertes sous l'eau : plus une tâche attend, plus elle est profonde",
+  "A job floats at the surface and sinks a little each day it waits. Four levels: today, a few days (1 to 6), a week (7 to 13), more (14 days or longer); the time is written on each job. A submarine with its lamp on stands beside the job it runs. A resting worker lies on the sea floor, a sleeping one with the time it wakes (~ marks only a next check); ! is an error.": "Une tâche flotte à la surface et coule un peu chaque jour d'attente. Quatre niveaux : aujourd'hui, quelques jours (1 à 6), une semaine (7 à 13), plus (14 jours ou plus) ; le temps est écrit sur chaque tâche. Un sous-marin, lampe allumée, se tient près de la tâche qu'il exécute. Un ouvrier au repos gît sur le fond, un ouvrier endormi avec l'heure de son réveil (~ indique seulement une prochaine vérification) ; ! signale une erreur."
  }
 }
