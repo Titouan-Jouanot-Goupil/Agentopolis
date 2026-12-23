@@ -29,9 +29,9 @@ Each area starts with a `Files:` line, which makes the selection after a change 
 | Area | Files (example) |
 |---|---|
 | Planner and automatic reviews | `city/planner/`, `city/mcp/`, `images/planner/`, the planner part of `compose.yaml`, the review part of `city/dispatcher/service.py` |
-| Pull requests and git | `city/projects/`, the push part of `city/dispatcher/service.py`, `city/web/routes/api.py` |
+| Pull requests and git | `city/projects/`, `city/dispatcher/git_runs.py`, `city/web/routes/api.py` |
 | Builds and dependencies | `city/dispatcher/deps.py`, `city/dispatcher/previews.py`, `images/preview/`, `images/worker-*/` |
-| Jobs and workers | `city/dispatcher/service.py`, `city/records.py`, `city/adapters/`, `city/workers/` |
+| Jobs and workers | `city/dispatcher/service.py`, `city/records/`, `city/adapters/`, `city/workers/` |
 | Website and security | `city/web/`, `city/auth/`, `ops/nginx/` |
 | Costs | `city/workers/files.py`, `city/adapters/`, `city/planner/` |
 | Hosting and isolation | `compose.yaml`, `ops/`, `Dockerfile`, `images/` |

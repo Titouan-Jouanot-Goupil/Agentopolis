@@ -162,7 +162,7 @@ def _test_dsn() -> str | None:
 
 TEST_DSN = _test_dsn()
 if TEST_DSN is None and __import__("os").environ.get("CITY_REQUIRE_PG"):      # set by ops/ship.py and the patch run
-    raise RuntimeError("no database: a third of the suite would be skipped and still count as a success")
+    raise RuntimeError("no database: a seventh of the suite would be skipped and still count as a success")
 needs_pg = pytest.mark.skipif(TEST_DSN is None, reason="no database (set CITY_TEST_DSN or run in the web container)")
 
 

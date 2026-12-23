@@ -11,7 +11,7 @@ from city.adapters.common import build_prompt, quota_fields, quota_reset
 from city.adapters.codex import QUOTA_RE as CODEX_QUOTA_RE, USAGE_LIMIT_RE
 from city.adapters.aider import QUOTA_RE as AIDER_QUOTA_RE, RATE_LIMITED_RE
 from city.dispatcher.quota import MAX_SLEEP, backoff, next_daily, parse_utc, wake_time
-from city.dispatcher.service import clean_report, remove_file_safely
+from city.dispatcher.helpers import clean_report, remove_file_safely
 from city.planner.__main__ import claude_command, has_conversation
 from city.version import city_version, version_text
 from city.workers.files import load_worker_text

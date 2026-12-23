@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from city.dispatcher import service
+from city.dispatcher import upkeep as service
 from city.web.needs import CREDENTIAL_CHECKS_KEY, needs_you
 
 PROJECT = {"id": 4, "name": "shop", "status": "active", "allow_pull_requests": True, "credential": "key1",
@@ -67,8 +67,8 @@ def test_stale_check_of_another_credential_is_ignored():
 
 
 class Svc:
-    maybe = service.Dispatcher.maybe_check_credentials
-    check_credential = service.Dispatcher.check_credential
+    maybe = service.Upkeep.maybe_check_credentials
+    check_credential = service.Upkeep.check_credential
     docker = object()
     projects_root = __import__("pathlib").Path("/nonexistent")
 

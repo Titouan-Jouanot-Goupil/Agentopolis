@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 
 from city.config import Settings
-from city.dispatcher.service import (Dispatcher, clean_report, job_branch, parse_task_output, read_file_safely,
+from city.dispatcher.helpers import (clean_report, job_branch, parse_task_output, read_file_safely,
                                      slugify, write_file_safely)
+from city.dispatcher.service import Dispatcher
 
 from .conftest import needs_pg, open_records
 from .test_adapter import FAKE_AIDER

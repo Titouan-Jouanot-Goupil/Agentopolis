@@ -46,89 +46,87 @@ async def credential_refusals(records, projects: list[dict] | None = None) -> di
     return out
 
 
-async def needs_you(records) -> list[dict]:
-    items: list[dict] = []
-    workers = await records.workers_list(include_removed=False)
-    ready = await records.job_list(status="ready", limit=1) or await records.job_list(status="retry", limit=1)
-    failed_jobs = await records.job_list(status="failed", limit=50)
-
+def signed_out_workers(workers: list[dict], failed_jobs: list[dict]) -> list[dict]:
+    """Only the adapters' own words, never a job's log (it can speak of logins for any reason), and
+    nothing older than the last login or test that worked."""
+    items = []
     for worker in workers:
-        # Only the adapters' own words, never a job's log (it can speak of logins for any reason), and
-        # nothing older than the last login or test that worked.
         since = max((worker[f"{k}_at"] for k in ("login", "test")
                      if worker.get(f"{k}_status") == "done" and worker.get(f"{k}_at")), default=None)
-        job_errors = [_text(e) for job in failed_jobs if job.get("worker_id") == worker.get("id")
-                      and not (since and job.get("finished_at") and job["finished_at"] < since)
-                      for e in (job.get("last_error"), (job.get("report") or {}).get("error"))]
+        said = [_text(e) for job in failed_jobs if job.get("worker_id") == worker.get("id")
+                and not (since and job.get("finished_at") and job["finished_at"] < since)
+                for e in (job.get("last_error"), (job.get("report") or {}).get("error"))]
         test = worker.get("test_result") if isinstance(worker.get("test_result"), dict) else {}
         test_error = worker.get("test_error") if worker.get("test_status") != "done" else None
-        if looks_signed_out(_text(worker.get("last_error")), _text(test_error), _text(test.get("error")), *job_errors):
+        if looks_signed_out(_text(worker.get("last_error")), _text(test_error), _text(test.get("error")), *said):
             items.append({
                 "key": f"worker-login:{worker['slug']}",
-                "text": tr("Log in to {name} again on the Workers page, then test its login.", name=worker['name']),
-            })
+                "text": tr("Log in to {name} again on the Workers page, then test its login.", name=worker['name'])})
+    return items
 
+
+def nobody_can_work(workers: list[dict]) -> list[dict]:
+    """Ready jobs wait and every worker that could take one sleeps or is in error."""
     enabled = [w for w in workers
                if (w.get("config") or {}).get("enabled", True)
                and w["status"] not in ("removed", "locked", "disabled")
                and w.get("adapter") != "drill"]
-    if ready and enabled and all(w["status"] in ("sleeping", "error") for w in enabled):
-        until = []
-        for worker in enabled:
-            if worker["status"] != "sleeping":
-                continue
-            value = worker.get("resets_at") or worker.get("available_at")
-            if value:
-                until.append(str(value))
-        has_errors = any(w["status"] == "error" for w in enabled)
-        if has_errors:
-            action = tr("Fix the worker errors")
-            when = tr("; sleeping workers wake by {until}", until=max(until)) if until else ""
-        else:
-            action = tr("Wait until {until}", until=max(until)) if until else tr("Wait for the sleeping workers to wake")
-            when = ""
-        items.append({
-            "key": "all-workers-unavailable",
-            "text": tr("{action}; ready jobs are waiting{when}.", action=action, when=when),
-        })
+    if not enabled or any(w["status"] not in ("sleeping", "error") for w in enabled):
+        return []
+    until = [str(at) for w in enabled if w["status"] == "sleeping"
+             and (at := w.get("resets_at") or w.get("available_at"))]
+    if any(w["status"] == "error" for w in enabled):
+        action = tr("Fix the worker errors")
+        when = tr("; sleeping workers wake by {until}", until=max(until)) if until else ""
+    else:
+        action = tr("Wait until {until}", until=max(until)) if until else tr("Wait for the sleeping workers to wake")
+        when = ""
+    return [{"key": "all-workers-unavailable",
+             "text": tr("{action}; ready jobs are waiting{when}.", action=action, when=when)}]
 
-    reviews = await records.reviews_recent(3) if hasattr(records, "reviews_recent") else []
-    if len(reviews) >= 3:
-        first_three = reviews[:3]
-        if all(r["status"] in ("failed", "limit") for r in first_three):
-            blob = " ".join(_text(r.get("error")) for r in first_three)
-            if any(r["status"] == "limit" for r in first_three) or LIMIT_RE.search(blob):
-                items.append({
-                    "key": "planner-reviews-failed",
-                    "text": tr("Sign in to Claude on the Planner page or wait for the Pro limit to reset."),
-                })
 
-    patch_runs = await records.patch_runs(2) if hasattr(records, "patch_runs") else []
-    if len(patch_runs) >= 2 and all(r["result"] == "failed" for r in patch_runs[:2]):
-        items.append({
-            "key": "patch-failed-twice",
-            "text": tr("Open the failed patch run on the Security page, fix it, and retry Patch now."),
-        })
+def failing_reviews(reviews: list[dict]) -> list[dict]:
+    last = reviews[:3]
+    if len(last) < 3 or any(r["status"] not in ("failed", "limit") for r in last):
+        return []
+    if not (any(r["status"] == "limit" for r in last) or LIMIT_RE.search(" ".join(_text(r.get("error")) for r in last))):
+        return []
+    return [{"key": "planner-reviews-failed",
+             "text": tr("Sign in to Claude on the Planner page or wait for the Pro limit to reset.")}]
 
-    disk_low = (await records.state_get("patch_disk_low")) if hasattr(records, "state_get") else None
+
+def failing_patches(runs: list[dict], disk_low) -> list[dict]:
+    items = []
+    if len(runs) >= 2 and all(r["result"] == "failed" for r in runs[:2]):
+        items.append({"key": "patch-failed-twice",
+                      "text": tr("Open the failed patch run on the Security page, fix it, and retry Patch now.")})
     if disk_low and isinstance(disk_low, dict):
-        free = disk_low.get("free_gb", "?")
-        min_gb = disk_low.get("min_gb", 10)
         items.append({
             "key": "patch-disk-low",
-            "text": (tr("The last patch run was refused: only {free} GB free on the disk (minimum {min_gb} GB). Free disk space (see Docker images and build cache) and retry Patch now on the Security page, or lower patch_min_free_gb in settings.", free=free, min_gb=min_gb)),
-        })
-
-    names = {}
-    if hasattr(records, "project_list"):
-        projects = await records.project_list(include_archived=False)
-        names = {p["id"]: p["name"] for p in projects}
-        for pid, last in (await credential_refusals(records, projects)).items():
-            items.append({
-                "key": f"git-credential:{names[pid]}",
-                "text": tr("The git credential of project {name} can no longer push; the remote said: {message}. {steps}",
-                           name=names[pid], message=_text(last.get("message")) or tr("(no message)"),
-                           steps=repair_steps(last.get("kind"))),
-            })
-
+            "text": tr("The last patch run was refused: only {free} GB free on the disk (minimum {min_gb} GB). Free disk space (see Docker images and build cache) and retry Patch now on the Security page, or lower patch_min_free_gb in settings.",
+                       free=disk_low.get("free_gb", "?"), min_gb=disk_low.get("min_gb", 10))})
     return items
+
+
+async def refused_credentials(records) -> list[dict]:
+    projects = await records.project_list(include_archived=False)
+    names = {p["id"]: p["name"] for p in projects}
+    return [{"key": f"git-credential:{names[pid]}",
+             "text": tr("The git credential of project {name} can no longer push; the remote said: {message}. {steps}",
+                        name=names[pid], message=_text(last.get("message")) or tr("(no message)"),
+                        steps=repair_steps(last.get("kind")))}
+            for pid, last in (await credential_refusals(records, projects)).items()]
+
+
+async def needs_you(records) -> list[dict]:
+    """What only an admin can put right, for the City and Security pages. Records may be a
+    test's partial stand-in: a question it cannot answer is skipped."""
+    async def ask(name: str, *args, default=None):
+        return await getattr(records, name)(*args) if hasattr(records, name) else default
+    workers = await records.workers_list(include_removed=False)
+    waiting = await records.job_list(status="ready", limit=1) or await records.job_list(status="retry", limit=1)
+    return [*signed_out_workers(workers, await records.job_list(status="failed", limit=50)),
+            *(nobody_can_work(workers) if waiting else []),
+            *failing_reviews(await ask("reviews_recent", 3, default=[])),
+            *failing_patches(await ask("patch_runs", 2, default=[]), await ask("state_get", "patch_disk_low")),
+            *(await refused_credentials(records) if hasattr(records, "project_list") else [])]

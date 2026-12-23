@@ -119,7 +119,7 @@ def test_for_admins_items_with_closed_github_refs_are_hidden():
 
 
 def test_publish_takes_the_newest_live_commit():
-    from city.dispatcher.service import publish_candidate
+    from city.dispatcher.planner_runs import publish_candidate
 
     live = {"commit": "b" * 40, "at": "2026-12-20T22:06:00+00:00", "run": 98}
     deploy = {"deployed": "a" * 40, "at": "2026-12-19T04:32:00+00:00", "result": "ok"}

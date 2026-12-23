@@ -175,6 +175,16 @@ class SecurityService:
         except Exception:                       # noqa: BLE001 - a push never fails an operation
             log.exception("phone push failed")
 
+    async def _pushes_sent(self) -> None:
+        """The website sends the notifications: up to 16 s for it to do so before it stops too."""
+        try:
+            for _ in range(8):
+                if not await self.records.push_queue_waiting():
+                    return
+                await asyncio.sleep(2)
+        except Exception:                       # noqa: BLE001 - never in the way of a stop
+            log.exception("could not wait for the notifications")
+
     async def full_stop(self, task: dict) -> None:
         """Stop every city container until the wake time; this service stops itself last.
         The host timer (ops/wake.py) starts the city again from the wake file."""
@@ -197,10 +207,7 @@ class SecurityService:
         await self.records.state_set(fullstop.STATE_KEY, {"wake_at": when.astimezone(UTC).isoformat(),
                                                           "stopped_at": stopped_at, "by": task.get("requested_by")})
         await self._push("City stopping", f"Full stop until {when.astimezone(UTC):%Y-%m-%d %H:%M} UTC.")
-        for _ in range(8):                      # the website sends it: give it the time before it stops too
-            if not await self.records.push_queue_waiting():
-                break
-            await asyncio.sleep(2)
+        await self._pushes_sent()
         await self.records.stask_finish(task["id"], True, None)
         log.warning("full stop until %s: stopping every container", when.isoformat())
         running = await self.docker.running()

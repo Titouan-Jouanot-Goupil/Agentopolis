@@ -59,4 +59,4 @@ def test_ideas_for_you_tab_and_tile():
     root = Path(__file__).resolve().parents[1]
     assert "/jobs?status=ideas" in (root / "city/web/templates/jobs.html").read_text()
     assert '("ideas", _("Ideas for you"))' in (root / "city/web/templates/partials/city_live.html").read_text()
-    assert "kind = 'idea' AND j.status = 'in_review'" in (root / "city/records.py").read_text()
+    assert "kind = 'idea' AND j.status = 'in_review'" in (root / "city/records/jobs.py").read_text()

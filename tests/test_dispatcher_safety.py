@@ -11,7 +11,8 @@ import pytest
 
 from city import audits
 from city.dispatcher.quota import CHECK_FIRST, SOURCES, wake_time
-from city.dispatcher.service import Dispatcher, fit_issues, ready_since
+from city.dispatcher.planner_runs import fit_issues, ready_since
+from city.dispatcher.service import Dispatcher
 
 from .conftest import needs_pg, open_records
 

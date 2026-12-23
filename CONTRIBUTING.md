@@ -24,7 +24,7 @@ The rules that must never break are in [CLAUDE.md](CLAUDE.md). This file says ho
 
 | Part | Code | Image | Runs |
 |---|---|---|---|
-| Website, planner API | `city/web/`, `city/records.py`, `city/auth/` | `city-app` | service `web` |
+| Website, planner API | `city/web/`, `city/records/`, `city/auth/` | `city-app` | service `web` |
 | Dispatcher | `city/dispatcher/` (`service.py` is the loop) | `city-app` | service `dispatcher`; the only holder of the Docker socket apart from the planner, security and tester |
 | Git work | `city/projects/gittask.py` | `city-app` | short-lived containers started by the dispatcher |
 | Workers | `city/adapters/` (standard library only) | `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-worker-copilot`, `city-worker-kiro`, `city-worker-grok`, `city-worker-claude` | one short-lived container per job; each image carries its own copy of the adapters |
@@ -113,7 +113,7 @@ What to rebuild:
 
 | You changed | Rebuild | Restarts |
 |---|---|---|
-| `city/web`, `city/dispatcher`, `city/records.py`, `city/migrations`, `city/projects`, `city/config.py` | `city-app` | web, dispatcher (git containers use it at once) |
+| `city/web`, `city/dispatcher`, `city/records/`, `city/migrations`, `city/projects`, `city/config.py` | `city-app` | web, dispatcher (git containers use it at once) |
 | `city/adapters` | `city-worker-codex`, `city-worker-aider`, `city-worker-antigravity`, `city-worker-copilot`, `city-worker-kiro`, `city-worker-grok`, `city-worker-claude` (and `city-app`, which holds the reference copy) | nothing: the next job uses the new image |
 | `city/planner`, `city/mcp`, `images/planner/*` | `city-planner` | the planner: its session ends. The planner deploys itself last, after telling the admin |
 | `images/preview` | `city-preview` | nothing |
@@ -190,6 +190,7 @@ Claude Code sessions in `/srv/city/app` load them, and the planner gets a copy a
 | A folder under `/srv/city` | `ops/make-secrets.sh`, the `/srv/city` folder table, the compose mounts |
 | A secret | `ops/make-secrets.sh`, the compose `secrets:`, the secrets row of the folder table |
 | A service, image or container kind | `compose.yaml` (with a comment), README-LARGE (layout and its section), the rebuild table above |
+| A long or branching function | `python3 ops/code_health.py`: `tests/test_code_health.py` refuses a more tangled city than [AUDIT.md](AUDIT.md) measured |
 | A planner tool | `city/mcp/server.py`, `images/planner/CLAUDE.md` (the tools list and when to use it), README-LARGE's planner section. `tests/test_docs.py` checks both lists |
 | A text on the website | Mark it with `{% trans %}...{% endtrans %}` or `_("...")` (template), `tr("...")` (Python) or `cityText("...")` (script) and add its French to `city/web/locales/fr.json` |
 | A page, button or API route | README-LARGE's section of that page |

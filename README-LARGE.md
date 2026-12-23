@@ -131,13 +131,17 @@ city/
   config.py             settings.toml + /run/secrets/*
   store.py              admin and session storage interface (PgStore in db.py, an in-memory one in tests)
   db.py                 async pool, numbered migrations (city/migrations/NNN_*.sql), PgStore
-  records.py            projects, jobs, workers, events, git tasks, worker tasks, the paid confirmation, spend; the SKIP LOCKED claim; NOTIFY
+  records/              every query, one file per subject: jobs.py (the SKIP LOCKED claim), workers.py, projects.py, city_state.py (small state,
+                        live map, previews, phones, events), planning.py (reviews, issues, chat), security.py, testing.py; base.py (pool, NOTIFY)
   notify_push.py        database-backed VAPID keys and best-effort Web Push delivery
   version.py            the city's version: package version and the image's commit
   issues.py             fetches the repo owner's issues and changed owner comments for issue runs (standard library)
+  audits.py, autofix.py, chat.py, chatguard.py, forecast.py, fullstop.py, news.py, schedule.py   one feature each, described in its docstring
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, needs.py (the shared Needs you items), admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), maplayout.py (the map designs that draw their own picture), help.py (the texts of the "?" help), i18n.py (languages), locales/ (one JSON file per language), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop), ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
+  dispatcher/           service.py (the loop, the claims, one job's run), planner_runs.py (reviews, audits, issue runs, the release), git_runs.py (git
+                        containers, previews, restarts), worker_care.py (test, login, waking up), upkeep.py (what goes, daily ideas, credential
+                        checks), watchers.py (settings, notes, live numbers), prereview.py, quota.py, cleanup.py, helpers.py, ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),
                         deps.py (dependency installs shared read-only, one per lockfile)
   workers/              files.py (worker TOML validation, cost classes, the Paid locks and safe writes),
@@ -145,12 +149,12 @@ city/
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers),
                         credentials.py (saved git credentials, the credential helper, pinned SSH host keys)
   adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login | version), common.py, handoff.py, aider.py, codex.py,
-                        drill.py (the tester's drill jobs: no model)
+                        antigravity.py, claude.py, copilot.py, grok.py, kiro.py, drill.py (the tester's drill jobs: no model)
   planner/              runs in the planner image, standard library only: __main__.py (start | session | health | idle | review),
                         review.py (automatic reviews), projects-notes.md
   mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
   security/             the security service: service.py (the loop, the nightly), scan.py, trivy.py, patch.py (patch runs), images.py (the image catalog),
-                        compose.py, smoke.py, backup.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
+                        compose.py, smoke.py, backup.py, diskclean.py, selfdeploy.py, selfupdate.py, summary.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
   tester/               the tester: service.py (the loop and the schedule), run.py (test runs, findings, reports), health.py, website.py,
                         scanners.py (testssl.sh, ZAP, Nuclei in short-lived containers), attack.py and attack.yaml (the throwaway copy),
                         probe.py (the attack scan's own tests), secrets_probe.py and secrets_probe.js (the path-only probe for Python and Node positions), secret_drill.py (worker, preview and planner review-run checks), drills.py (the crash drills), restore.py, review.py, incidents.py (incident reports), cli.py (`city-tester`)
@@ -174,6 +178,9 @@ ops/
   make-secrets.sh       as city: secrets, settings.toml, folders, example worker files, Docker socket group
   workers/*.toml        example worker files: local-model (enabled), codex-free (disabled until you log in)
   status.py             the status reporter
+  ship.py               tests, merges and deploys what is committed in /srv/city/app, one image after the other
+  code_health.py        the code in numbers (AUDIT.md): noodle index, silent failures, cost of change
+  wake.py               the host timer's half of a full stop
   secretscan.py         secret patterns shared by status.py and pre-push
   pre-push              git hook that refuses secrets and instance files
   systemd/              boot/shutdown report unit, heartbeat service and timer; user/: the path unit that answers the security service
