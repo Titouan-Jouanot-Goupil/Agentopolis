@@ -150,6 +150,28 @@ def test_release_versions_compare():
     assert releases.newer("2.1.400", "2.1.332") and not releases.newer("", "1.0")
 
 
+@needs_repo
+def test_every_pinned_version_is_compared_with_its_newest_release():
+    for file in [ROOT / "Dockerfile", *(ROOT / "images").rglob("Dockerfile")]:
+        _, _, pins = images.parse_dockerfile(file.read_text())
+        assert set(pins) <= set(releases.SOURCES), file
+
+
+def test_a_version_read_from_the_provider_s_own_file():
+    import httpx
+
+    answers = {"/m.json": httpx.Response(200, json={"version": "3.14.0"}, headers={"last-modified": "Tue, 22 Dec 2026 23:42:41 GMT"}),
+               "/latest": httpx.Response(200, text="2.0.25\n"), "/page": httpx.Response(200, text="<html>")}
+
+    async def go(path):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: answers[r.url.path])) as c:
+            return await releases.latest(c, "file", "https://x.test" + path, "")
+    assert asyncio.run(go("/m.json")) == ("3.14.0", datetime(2026, 12, 22, 23, 42, 41, tzinfo=UTC))
+    assert asyncio.run(go("/latest")) == ("2.0.25", None)
+    with pytest.raises(ValueError):
+        asyncio.run(go("/page"))
+
+
 def test_release_check_reports_the_cooldown(monkeypatch):
     out = {}
 
@@ -322,6 +344,13 @@ class FakeRecords:
         self.pauses = []
         self.open_vulns = open_vulns or {}
         self.updates = []
+        self.state = {}
+
+    async def state_get(self, key):
+        return self.state.get(key)
+
+    async def state_set(self, key, value):
+        self.state[key] = value
 
     async def patch_start(self, trigger):
         rid = len(self.runs) + 1
@@ -541,6 +570,25 @@ def test_an_outdated_base_is_rebuilt_tested_and_rolled_out(fake_run):
     # the helper comes last: after the cleanup, and the run is recorded as finished first
     assert state["containers_then"] < len(docker.checks)
     assert run["result"] == "ok" and run["finished"]
+
+
+def test_a_newer_base_of_an_earlier_stage_rebuilds_too(fake_run):
+    """Node.js is copied from its own image into the workers': the final image has none of its layers."""
+    docker, *_ = fake_run
+    docker.add("node:24-trixie-slim", ["node1"])
+    records = FakeRecords()
+    assert run_patch(docker, records)[0] == "nothing"                 # the first look is only the reference
+    seen = records.state["stage_bases"]["city-worker-codex"]
+    assert set(seen) == {"node:24-trixie-slim"}
+    assert run_patch(docker, records)[0] == "nothing"
+    docker.add("node:24-trixie-slim", ["node2"])
+    result, run, _ = run_patch(docker, records)
+    assert result == "ok", run["log"]
+    assert [i["image"] for i in run["images"]] == ["city-worker-aider", "city-worker-codex"]
+    assert all(i["reasons"] == ["newer base image node:24-trixie-slim"] for i in run["images"])
+    assert records.state["stage_bases"]["city-worker-codex"] != seen
+    again = run_patch(docker, records)[1]                             # and only once (the fake build's own base moved)
+    assert not any("node:" in r for i in again["images"] for r in i["reasons"])
 
 
 def test_a_broken_web_image_is_caught_before_the_live_site(fake_run):

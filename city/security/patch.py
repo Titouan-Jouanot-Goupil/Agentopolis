@@ -50,6 +50,7 @@ PREVIOUS_MAX_AGE_DAYS = 0       # :previous worker images with a newer :latest a
 DISK_LOW_KEY = "patch_disk_low"  # state key set when a run was refused for low disk space
 
 
+STAGE_BASES_KEY = "stage_bases"  # city_state: {image: {base of an earlier stage: the build it was made with}}
 LIVE_KEY = "live_commit"         # the commit of the last patch run that rolled out city-app
 
 class PatchError(Exception):
@@ -103,6 +104,7 @@ class PatchRun:
         for line in initial_log or []:
             self.log(line)
         self.items: list[dict] = []
+        self.stage_bases: dict[str, dict[str, str]] = {}      # image -> {earlier stage's base: its build}
         self.run_id: int | None = None
         self._flushed = 0.0
         self._flush_lock = asyncio.Lock()
@@ -145,6 +147,13 @@ class PatchRun:
             pass
         self._flush_task = None
 
+    async def _note(self, write) -> None:
+        """A note for later runs: its failure is said, and never fails this one."""
+        try:
+            await write
+        except Exception as exc:                 # noqa: BLE001
+            self.log(f"a note for the next runs could not be saved: {exc}")
+
     async def incident(self, message: str, rollback: str | None = None) -> None:
         report.request("incident", message, rollback)
         from city.notify_push import push_all
@@ -183,11 +192,10 @@ class PatchRun:
                     await self.flush(result)
         if result == "ok" and getattr(self, "sha", None) and any(
                 i.get("image") == "city-app" and i.get("result") == "rolled_out" for i in self.items):
-            try:                                 # what self-publish offers once it has run without problems
-                await self.records.state_set(LIVE_KEY, {"commit": self.sha, "at": datetime.now(UTC).isoformat(),
-                                                        "run": self.run_id})
-            except Exception:                    # noqa: BLE001 - never fails the run
-                pass
+            # what self-publish offers once it has run without problems
+            await self._note(self.records.state_set(LIVE_KEY, {
+                "commit": self.sha, "at": datetime.now(UTC).isoformat(), "run": self.run_id}))
+        await self._note(self.remember_stage_bases())
         if self._self_update:
             # last of all: the helper stops this container a few seconds later
             await self.self_update(*self._self_update, result)
@@ -411,6 +419,7 @@ class PatchRun:
                     reasons.append(f"newer base image {img.base}")
             except Exception as exc:  # noqa: BLE001 - offline registry: assess the rest
                 self.log(f"{img.name}: could not check the base {img.base}: {exc}")
+        reasons += await self.newer_stage_bases(img)
         open_rows = await self.records.vulns_open(img.component)
         fixable = trivy.fixable(open_rows)
         if fixable:
@@ -419,6 +428,33 @@ class PatchRun:
         if reasons:
             self.log(f"{img.name}: rebuild ({', '.join(reasons)})")
         return reasons, critical
+
+    async def newer_stage_bases(self, img: cat.CityImage) -> list[str]:
+        """The images only an earlier stage starts from (Node.js, copied into the worker images): the
+        final image does not hold their layers, so the city remembers which build of each it used."""
+        others = [b for b in img.bases if b != img.base]
+        if not others:
+            return []
+        used = (await self.records.state_get(STAGE_BASES_KEY) or {}).get(img.name) or {}
+        now = {}
+        for base in others:
+            try:
+                await self.docker.pull(base)
+                now[base] = str((await self.docker.image_inspect(base) or {}).get("Id") or "")
+            except Exception as exc:  # noqa: BLE001 - offline registry: assess the rest
+                self.log(f"{img.name}: could not check the base {base}: {exc}")
+        self.stage_bases[img.name] = {**used, **now}
+        # Never seen before: what is there now is the reference, without a rebuild.
+        return [f"newer base image {base}" for base, build in now.items() if used.get(base) not in (None, build)]
+
+    async def remember_stage_bases(self) -> None:
+        """After the run: an image that was to be rebuilt and was not keeps its old reference."""
+        kept_old = {i["image"] for i in self.items if i.get("result") not in ("rolled_out", "ready_self",
+                                                                              "self_update_started")}
+        known = await self.records.state_get(STAGE_BASES_KEY) or {}
+        fresh = {name: bases for name, bases in self.stage_bases.items() if name not in kept_old or name not in known}
+        if fresh:
+            await self.records.state_set(STAGE_BASES_KEY, {**{k: v for k, v in known.items() if k != "at"}, **fresh})
 
     # ---------- 2-4. build, scan and test a candidate ----------
 

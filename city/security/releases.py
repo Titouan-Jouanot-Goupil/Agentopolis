@@ -10,7 +10,9 @@ within days, as happened to Trivy in March 2026.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -31,6 +33,11 @@ SOURCES = {
     "BUILDX_VERSION": ("Docker Buildx", "github", "docker/buildx", "v"),
     "DOCKER_VERSION": ("Docker CLI", "daemon", "", ""),
     "ZAP_VERSION": ("ZAP", "github", "zaproxy/zaproxy", "v"),
+    # The provider's own files: the text says the version, the file's date says when it came out. Kiro's is the
+    # manifest its installer reads; Grok's sits next to the builds images/worker-grok/fetch_grok.py downloads.
+    "KIRO_VERSION": ("Kiro CLI", "file", "https://prod.download.cli.kiro.dev/stable/latest/manifest.json", ""),
+    "GROK_VERSION": ("Grok CLI", "file", "https://x.ai/cli/unified/latest", ""),
+    "PLAYWRIGHT_VERSION": ("Playwright", "pypi", "playwright", ""),
     "NUCLEI_VERSION": ("Nuclei", "github", "projectdiscovery/nuclei", "v"),
 }
 
@@ -65,6 +72,14 @@ async def latest(client: httpx.AsyncClient, source: str, where: str, prefix: str
         data = r.json()
         version = str(data.get("dist-tags", {}).get("latest") or "")
         return version, _when((data.get("time") or {}).get(version))
+    if source == "file":
+        r = await client.get(where)
+        r.raise_for_status()
+        version = str(r.json().get("version") if where.endswith(".json") else r.text).strip()
+        if not re.fullmatch(r"\d+(\.\d+)+", version):
+            raise ValueError(f"no version in {where}")
+        modified = r.headers.get("last-modified")
+        return version, parsedate_to_datetime(modified).astimezone(UTC) if modified else None
     if source == "daemon":                 # the CLI should match the daemon it drives
         return daemon_version, None
     raise ValueError(source)
