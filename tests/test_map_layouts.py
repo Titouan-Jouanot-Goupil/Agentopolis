@@ -1,4 +1,4 @@
-"""The City map's designs with their own markup: Orbit, Isometric and Metro."""
+"""The City map's designs with their own markup: Orbit, Isometric, Metro and Deep sea."""
 
 import math
 import re
@@ -114,7 +114,7 @@ def test_the_isometric_lots(n):
         assert re.search(rf"\.{name}\b", css), name
 
 
-@pytest.mark.parametrize("layout", ["orbit", "isometric", "metro"])
+@pytest.mark.parametrize("layout", ["orbit", "isometric", "metro", "deepsea"])
 def test_everything_is_a_labelled_link_and_said_in_words(layout):
     m = scene()
     page = render(layout, m)
@@ -176,3 +176,63 @@ def test_metro_accepted_station_shows_recent_jobs_never_as_stuck():
     view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, WORKERS, {}, nowdt=NOW)
     line = maplayout.scene(view, projects(1), {}, jobs, NOW)["metro"]["lines"][0]
     assert line["stations"][3]["count"] == 1 and line["stations"][3]["stuck"] == 0 and line["stuck"] == 0
+
+
+@pytest.mark.parametrize("days,level", [(0, "today"), (0.99, "today"), (1, "days"), (6.9, "days"), (7, "week"),
+                                        (13.9, "week"), (14, "more"), (400, "more")])
+def test_deepsea_levels(days, level):
+    assert maplayout.sea_level(days) == level
+
+
+def test_deepsea_depth_grows_with_waiting_and_matches_the_marks():
+    ys = [maplayout.sea_depth(d / 4) for d in range(0, 160)]
+    assert ys == sorted(ys) and ys[0] == maplayout.SURFACE and ys[-1] == maplayout.DEEPEST_Y
+    for (days, _key, _label), y in zip(maplayout.LEVELS, maplayout.LEVEL_Y, strict=True):
+        assert maplayout.sea_depth(days) == y
+
+
+def test_deepsea_jobs_subs_and_signs():
+    m = scene()
+    sea = m["sea"]
+    jobs = {j["id"]: j for r in sea["reefs"] for j in r["all"]}
+    assert jobs[7]["level"] == "today" and jobs[8]["level"] == "days" and jobs[8]["age"] == "2d"
+    assert jobs[8]["y"] > jobs[9]["y"] - 0.1 and 11 not in jobs            # older is deeper; waiting_input has no place
+    sub = next(s for s in sea["subs"] if s["slug"] == "busy")
+    assert sub["job"] == 7 and not sub["floor"] and abs(sub["y"] - jobs[7]["y"]) < 0.1 and sub["x"] > jobs[7]["x"]
+    floor = {s["slug"]: s for s in sea["subs"] if s["floor"]}
+    assert set(floor) == {"asleep", "checking", "idle", "broken", "off"}
+    assert floor["asleep"]["wake"] == {"time": "06:00", "date": "12-23"}
+    assert floor["checking"]["wake"] == {"time": "~14:00", "date": ""}
+    page = render("deepsea", m)
+    assert "sea-lamp is-on" in page and page.count("sea-lamp is-on") == 1 and "sea-warn" in page
+    assert "2 d" in page and "A few days" in page and "Today" in page and "A week" in page and "More" in page
+
+
+@pytest.mark.parametrize("n", [0, 1, 4, 12, 30])
+def test_deepsea_nothing_overlaps_and_stays_inside(n):
+    sea = scene(n)["sea"]
+    assert len(sea["reefs"]) == min(n, maplayout.MAX_REEFS)
+    for r in sea["reefs"]:
+        pts = [(j["x"], j["y"]) for j in r["jobs"]]
+        for i, a in enumerate(pts):
+            assert all(abs(a[0] - b[0]) >= maplayout.JOB_W or abs(a[1] - b[1]) >= maplayout.JOB_H for b in pts[:i])
+            assert r["left"] <= a[0] - maplayout.JOB_W / 2 and a[0] + maplayout.JOB_W / 2 <= r["left"] + r["width"] + 0.1
+            assert maplayout.SURFACE - 6 <= a[1] <= maplayout.DEEPEST_Y
+    for s in sea["subs"]:
+        assert 0 <= s["x"] <= sea["w"] and 0 <= s["y"] <= sea["h"]
+
+
+def test_deepsea_many_jobs_in_one_reef_are_a_number_but_all_stay_in_the_list():
+    many = [{"id": i, "title": f"J{i}", "status": "ready", "project_id": 100, "updated_at": NOW - timedelta(days=i)}
+            for i in range(1, 31)]
+    view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, WORKERS, {}, nowdt=NOW)
+    reef = maplayout.scene(view, projects(1), {}, many, NOW)["sea"]["reefs"][0]
+    assert len(reef["jobs"]) == maplayout.MAX_PER_REEF and reef["more"] == 30 - maplayout.MAX_PER_REEF and len(reef["all"]) == 30
+    assert render("deepsea", maplayout.scene(view, projects(1), {}, many, NOW)).count("#30 J30") >= 1
+
+
+def test_deepsea_motion_stops_dark_mode_and_a_phone():
+    css = (DESIGNS_DIR / "deepsea/design.css").read_text()
+    assert "html.animations-off" in css and "prefers-reduced-motion" in css and "prefers-color-scheme: dark" in css
+    assert maplayout.SEA_W <= 440 and "max-width: 44rem" in css and "width: 100%" in css
+    assert "deepsea-rise" in css and "deepsea-sway" in css

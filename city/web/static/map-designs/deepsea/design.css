@@ -1,0 +1,66 @@
+/* Deep sea: the city under water, depth is waiting time. Positions come from the server as SVG (city/web/maplayout.py). */
+.city-scene[data-design="deepsea"] { --map-ink: #06202e; --map-line: #3f86a8; --map-link: #04466b; --sea-ink: #06202e; --sea-halo: #e9f7ff; --sea-sky: #dff3ff; --sea-water: #a9dcef; --sea-deep: #6fb3d1; --sea-floor: #d8c58f; --sea-coral: #e0587a; --sea-hull: #ffd24a; --sea-hull-line: #06202e; border-color: #3f86a8; background: #dff3ff; image-rendering: auto; }
+@media (prefers-color-scheme: dark) {
+  .city-scene[data-design="deepsea"] { --map-ink: #eaf6ff; --map-line: #2d5f80; --map-link: #a9d8ff; --sea-ink: #eaf6ff; --sea-halo: #04121f; --sea-sky: #0a1a2e; --sea-water: #0f3a57; --sea-deep: #071d30; --sea-floor: #3d3524; --sea-coral: #ff7f9f; --sea-hull: #ffd24a; --sea-hull-line: #eaf6ff; border-color: #2d5f80; background: #0a1a2e; }
+}
+.city-scene[data-design="deepsea"] .project-district, .city-scene[data-design="deepsea"] .city-centre { display: none; }
+.city-scene[data-design="deepsea"] .map-layout-deepsea { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+.city-scene[data-design="deepsea"] .deepsea-svg { display: block; width: 100%; max-width: 44rem; height: auto; margin: 0 auto; }
+.city-scene[data-design="deepsea"] .deepsea-svg text { fill: var(--sea-ink); stroke: var(--sea-halo); stroke-width: 2.500px; paint-order: stroke; font: 700 9px system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
+.city-scene[data-design="deepsea"] .deepsea-svg a:focus-visible { outline: 3px solid #ff9d00; outline-offset: 2px; }
+.city-scene[data-design="deepsea"] .sea-sky { fill: var(--sea-sky); }
+.city-scene[data-design="deepsea"] .sea-water { fill: var(--sea-water); }
+.city-scene[data-design="deepsea"] .sea-deep { fill: var(--sea-deep); }
+.city-scene[data-design="deepsea"] .sea-floor { fill: var(--sea-floor); }
+.city-scene[data-design="deepsea"] .sea-mark { stroke: var(--sea-ink); stroke-width: 1; stroke-dasharray: 4 3; opacity: .55; }
+.city-scene[data-design="deepsea"] .sea-wave { fill: none; stroke: var(--sea-ink); stroke-width: 1.500; }
+.city-scene[data-design="deepsea"] .sea-level { text-anchor: start; font-size: 9.500px; }
+.city-scene[data-design="deepsea"] .sea-tower { fill: #f3f3f3; stroke: #06202e; stroke-width: 1.500; }
+.city-scene[data-design="deepsea"] .sea-roof { fill: #c0392b; stroke: #06202e; stroke-width: 1.500; }
+.city-scene[data-design="deepsea"] .sea-lantern { fill: #ffd24a; stroke: #06202e; stroke-width: 1.500; }
+.city-scene[data-design="deepsea"] .sea-beam { fill: #ffd24a; opacity: .45; }
+.city-scene[data-design="deepsea"] .sea-lighthouse.green .sea-lantern { fill: #5ee08a; }
+.city-scene[data-design="deepsea"] .sea-lighthouse.amber .sea-lantern { fill: #ffb020; }
+.city-scene[data-design="deepsea"] .sea-lighthouse.red .sea-lantern { fill: #ff5d5d; }
+.city-scene[data-design="deepsea"] .sea-lighthouse.grey .sea-lantern { fill: #b8c0c8; }
+.city-scene[data-design="deepsea"] .sea-lighthouse.active-run .sea-beam { opacity: .8; }
+.city-scene[data-design="deepsea"] .sea-star { stroke: none; fill: #06202e; font-size: 11px; }
+.city-scene[data-design="deepsea"] .sea-coral { fill: var(--sea-coral); stroke: var(--sea-ink); stroke-width: 1.200; }
+.city-scene[data-design="deepsea"] .sea-hit { fill: transparent; }
+.city-scene[data-design="deepsea"] .sea-reef text { font-size: 12px; }
+.city-scene[data-design="deepsea"] .sea-more { font-size: 9px; }
+.city-scene[data-design="deepsea"] .sea-job rect { stroke: #06202e; stroke-width: 1.200; fill: #ffffff; }
+.city-scene[data-design="deepsea"] .sea-job text { fill: #101010; stroke: none; font-size: 7px; }
+.city-scene[data-design="deepsea"] .sea-job.lv-days rect { fill: #ffe8a3; }
+.city-scene[data-design="deepsea"] .sea-job.lv-week rect { fill: #ffb36b; }
+.city-scene[data-design="deepsea"] .sea-job.lv-more rect { fill: #ff8a8a; stroke-width: 2; }
+.city-scene[data-design="deepsea"] .sea-job.is-running rect { stroke-dasharray: 2 1.500; }
+.city-scene[data-design="deepsea"] .sea-hull { fill: var(--sea-hull); stroke: var(--sea-hull-line); stroke-width: 1.500; }
+.city-scene[data-design="deepsea"] .sea-fin { fill: var(--sea-hull); stroke: var(--sea-hull-line); stroke-width: 1.200; }
+.city-scene[data-design="deepsea"] .sea-lamp { fill: #6b6b6b; stroke: #06202e; stroke-width: 1; }
+.city-scene[data-design="deepsea"] .sea-lamp.is-on { fill: #fffbd0; }
+.city-scene[data-design="deepsea"] .sea-lamp-beam { fill: #fff6a8; opacity: .6; }
+.city-scene[data-design="deepsea"] .sea-code { fill: #06202e; stroke: none; font-size: 8px; }
+.city-scene[data-design="deepsea"] .sea-sign { font-size: 11px; }
+.city-scene[data-design="deepsea"] .sea-warn { fill: #ff4d4d; stroke: #06202e; stroke-width: 1.200; }
+.city-scene[data-design="deepsea"] .sea-warn + .sea-sign { fill: #ffffff; stroke: none; font-size: 9px; }
+.city-scene[data-design="deepsea"] .sea-sub.is-resting .sea-hull { opacity: .85; }
+.city-scene[data-design="deepsea"] .sea-sub.ship-sleeping .sea-hull { stroke-dasharray: 3 2; }
+.city-scene[data-design="deepsea"] .sea-sub.ship-error .sea-hull { stroke: #ff4d4d; stroke-width: 2.500; }
+.city-scene[data-design="deepsea"] .sea-wake { font-size: 8px; }
+.city-scene[data-design="deepsea"] .sea-bubble { fill: none; stroke: var(--sea-ink); stroke-width: 1; opacity: .6; animation: deepsea-rise 4s linear infinite; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="deepsea"] .sea-b1 { animation-duration: 5s; }
+.city-scene[data-design="deepsea"] .sea-b2 { animation-duration: 6s; }
+.city-scene[data-design="deepsea"] .sea-sway { transform-origin: 50% 100%; transform-box: fill-box; animation: deepsea-sway 3.500s ease-in-out infinite alternate; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="deepsea"] .sea-key { margin: 0 0 .5rem; color: var(--map-ink); font-size: .85rem; }
+.city-scene[data-design="deepsea"] .sea-list { list-style: none; margin: 0 0 .75rem; padding: 0; font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="deepsea"] .sea-list li { padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="deepsea"] .sea-list a, .city-scene[data-design="deepsea"] .map-legend a { color: var(--map-link); display: inline-block; padding: .15rem 0; }
+.city-scene[data-design="deepsea"] .map-legend { font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="deepsea"] .map-legend ul { list-style: none; margin: .5rem 0 0; padding: 0; }
+.city-scene[data-design="deepsea"] .map-legend li, .city-scene[data-design="deepsea"] .map-legend-planner { margin: 0; padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="deepsea"] .map-legend b, .city-scene[data-design="deepsea"] .sea-list b { display: inline-block; min-width: 1.5rem; padding: 0 .25rem; border: 1px solid var(--map-ink); border-radius: 3px; text-align: center; }
+@keyframes deepsea-rise { from { transform: translateY(0); opacity: .6; } to { transform: translateY(-90px); opacity: 0; } }
+@keyframes deepsea-sway { from { transform: skewX(-3deg); } to { transform: skewX(3deg); } }
+@media (prefers-reduced-motion: reduce) { .city-scene[data-design="deepsea"] .sea-bubble, .city-scene[data-design="deepsea"] .sea-sway { animation: none; } }
+html.animations-off .city-scene[data-design="deepsea"] .sea-bubble, html.animations-off .city-scene[data-design="deepsea"] .sea-sway { animation: none; }

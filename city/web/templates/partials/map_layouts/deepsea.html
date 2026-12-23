@@ -1,0 +1,68 @@
+{% set d = m.sea %}
+<svg class="deepsea-svg" viewBox="0 0 {{ d.w }} {{ d.h }}" role="group" aria-label="{{ _("Open jobs under water: the longer a job has waited, the deeper it lies") }}">
+  <rect class="sea-sky" x="0" y="0" width="{{ d.w }}" height="{{ d.surface }}"/>
+  <rect class="sea-water" x="0" y="{{ d.surface }}" width="{{ d.w }}" height="{{ d.floor - d.surface }}"/>
+  <rect class="sea-deep" x="0" y="{{ d.levels[2].y }}" width="{{ d.w }}" height="{{ d.floor - d.levels[2].y }}"/>
+  <rect class="sea-floor" x="0" y="{{ d.floor }}" width="{{ d.w }}" height="{{ d.h - d.floor }}"/>
+  {% for lv in d.levels %}
+  <line class="sea-mark" x1="{{ d.left - 6 }}" x2="{{ d.w }}" y1="{{ lv.y }}" y2="{{ lv.y }}"/>
+  <text class="sea-level" x="4" y="{{ lv.y + 12 }}">{{ _(lv.label) }}</text>
+  {% endfor %}
+  <path class="sea-wave" d="M0 {{ d.surface }}q27.500 -5 55 0t55 0t55 0t55 0t55 0t55 0t55 0t55 0"/>
+  <a href="{{ base_path }}/planner" class="sea-lighthouse {{ m.planner.color if m.planner else "grey" }}{% if m.planner and m.planner.transmitting %} active-run{% endif %}" aria-label="{{ _("Planner") }}: {{ _(m.planner.word if m.planner else "unknown") }}">
+    <title>{{ _("Planner") }}: {{ _(m.planner.word if m.planner else "unknown") }}</title>
+    <path class="sea-tower" d="M246 {{ d.surface }}l4 -38h14l4 38z"/>
+    <rect class="sea-lantern" x="250" y="12" width="14" height="14"/>
+    <path class="sea-roof" d="M248 12l9 -9l9 9z"/>
+    <path class="sea-beam" d="M250 19l-40 -9v18zM264 19l40 -9v18z"/>
+    <text class="sea-star" x="257" y="23.500">★</text>
+  </a>
+  {% for r in d.reefs %}
+  <g class="sea-reef-shape sea-sway">
+    <path class="sea-coral" d="M{{ r.left + 3 }} {{ d.floor }}q{{ r.width / 4 }} -26 {{ r.width / 4 }} -6q{{ r.width / 4 }} -22 {{ r.width / 4 }} 0q{{ r.width / 4 }} -20 {{ r.width / 4 - 6 }} 6z"/>
+  </g>
+  {% endfor %}
+  {% for r in d.reefs %}
+  {% for j in r.jobs %}
+  {% set label = "#" ~ j.id ~ " " ~ j.title ~ ": " ~ _(j.status) ~ ", " ~ _("waiting {time}", time=j.age_words) ~ ", " ~ _(d.levels | selectattr("key", "equalto", j.level) | map(attribute="label") | first) %}
+  <a href="{{ base_path }}/jobs/{{ j.id }}" class="sea-job lv-{{ j.level }}{% if j.running %} is-running{% endif %}" aria-label="{{ label }}">
+    <title>{{ label }}</title>
+    <rect x="{{ j.x - d.job_w / 2 }}" y="{{ j.y - d.job_h / 2 }}" width="{{ d.job_w }}" height="{{ d.job_h }}" rx="3"/>
+    <text x="{{ j.x }}" y="{{ j.y + 2.500 }}">{{ j.age }}</text>
+  </a>
+  {% endfor %}
+  {% if r.more %}<text class="sea-more" x="{{ r.x }}" y="{{ d.floor - 8 }}">+{{ r.more }}</text>{% endif %}
+  <a href="{{ base_path }}/projects/{{ r.id }}" class="sea-reef" aria-label="{{ r.name }}: {{ _("waiting jobs: {n}", n=r.waiting) }}">
+    <title>{{ r.name }}: {{ _("waiting jobs: {n}", n=r.waiting) }}</title>
+    <rect class="sea-hit" x="{{ r.left }}" y="{{ d.floor - 2 }}" width="{{ r.width }}" height="28"/>
+    <text x="{{ r.x }}" y="{{ d.floor + 17 }}">{{ r.code }}</text>
+  </a>
+  {% endfor %}
+  {% for s in d.subs %}
+  {% set label = s.name ~ ": " ~ _(s.word) ~ ((", " ~ _("job {n}", n=s.job)) if s.job else "") %}
+  <a href="{{ base_path }}/workers/{{ s.slug }}" class="sea-sub ship-{{ s.status }}{% if s.working %} is-working{% endif %}{% if s.floor %} is-resting{% endif %}" aria-label="{{ label }}">
+    <title>{{ label }}</title>
+    <g transform="translate({{ s.x }} {{ s.y }})">
+      {% if s.working %}<path class="sea-lamp-beam" d="M-10 -1l-32 -9v18z"/>{% endif %}
+      <ellipse class="sea-hull" rx="12" ry="7"/>
+      <rect class="sea-fin" x="-3" y="-12" width="7" height="6" rx="2"/>
+      <circle class="sea-lamp{% if s.working %} is-on{% endif %}" cx="-10" cy="-1" r="2.500"/>
+      <text class="sea-code" y="3">{{ s.code }}</text>
+      {% if s.status == "error" %}<path class="sea-warn" d="M13 -4l6 -11l6 11z"/><text class="sea-sign" x="19" y="-5.500">!</text>
+      {% else %}<text class="sea-sign" x="17" y="-6">{{ s.sign }}</text>{% endif %}
+      {% if s.floor and s.wake %}<text class="sea-wake" y="21">{{ s.wake.time }}</text>{% if s.wake.date %}<text class="sea-wake" y="30">{{ s.wake.date }}</text>{% endif %}{% endif %}
+    </g>
+  </a>
+  {% endfor %}
+  {% for r in d.reefs[:6] %}<circle class="sea-bubble sea-b{{ loop.index0 % 3 }}" cx="{{ r.x + 4 }}" cy="{{ d.floor - 14 }}" r="2"/>{% endfor %}
+</svg>
+<div>
+  <p class="sea-key">{{ _("A job floats at the surface and sinks a little each day it waits. Four levels: today, a few days (1 to 6), a week (7 to 13), more (14 days or longer); the time is written on each job. A submarine with its lamp on stands beside the job it runs. A resting worker lies on the sea floor, a sleeping one with the time it wakes (~ marks only a next check); ! is an error.") }}</p>
+  <ul class="sea-list" aria-label="{{ _("Open jobs") }}">
+    {% for r in d.reefs %}<li><b>{{ r.code }}</b> <a href="{{ base_path }}/projects/{{ r.id }}" aria-label="{{ r.name }}: {{ _("waiting jobs: {n}", n=r.waiting) }}">{{ r.name }}</a>:
+      {% for j in r.all %}{% if loop.first %}{% endif %}<a href="{{ base_path }}/jobs/{{ j.id }}" aria-label="#{{ j.id }} {{ j.title }}: {{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}">#{{ j.id }} {{ j.title }}</a> <span>({{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}, {{ _(d.levels | selectattr("key", "equalto", j.level) | map(attribute="label") | first) }})</span>{% if not loop.last %}, {% endif %}{% else %}<span>{{ _("no open job") }}</span>{% endfor %}
+    </li>{% endfor %}
+    {% if not d.reefs %}<li>{{ _("No projects yet") }}</li>{% endif %}
+  </ul>
+  {% include "partials/map_layouts/legend.html" %}
+</div>
