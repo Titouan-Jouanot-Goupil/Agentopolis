@@ -166,4 +166,7 @@ def main(argv: list[str]) -> int:
     if not password:
         print("PROBE_PASSWORD is not set", file=sys.stderr)
         return 2
-    return Probe(url, name, password).run()
+    probe = Probe(url, name, password)
+    if os.environ.get("PROBE_ONLY") == "login":      # the restore test: can a restored admin sign in?
+        return 0 if probe.login_works() else 1
+    return probe.run()
