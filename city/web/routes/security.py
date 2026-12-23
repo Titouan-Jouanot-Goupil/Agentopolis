@@ -25,7 +25,7 @@ from city.tester import service as tester_service
 from city.tester.layout import SHOTS
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
-from city.notify_push import push_all, vapid_keys
+from city.notify_push import send_all, vapid_keys
 from city.web.needs import needs_you
 from city.web.i18n import tr
 
@@ -219,7 +219,7 @@ async def clear_settings_changes(request: Request):
 async def push_test(request: Request):
     session = await admin(request)
     await checked_form(request, session)
-    res = await push_all(request.app.state.records, "Agentopolis test", "Phone notifications are working",
+    res = await send_all(request.app.state.records, "Agentopolis test", "Phone notifications are working",
                          "/city/security")
     res = res if isinstance(res, dict) else {"phones": 0, "sent": 0, "failed": 0, "error": None}
     if not res["phones"]:

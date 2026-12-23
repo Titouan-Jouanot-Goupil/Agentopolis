@@ -404,6 +404,8 @@ def render_worker_file(v: dict) -> str:
         f"max_running  = {int(v.get('max_running', 1))}",
         f"enabled      = {'true' if v.get('enabled') else 'false'}",
     ]
+    if v.get("only_during"):
+        lines.append(f"only_during  = {toml_str(v['only_during'])}                  # it works only on audit days")
     if v.get("network"):
         lines.append(f"network      = {toml_str(v['network'])}")
     lines += ["", "[cost]", f"class = {toml_str(v.get('cost_class', ''))}                     # free | included | paid"]
@@ -417,7 +419,7 @@ def render_worker_file(v: dict) -> str:
     if any(model.values()):
         lines += ["", "[model]"]
         lines += [f"{k:<11} = {toml_str(val)}" for k, val in model.items() if val]
-    lines += ["", "[limits]", 'reset       = "backoff"', f"job_minutes = {int(v.get('job_minutes', 60))}"]
+    lines += ["", "[limits]", f"reset       = {toml_str(v.get('reset') or 'backoff')}", f"job_minutes = {int(v.get('job_minutes', 60))}"]
     if v.get("adapter") == "codex":
         lines += ["", "[codex]", f"sandbox = {toml_str(v.get('codex_sandbox') or 'container')}"
                   "   # container: the job container is the sandbox | codex: Codex's own sandbox"]

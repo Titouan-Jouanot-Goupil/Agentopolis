@@ -101,7 +101,7 @@ def parse_result(lines: list[str]) -> dict:
     starts = [i for i, ln in enumerate(lines) if ln.startswith("{")]
     for i in reversed(starts):
         try:
-            data = json.loads("\n".join(lines[i:]))
+            data, _ = json.JSONDecoder().raw_decode("\n".join(lines[i:]))     # a warning may follow it
         except ValueError:
             continue
         if isinstance(data, dict) and "result" in data:

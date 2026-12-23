@@ -1077,6 +1077,18 @@ class Records:
             " admin_id = EXCLUDED.admin_id", (endpoint, p256dh, auth, admin_id),
         )
 
+    async def push_queue_add(self, title: str, body: str, url: str) -> None:
+        await self._exec("INSERT INTO push_queue (title, body, url) VALUES (%s, %s, %s)", (title, body, url))
+
+    async def push_queue_waiting(self) -> int:
+        row = await self._one("SELECT count(*) AS n FROM push_queue")
+        return int(row["n"])
+
+    async def push_queue_take(self) -> list[dict]:
+        rows = await self._all("DELETE FROM push_queue RETURNING id, title, body, url,"
+                               " created_at > now() - interval '1 hour' AS fresh")
+        return [r for r in sorted(rows, key=lambda r: r["id"]) if r["fresh"]]
+
     async def push_subscription_delete(self, endpoint: str) -> None:
         await self._exec("DELETE FROM push_subscriptions WHERE endpoint = %s", (endpoint,))
 

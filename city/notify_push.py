@@ -1,4 +1,7 @@
-"""Best effort Web Push delivery. VAPID material lives in city_state."""
+"""Best effort Web Push delivery. VAPID material lives in city_state.
+
+Any service queues a notification with push_all; the website sends it (outbox_loop): the
+dispatcher, which knows of most events, has no internet."""
 from __future__ import annotations
 
 import asyncio
@@ -40,7 +43,29 @@ def _send(subscription: dict, payload: str, private_key: str) -> None:
             vapid_claims={"sub": "mailto:admin@localhost"}, timeout=10)
 
 
-async def push_all(records, title: str, body: str, url: str) -> dict:
+async def push_all(records, title: str, body: str, url: str) -> None:
+    """Queue a notification for every registered phone. Never raises."""
+    try:
+        await records.push_queue_add(title, body, url)
+    except Exception:  # noqa: BLE001
+        log.exception("could not queue a notification")
+
+
+async def outbox_loop(records, seconds: float = 5) -> None:
+    """The website's: send what the services queued. A message is taken once; one nobody could
+    send for an hour (the website was down) is old news and dropped."""
+    while True:
+        try:
+            for message in await records.push_queue_take():
+                result = await send_all(records, message["title"], message["body"], message["url"])
+                if result["phones"]:
+                    log.info("notification %r: %s sent, %s failed", message["title"], result["sent"], result["failed"])
+        except Exception:  # noqa: BLE001 - never stops the website
+            log.exception("sending notifications failed")
+        await asyncio.sleep(seconds)
+
+
+async def send_all(records, title: str, body: str, url: str) -> dict:
     """Send to every saved endpoint. Delivery failures never escape this helper.
     Returns {"phones": n, "sent": n, "failed": n, "error": last error or None}."""
     result = {"phones": 0, "sent": 0, "failed": 0, "error": None}

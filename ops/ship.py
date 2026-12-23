@@ -113,7 +113,7 @@ def main(argv: list[str]) -> int:
             say(f"suite clone: {out}")
             return 1
     code, out = sh(["docker", "compose", "run", "--rm", "--no-deps", "-T", "-v", f"{SUITE}:/src:ro", "-w", "/src",
-                    "-e", "PYTHONDONTWRITEBYTECODE=1", "web", "python", "-m", "pytest", "-p",
+                    "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "CITY_REQUIRE_PG=1", "web", "python", "-m", "pytest", "-p",
                     "no:cacheprovider"], cwd=APP)
     say(f"suite: {suite_summary(out)}")
     if code:

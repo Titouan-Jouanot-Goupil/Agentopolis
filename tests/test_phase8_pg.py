@@ -302,7 +302,7 @@ def test_phone_push_routes(city, monkeypatch):  # noqa: F811
     calls = []
     async def fake_push(records, title, body, url):
         calls.append((title, url))
-    monkeypatch.setattr(security, "push_all", fake_push)
+    monkeypatch.setattr(security, "send_all", fake_push)
     assert city.post("/city/push/test", data={"csrf": csrf}).status_code == 200
     assert calls == [("Agentopolis test", "/city/security")]
     assert city.post("/city/push/unsubscribe", data={"csrf": csrf, "endpoint": endpoint}).status_code == 200

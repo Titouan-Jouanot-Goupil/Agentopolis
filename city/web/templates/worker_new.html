@@ -42,6 +42,8 @@
     <div class="cols three">
       <div><label for="mr">{% trans %}Jobs at once{% endtrans %}</label><input id="mr" name="max_running" type="number" min="0" max="8" value="{{ v.max_running }}"></div>
       <div><label for="min">{% trans %}Time limit{% endtrans %} <span class="muted">({% trans %}minutes{% endtrans %})</span></label><input id="min" name="job_minutes" type="number" min="1" max="1440" value="{{ v.job_minutes }}"></div>
+      <div><label for="reset">{% trans %}When its quota comes back{% endtrans %}</label><select id="reset" name="reset">{% for key, text in [("backoff", _("unknown: ask again after 15 minutes, then longer")), ("from_error", _("the time its error gives")), ("daily", _("every day at 00:00 UTC")), ("monthly", _("on the 1st of the month"))] %}<option value="{{ key }}"{% if v.reset == key %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+      <div><label class="check"><input type="checkbox" name="only_during" value="audit"{% if v.only_during == "audit" %} checked{% endif %}> {% trans %}Works only on audit days{% endtrans %}</label></div>
       <div><label for="net">{% trans %}Network{% endtrans %}</label>
         <select id="net" name="network">
           <option value=""{% if not v.network %} selected{% endif %}>{% trans %}the adapter's default{% endtrans %}</option>

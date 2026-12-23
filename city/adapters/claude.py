@@ -32,13 +32,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from city.adapters.common import (AdapterError, build_prompt, progress, quota_fields, run_streaming, strip_ansi,
+from city.adapters.common import (WORK, AdapterError, build_prompt, progress, quota_fields, run_streaming, strip_ansi,
                                  unreachable_fields)
 
 DEFAULT_MODEL = "claude default"
 CLAUDE = shlex.split(os.environ.get("CITY_CLAUDE_BIN") or shutil.which("claude") or "/usr/local/bin/claude")
 PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK")
+PAID_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh")
 CODE_FILE = Path(os.environ.get("CITY_SIGNIN_CODE_FILE") or "/tmp/signin-code")
 MAX_ARG_PROMPT = 100_000
 TOKEN_RE = re.compile(r"sk-ant-oat[0-9A-Za-z_-]{20,}")
@@ -73,6 +74,22 @@ def claude_env() -> dict:
         raise AdapterError("Claude is not signed in: press Log in on the Workers page")
     env.update({"CLAUDE_CODE_OAUTH_TOKEN": token, "NO_COLOR": "1", "DISABLE_AUTOUPDATER": "1"})
     return env
+
+
+def refuse_paid_settings(work: Path = WORK) -> None:
+    """A repository's own .claude settings could name an API key or another provider: never run there."""
+    for name in ("settings.json", "settings.local.json"):
+        path = work / ".claude" / name
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        data = data if isinstance(data, dict) else {}
+        env = data.get("env") if isinstance(data.get("env"), dict) else {}
+        found = [k for k in PAID_SETTINGS if data.get(k)] + [k for k in env if k.startswith("ANTHROPIC_") or k in PAID_ENV]
+        if found:
+            raise AdapterError(f".claude/{name} of this project sets {', '.join(sorted(found))}: the city never runs"
+                               " Claude with a key or another provider (another worker can take the job)")
 
 
 def model_args() -> list[str]:
@@ -119,8 +136,7 @@ def finish(code: int, lines: list[str]) -> tuple[int, dict]:
     if tokens:
         extra["tokens_used"] = tokens
     failed = code != 0 or result.get("is_error") is True
-    quota = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code or (1 if failed else 0)) if failed or any(
-        QUOTA_HIT_RE.search(ln) for ln in lines[-20:]) else {}
+    quota = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code or 1) if failed or not result else {}
     if quota:
         extra.update(quota, error="Claude stopped: usage limit of the subscription (see the log)")
         return code or 1, extra
@@ -134,6 +150,7 @@ def finish(code: int, lines: list[str]) -> tuple[int, dict]:
 
 def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     env = claude_env()
+    refuse_paid_settings()
     progress("running claude -p (headless, the admin's subscription)")
     code, lines = run_streaming(base_cmd(build_prompt(job)), env, timeout, watch=watch)
     code, extra = finish(code, lines)

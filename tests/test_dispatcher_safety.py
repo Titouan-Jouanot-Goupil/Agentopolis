@@ -175,3 +175,16 @@ def test_long_issues_fit_in_one_environment_variable():
     text = fit_issues(issues)
     assert len(text.encode()) < 128 * 1024 and [i["number"] for i in json.loads(text)] == [0, 1, 2, 3, 4]
     assert fit_issues([{"body": "short"}]) == '[{"body": "short"}]'
+
+
+async def _outbox(records, tmp_path):
+    from city import notify_push
+    await notify_push.push_all(records, "Worker quota hit", "b", "/city/usage")
+    await notify_push.push_all(records, "old", "b", "/city/")
+    await records._exec("UPDATE push_queue SET created_at = now() - interval '2 hours' WHERE title = 'old'")
+    assert await records.push_queue_waiting() == 2
+    assert [m["title"] for m in await records.push_queue_take()] == ["Worker quota hit"]     # once, and never old news
+    assert await records.push_queue_take() == []
+
+
+test_a_service_without_internet_leaves_its_notifications_to_the_website = pg(_outbox)

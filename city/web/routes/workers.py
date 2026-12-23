@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, Response
 from city.adapters.common import strip_ansi
 from city.web.pages import admin, checked_form, go, render, signed_in
 from city.workers.capabilities import recommendation
-from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
+from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, RESETS, SLUG_RE,
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
                                 remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
                                 worker_path)
@@ -40,7 +40,7 @@ RECOMMENDATION_LABELS = {
 PREFILL_FIELDS = frozenset({"slug", "name", "adapter", "capabilities", "max_running", "enabled", "cost_class",
                             "save_for", "rank", "cost_note", "i_accept_charges", "monthly_cap_eur",
                             "model_name", "model_endpoint",
-                            "model_edit_format", "network", "job_minutes", "codex_sandbox"})
+                            "model_edit_format", "network", "job_minutes", "codex_sandbox", "only_during", "reset"})
 
 RESERVED = {"new", "cards", "preview"}        # /workers/<these> are pages, not workers
 
@@ -49,7 +49,7 @@ DEFAULTS = {
     "max_running": 1,
     "enabled": False, "cost_class": "free", "cost_note": "", "i_accept_charges": False, "monthly_cap_eur": None,
     "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434", "model_edit_format": "whole",
-    "network": "", "job_minutes": 45, "codex_sandbox": "container",
+    "network": "", "job_minutes": 45, "codex_sandbox": "container", "only_during": "", "reset": "backoff",
 }
 
 
@@ -105,6 +105,9 @@ def new_worker_values(params) -> dict:
         v["cost_class"] = DEFAULTS["cost_class"]
     if v["network"] not in NETWORKS + ("",):
         v["network"] = DEFAULTS["network"]
+    v["only_during"] = "audit" if v["only_during"] == "audit" else ""
+    if v["reset"] not in RESETS:
+        v["reset"] = DEFAULTS["reset"]
     for key in ("rank", "max_running", "job_minutes"):
         try:
             v[key] = int(v[key])
@@ -142,6 +145,8 @@ def values_from_form(form) -> tuple[dict, list[str]]:
     for key in ("model_name", "model_endpoint", "model_edit_format"):
         v[key] = str(form.get(key, "")).strip()[:200]
     v["network"] = str(form.get("network", ""))
+    v["only_during"] = "audit" if form.get("only_during") == "audit" else ""
+    v["reset"] = str(form.get("reset", "backoff"))          # the file's own check refuses an unknown one
     v["codex_sandbox"] = str(form.get("codex_sandbox", "container"))
     for key, low, high, label in (("rank", 1, 100, "Rank"), ("max_running", 0, 8, "Jobs at once"),
                                   ("job_minutes", 1, 1440, "Time limit")):

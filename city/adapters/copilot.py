@@ -146,7 +146,9 @@ def check(lines: list[str], code: int, usage_file: Path) -> tuple[int, dict]:
     answer = answer_from(lines)
     if answer:
         extra["summary"] = answer[-8000:]
-    if any(NOT_SIGNED_IN_RE.search(ln) for ln in lines[-20:]):
+    # It exits 0 when signed out; its answer may speak of sign-ins too (a job about them).
+    if (code and any(NOT_SIGNED_IN_RE.search(ln) for ln in lines[-20:])) or (
+            len(lines) < 10 and any("run the '/login' command" in ln for ln in lines)):
         extra["error"] = "Copilot is not signed in: press Log in on the Workers page"
         return (code or 1), extra
     quota = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code)

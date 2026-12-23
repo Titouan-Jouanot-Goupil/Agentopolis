@@ -220,6 +220,8 @@ def run_web(settings: Settings) -> int:
         from city.web import pagecheck
         app.app.state.inner.state.live_cache_seconds = 1.5
         tasks.append(asyncio.create_task(pagecheck.snapshot_loop(app, app.app.state.inner)))
+        from city import notify_push
+        tasks.append(asyncio.create_task(notify_push.outbox_loop(records)))
         tasks.append(asyncio.create_task(pagecheck.loop(app, app.app.state.inner)))   # every page, every 15 min
 
     app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)

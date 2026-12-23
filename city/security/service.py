@@ -197,6 +197,10 @@ class SecurityService:
         await self.records.state_set(fullstop.STATE_KEY, {"wake_at": when.astimezone(UTC).isoformat(),
                                                           "stopped_at": stopped_at, "by": task.get("requested_by")})
         await self._push("City stopping", f"Full stop until {when.astimezone(UTC):%Y-%m-%d %H:%M} UTC.")
+        for _ in range(8):                      # the website sends it: give it the time before it stops too
+            if not await self.records.push_queue_waiting():
+                break
+            await asyncio.sleep(2)
         await self.records.stask_finish(task["id"], True, None)
         log.warning("full stop until %s: stopping every container", when.isoformat())
         running = await self.docker.running()
