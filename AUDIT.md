@@ -1,6 +1,6 @@
 # Audit of the city's code
 
-Date: 2026-12-23. Audited version: 0.9.90; repairs shipped in 0.9.91. Read this for what the code is worth, area by
+Date: 2026-12-23. Audited version: 0.9.90; repairs shipped in 0.9.91 and 0.9.93, then marked again. Read this for what the code is worth, area by
 area, what was wrong, what was repaired and what is left. The next audit updates this file; it does not start another.
 
 ## In short
@@ -13,7 +13,8 @@ area, what was wrong, what was repaired and what is left. The next audit updates
   not in the package. Each was green in its tests. This is why two of the marks below are new.
 - **The most tangled code was in one file.** `dispatcher/service.py` (2,227 lines) and `records.py` (1,648 lines) had
   the most commits, the most paths and the most bugs. Both are now split by subject.
-- 67 findings: 15 high, 37 medium, 15 low. **All 15 high ones are repaired**; what is left is listed at the end.
+- 67 findings: 15 high, 37 medium, 15 low. All are repaired except two accepted as they are (W-10, A-13); what the code still
+  deserves is listed at the end.
 
 ## How it was done
 
@@ -28,34 +29,34 @@ that wrote part of the code: read the numbers first.
 
 ## Marks
 
-Out of 10. "Before" is 0.9.90, "after" is 0.9.91.
+Out of 10, three times: 0.9.90 (before), 0.9.91 (the repairs), 0.9.93 (the rest of the list).
 
 ### By area
 
-| Area | Before | After | Why |
-|---|---|---|---|
-| Dispatcher and database | 6 | 7.5 | Leases, hand-offs and claims are careful; a job could run twice, and slow steps blocked every job |
-| Website | 7 | 8 | Every page has its guard and its form token; members saw job titles and logs, a burst of sign-ins could fill the memory |
-| Security service and deploys | 6 | 8 | Candidate, test, roll back: right idea; but half-done deploys were left as they were and could be called ok |
-| Tester | 6.5 | 7.5 | Rich and useful; one weekly check would have put it in a crash loop on 2026-12-27 |
-| Adapters (the workers' side) | 5.5 | 7 | The shared part is good; quota detection read the model's own words; six files repeat the same helpers |
-| Planner | 7 | 7.5 | Strong never-pay checks, honest results |
-| Tests | 7 | 7.5 | 900 tests, real git, a real database; some only read the source text |
-| Documentation | 5.5 | 6.5 | Complete but one 166 KB file, and it had fallen behind the code in nine places |
+| Area | 0.9.90 | 0.9.91 | 0.9.93 | Why |
+|---|---|---|---|---|
+| Dispatcher and database | 6 | 7.5 | 8.5 | Who takes which job is now a small file without a database, with its own tests; one job's run is another file, step by step |
+| Website | 7 | 8 | 8 | Every page has its guard and its form token; the largest functions left in the city are here |
+| Security service and deploys | 6 | 8 | 8.5 | A patch run reads as its five steps; every pinned version and every base image is followed |
+| Tester | 6.5 | 7.5 | 7.5 | Rich and useful; its real drills run on Sundays, not in the suite (49 % covered) |
+| Adapters (the workers' side) | 5.5 | 7 | 8 | One base for the six signed-in command lines, one list of paid keys |
+| Planner | 7 | 7.5 | 7.5 | Strong never-pay checks, honest results |
+| Tests | 7 | 7.5 | 8 | Over 1,100, on a real database; the pages are read as served, the two command lines are run |
+| Documentation | 5.5 | 6.5 | 8 | The manual's front page is half as long, each large part has its page, broken links and headings fail a test |
 
 ### By aspect
 
-| Aspect | Before | After | Measured by |
-|---|---|---|---|
-| Correctness | 6 | 7.5 | Findings of high severity: 15, then 0 known |
-| Sanity (names, dead code, duplicates) | 7.5 | 8 | 6 dead functions or constants removed, two copies of a clean-up made one |
-| Spaghetti ("noodles") | 5 | 6 | Noodle index 18.2 %, then 17 % (below); biggest file 2,227 lines, then about 1,050 |
-| Robustness | 5.5 | 7.5 | Every way to lose work or half a deploy that this audit found is closed |
-| Security | 8.5 | 9 | 0 known vulnerability in 51 packages, 0 high finding from the pattern scan |
-| Performance | 5 | 7.5 | The map: 24 queries and 50 to 90 KB for each viewer every 2 s; now one reading for all viewers and one picture |
-| Accessibility | 7.5 | 8 | Alerts are spoken once, the chat is announced; two gaps left |
-| Types | 5 | 5 | 176 type errors when untyped functions are checked too; nothing checks types yet |
-| Lightness on the disk | 7 | 8 | Candidate images, old rows and closed workspaces now go by themselves |
+| Aspect | 0.9.90 | 0.9.91 | 0.9.93 | Measured by |
+|---|---|---|---|---|
+| Correctness | 6 | 7.5 | 8 | Findings of high severity: 15, then 0 known; the rewritten functions gave the same results as the old ones on 400,000 random inputs |
+| Sanity (names, dead code, duplicates) | 7.5 | 8 | 8.5 | Six copies of the same helpers and three lists of paid keys became one |
+| Spaghetti ("noodles") | 5 | 6 | 7.5 | Noodle index 18.2 %, 17 %, then 13.6 %; the most tangled function had 83 paths, now 39 |
+| Robustness | 5.5 | 7.5 | 7.5 | Every way to lose work or half a deploy that this audit found is closed |
+| Security | 8.5 | 9 | 9 | 0 known vulnerability in 51 packages, 0 high finding from the pattern scan (0.9.91); files now enter and leave the chat, cleaned, capped and searched |
+| Performance | 5 | 7.5 | 8 | A chat answer no longer waits up to a minute after it is written; scanner images are not built again each night |
+| Accessibility | 7.5 | 8 | 8.5 | The keyboard focus survives every refresh (checked in a real browser); no screen-reader user has tried the site |
+| Types | 5 | 5 | 4.5 | 450 type errors in 0.9.92, 523 now with the same command: the files the dispatcher is split into do not say what they share. Nothing checks types yet |
+| Lightness on the disk | 7 | 8 | 8.5 | Gigabytes of scanner images no longer come back each night; the chat's files leave after 30 days |
 
 ### New marks, proposed by this audit
 
@@ -63,35 +64,35 @@ The usual marks would have given the city 7 out of 10 and missed what hurt. Thes
 computed by `python3 ops/code_health.py`, so the next audit measures the same thing; `tests/test_code_health.py`
 refuses a change that makes them worse.
 
-| Mark | What it asks | Before | After |
-|---|---|---|---|
-| **Noodle index** | What share of the code sits in functions too tangled to hold in one's head (over 15 paths or 80 lines)? 0 % is none | 18.2 % | 17 % |
-| **Silence** | How many broad `except` blocks swallow a failure without a word? | 12 | 10 |
-| **Cost of change** | Commits in 60 days x paths / 1000, per file: where the next bug will be | dispatcher 47, records 21 | split: to measure again in a month |
-| **Honesty of statuses** | When the city says "ok", "sent", "live" or "done", is it true? | 4 | 8 |
-| **Tests what runs** | Do the tests run what the users run (the installed package, a real database, the real container)? | 5 | 8 |
-| **Undo** | Stopped at any second (reboot, crash, disk full), does it come back to a known state by itself? | 5 | 8 |
-| **Blast radius** | When one part breaks, how much stops with it? | 6 | 8 |
-| **Trust in words** | Does it decide from structured facts, or from sentences a model or a tool wrote? | 5 | 7 |
-| **Onboarding** | Could a new worker with a small memory change one thing without reading everything? | 5 | 6.5 |
+| Mark | What it asks | 0.9.90 | 0.9.91 | 0.9.93 |
+|---|---|---|---|---|
+| **Noodle index** | What share of the code sits in functions too tangled to hold in one's head (over 15 paths or 80 lines)? 0 % is none | 18.2 % | 17 % | 13.6 % |
+| **Silence** | How many broad `except` blocks swallow a failure without a word? | 12 | 10 | 9 |
+| **Cost of change** | Commits in 60 days x paths / 1000 of the worst file: where the next bug will be | 47 | 19 | 10 |
+| **Honesty of statuses** | When the city says "ok", "sent", "live" or "done", is it true? | 4 | 8 | 8 |
+| **Tests what runs** | Do the tests run what the users run (the installed package, a real database, the real container)? | 5 | 8 | 8.5 |
+| **Undo** | Stopped at any second (reboot, crash, disk full), does it come back to a known state by itself? | 5 | 8 | 8 |
+| **Blast radius** | When one part breaks, how much stops with it? | 6 | 8 | 8 |
+| **Trust in words** | Does it decide from structured facts, or from sentences a model or a tool wrote? | 5 | 7 | 7 |
+| **Onboarding** | Could a new worker with a small memory change one thing without reading everything? | 5 | 6.5 | 8 |
 
 ## The numbers
 
-| | 0.9.90 |
-|---|---|
-| Python in `city/` | 24,903 lines, 130 files; tests 16,594 lines |
-| Paths per function | 5.5 on average; 952 functions of 1,378 rated A, 17 rated E or F |
-| Test coverage | 72.8 % (web 90, workers 91, sign-in 95, dispatcher 83, projects 85, planner 77, security 68, adapters 61, tester 45, planner tools 40) |
-| Never run by a test | the command lines of the tester and of the security service, the attack probe, the drills' real runs (they run every Sunday instead) |
-| Comments | 4 % of the lines, and a docstring at the head of nearly every file that says why it exists |
-| Commits | 474; in the last 30 days: dispatcher 56, records 54, the style sheet 42 |
+Measured the same way on both versions.
 
-Most tangled functions left: `_fill` (reads a worker file, 83 paths), `start_jobs` (56), a patch run's `_run` (53),
-`_run_job` (47), `worker_view` (46), the morning summary's `build` (45).
+| | 0.9.92 | 0.9.93 |
+|---|---|---|
+| Python in `city/` and `ops/` | 25,577 lines, 144 files | 26,054 lines, 148 files |
+| Most tangled functions | 83, 56, 53, 47 and 46 paths | 39, 37, 37, 35 and 33 paths |
+| Lines a test runs | 75.7 % | 78.1 % (records 97, sign-in 95, workers 93, web 91, projects 86, dispatcher 84, planner 77, security 75, adapters 69, tester 49, planner tools 40) |
+| Type errors (`mypy --check-untyped-defs --ignore-missing-imports city`) | 450 | 523 |
+| README-LARGE.md | 170 KB | 85 KB |
+
+Never run by the suite: the attack probe and the drills' real runs (they run every Sunday instead).
 
 ## Findings
 
-F = repaired in 0.9.91. T = to do. A = accepted. "Read" means seen in the code, never reproduced.
+F = repaired in 0.9.91. F93 = repaired in 0.9.93. A = accepted. "Read" means seen in the code, never reproduced.
 
 ### Deploys, security service, tester (D)
 
@@ -111,9 +112,9 @@ F = repaired in 0.9.91. T = to do. A = accepted. "Read" means seen in the code, 
 | D-12 | Medium | The "signed out" check of every page forgot whole groups of pages | F |
 | D-13 | High | The tests ran on the source folder, the site on the installed package: that is how the map designs were missing for 26 versions | F: one copy in the image |
 | D-14 | Medium | The deploy command could follow another run and report its result | F |
-| D-15 | Low | Scanner images are looked at again at each scan | T |
+| D-15 | Low | Scanner images are looked at again at each scan | F93: their list of packages is kept and searched, the images are not built for it |
 | D-16 | Low | The image checks did not import the services' own code | F |
-| D-17 | Medium | The versions of the Grok and Kiro command lines and of secondary base images are never compared with new releases | T |
+| D-17 | Medium | The versions of the Grok and Kiro command lines and of secondary base images are never compared with new releases | F93 |
 | D-18 | Low | Duplicate clean-up code, two unused classes | F |
 
 ### Dispatcher and database (Q)
@@ -156,7 +157,7 @@ F = repaired in 0.9.91. T = to do. A = accepted. "Read" means seen in the code, 
 | W-10 | Low | Anyone who knows an admin's name can lock that account for 15 minutes with five wrong passwords | A: the price of the lock |
 | W-11 | Low | A job's page stopped refreshing after one failed answer | F |
 | W-12 | Low | The problem banner was read aloud every 10 seconds, the chat never | F |
-| W-13 | Low | On a worker's page, a button loses the keyboard focus at each refresh | T |
+| W-13 | Low | On a worker's page, a button loses the keyboard focus at each refresh | F93 |
 | W-14 | Low | Some states stayed in English on the French site | F |
 
 ### Adapters, planner, tests, documentation (A)
@@ -172,13 +173,13 @@ F = repaired in 0.9.91. T = to do. A = accepted. "Read" means seen in the code, 
 | A-07 | Medium | A repository's own Claude settings could name a paid key; not tried for real | F: refused |
 | A-08 | Medium | A suite without its database skipped a seventh of the tests and passed | F when deploying; workers still run without one |
 | A-09 | Medium | README-LARGE contradicted the code in nine places | F |
-| A-10 | Medium | About 15 tests check the text of a file instead of what it does | T |
-| A-11 | Medium | The Claude worker may answer members' questions, while [WORKER-TERMS.md](docs/WORKER-TERMS.md) says to keep it for its owner's own work | The admin decides |
+| A-10 | Medium | About 15 tests check the text of a file instead of what it does | F93: the pages are read as served; three texts stay (two browser scripts, a stylesheet), which say so |
+| A-11 | Medium | The Claude worker may answer members' questions, while [WORKER-TERMS.md](docs/WORKER-TERMS.md) says to keep it for its owner's own work | Decided: yes, and the admins choose per member (F93) |
 | A-12 | Low | A warning after Grok's answer made it a failure | F |
 | A-13 | Low | The planner's lock file protects nothing (each run has its own `/tmp`); the dispatcher starts one run at a time anyway | A, documented |
-| A-14 | Low | The Usage page's planner estimate leaves out the automatic runs | T |
-| A-15 | Low | The lists of paid keys live in several files | T, with the shared base below |
-| A-16 | Low | Finished work logs (`FEATURE-*.md`) still say "not deployed" | T |
+| A-14 | Low | The Usage page's planner estimate leaves out the automatic runs | F93 |
+| A-15 | Low | The lists of paid keys live in several files | F93 |
+| A-16 | Low | Finished work logs (`FEATURE-*.md`) still say "not deployed" | F93: in `docs/history/`, each with its version |
 
 (Id ranges leave out a few small items repaired on the way: unused functions, comments in the wrong place.)
 
@@ -193,12 +194,9 @@ F = repaired in 0.9.91. T = to do. A = accepted. "Read" means seen in the code, 
 
 ## What is left, in order of value
 
-1. **Untangle the six functions above**, starting with a pure "which worker takes which job" and a patch run whose
-   steps are saved, so that a restart resumes it instead of undoing it.
-2. **One base for the six sign-in command lines**: about 200 lines less, one list of paid keys (A-15), and one place
-   for the next repair of this kind.
-3. **Cover what no test runs**: the two command lines, the attack probe; then the tests that only read text (A-10).
-4. **Track every pinned version** (D-17).
-5. **Split README-LARGE**: the version table to a changelog, one file each for workers, security and tester; archive
-   the finished work logs (A-16).
-6. Small ones: W-13, A-14, D-15.
+1. **Say what the dispatcher's files share** (a typed base for `job_runs.py`, `git_runs.py`, `planner_runs.py`,
+   `worker_care.py`, `upkeep.py`, `watchers.py`), then check types in the suite: about 300 of the 523 errors are that one.
+2. **Untangle the website's actions** (`project_action`, `worker_action`, `job_action`, `check_jobs`): one function per
+   button. They are now the most tangled code of the city.
+3. **Resume a patch run** after a restart instead of undoing it: its steps are separate functions now, not yet saved.
+4. **Cover the tester** (49 %) and the planner's tools (40 %).
