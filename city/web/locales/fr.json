@@ -330,7 +330,7 @@
   "Enter": "Entrée",
   "Enter the one-time code shown here. Device code sign-in must be allowed in that account's security settings.": "Entrez le code à usage unique affiché ici. La connexion par code d'appareil doit être autorisée dans les réglages de sécurité de ce compte.",
   "Esc": "Échap",
-  "Estimate from Claude Code session files. Token counts are estimated from local session records.": "Estimation d'après les fichiers de session de Claude Code. Le nombre de tokens est estimé à partir des enregistrements locaux.",
+  "Estimate from Claude Code session files: your sessions and the automatic runs (the last 50).": "Estimation à partir des fichiers de session de Claude Code : vos sessions et les passages automatiques (les 50 derniers).",
   "Events": "Événements",
   "Every message uses your Pro limits. Keep <strong>extra usage</strong> off in claude.ai, Settings, Usage: otherwise Claude Code can be billed at API rates once the limits are used.": "Chaque message utilise vos limites Pro. Laissez <strong>l'usage supplémentaire</strong> désactivé dans claude.ai, Settings, Usage : sinon Claude Code peut être facturé au tarif de l'API une fois les limites atteintes.",
   "Every project starts paused: press Start on its page when jobs may run on it.": "Chaque projet commence en pause : appuyez sur Démarrer sur sa page quand les tâches peuvent s'y exécuter.",

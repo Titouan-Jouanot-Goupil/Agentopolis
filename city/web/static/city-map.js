@@ -105,27 +105,13 @@
     try { localStorage.setItem(key, String(off)); } catch (_) { /* storage may be disabled */ }
     setOff(off);
   });
-  // Keyboard focus survives the refresh too: the link or button at the same place in the
-  // new copy, when it still leads to the same page.
-  const stops = () => [...document.querySelectorAll("#city-live a, #city-live button")];
-  let focused = null;
-  document.addEventListener("htmx:beforeSwap", () => {
-    const index = stops().indexOf(document.activeElement);
-    focused = index < 0 ? null : { index, href: document.activeElement.getAttribute("href") };
-  });
-  const applyFocus = () => {
-    if (!focused) return;
-    const el = stops()[focused.index];
-    if (el && el.getAttribute("href") === focused.href) el.focus({ preventScroll: true });
-    focused = null;
-  };
   const syncAfterSwap = () => {
     setOff(readOff());
     applyDesign();
     applyView();
     markNewJobs();
   };
-  document.addEventListener("htmx:afterSwap", () => { syncAfterSwap(); applyClock(); applyFocus(); });
+  document.addEventListener("htmx:afterSwap", () => { syncAfterSwap(); applyClock(); });
   document.addEventListener("htmx:afterSettle", syncAfterSwap);
   reduced.addEventListener?.("change", () => setOff(readOff()));
 })();

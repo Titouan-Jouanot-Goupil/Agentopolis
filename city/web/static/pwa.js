@@ -10,6 +10,22 @@ document.addEventListener('htmx:beforeRequest', event => {
       && /every /.test(event.detail.elt.getAttribute('hx-trigger') || '')) event.preventDefault();
 });
 
+// A block that refreshes itself is a new copy each time: the keyboard focus goes to the link or
+// button at the same place in it, when it is still the same one.
+const focusStops = () => [...document.querySelectorAll('a[href], button, summary')];
+const sameStop = el => [el.tagName, el.getAttribute('href'), el.form?.getAttribute('action'), el.value].join('|');
+let focusLeft = null;
+document.addEventListener('htmx:beforeSwap', event => {
+  const active = document.activeElement;
+  const index = event.detail.target?.contains(active) ? focusStops().indexOf(active) : -1;
+  focusLeft = index < 0 ? null : { index, name: sameStop(active) };
+});
+document.addEventListener('htmx:afterSwap', () => {
+  const el = focusLeft && document.activeElement === document.body ? focusStops()[focusLeft.index] : null;
+  if (el && sameStop(el) === focusLeft.name) el.focus({ preventScroll: true });
+  focusLeft = null;
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/city/sw.js', { scope: '/city/' }).catch(() => {});
 }

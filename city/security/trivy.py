@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 
 TRIVY = os.environ.get("CITY_TRIVY", "trivy")
 CACHE = os.environ.get("CITY_TRIVY_CACHE", "/cache/trivy")
@@ -62,6 +63,20 @@ COMMON = ["--format", "json", "--scanners", "vuln", "--quiet", "--skip-db-update
 async def scan_image(ref: str, timeout: float = 1500) -> dict:
     code, out, err = await _run(["image", *COMMON, "--image-src", "docker", ref], timeout)
     return _report(code, out, err, ref)
+
+
+async def save_sbom(ref: str, path: Path, timeout: float = 1500) -> None:
+    """The image's list of packages (CycloneDX), to look for new findings later without the image."""
+    code, out, err = await _run(["image", "--quiet", "--format", "cyclonedx", "--image-src", "docker", ref], timeout)
+    if code != 0:
+        raise TrivyError(f"trivy failed on {ref}: " + err.strip()[-500:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(out)
+
+
+async def scan_sbom(path: Path, timeout: float = 600) -> dict:
+    code, out, err = await _run(["sbom", *COMMON, str(path)], timeout)
+    return _report(code, out, err, path.name)
 
 
 async def scan_rootfs(path: str, timeout: float = 900) -> dict:
