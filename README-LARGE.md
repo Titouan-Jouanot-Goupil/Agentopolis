@@ -6,78 +6,7 @@ The complete design is in [PLAN.md](PLAN.md). The city is built in ten phases (P
 
 ## Status
 
-| Phase | What | State |
-|---|---|---|
-| 1 | VM setup script, `compose.yaml` with `db` and `web`, admin CLI, login page, status reporter, nginx location | Built |
-| 2 | Tables, the `SKIP LOCKED` claim, the dispatcher starting one container per job, the local-model worker (Aider + Ollama), the Projects and Jobs pages with cloning from a URL | Built |
-| 3 | Workers page (cards, Add worker form with a live preview, Proposals for documented worker setups, Edit, Test, Log in, Enable, Disable, Remove), cost badges on workers and jobs, the Paid lock with the typed PAID confirmation and a tracked monthly cap, the Codex worker image | Built |
-| 4 | The planner container (Claude Code in tmux, ttyd on a unix socket), the website terminal, the city MCP server and the planner's API, `CLAUDE.md`, clone approval, Accept | Built |
-| 5 | Quotas (workers sleep until their reset, the job goes to another worker at once), killed containers and restarts that never lose a job, the planner reopening its last conversation, the city's version on the website | Built |
-| 6 | Handoffs: a progress log written as the job runs, the 85% reserve and `HANDOFF.md`, STOP files, the next worker (any model) picking the job up | Built |
-| 7 | The security service: Trivy scans of the VM and every image, nightly rebuilds tested on a throwaway stack, rollouts one service at a time with automatic rollback, database backups, release checks of the pinned tools, the Security page, and live patch-run logs and progress ([issue #64](FEATURE-PATCH-RUN-LIVE.md)) | Built |
-| 8 | The tester: health checks every 15 minutes, website checks and TLS, a ZAP baseline of the live site, a weekly attack scan on a throwaway copy, crash drills with two drill workers, a backup restore test, a code review script, findings with status reports, the Tests panel | Built |
-| 9 | The City page (live state of services and workers every 2 seconds, the circle, a banner and incident reports, Pause the city, Restart a service, 24-hour charts), task graphs, diffs, previews, questions for you; watchdog self-healing and admin alerts for issue #160 ([FEATURE-WATCHDOG.md](FEATURE-WATCHDOG.md), [phone preview](FEATURE-PHONE-PREVIEW.md)) | Built |
-| 9.92 | A passing network failure during an image's build no longer fails a deploy: the build is tried once more | Built |
-| 9.91 | A complete audit of the code ([AUDIT.md](AUDIT.md)) and its repairs: a deploy replaces every image or none, a job never runs twice at once nor loses its commits, members see no titles or logs, phone alerts from every service arrive, a worker sleeps only on its own quota message, the map refreshes with a tenth of the work | Built |
-| 9.90 | Fix: the map designs never reached the running website (the package left out their folders), so no button showed; a test now refuses any file of the city that the package leaves out | Built |
-| 9.89 | On an audit day, once the audit has started, automatic reviews have no minimum gap and no daily cap, and the audit reviews the finished jobs between two areas | Built |
-| 9.88 | Metro map design: each project a line, each stage a station, each job a train; every night, and right after a change, the city checks that each project's git credential can still push; fix: audit runs crashed at once (a file missing from the planner image) | Built |
-| 9.87 | The map designs are buttons above the map: the list they were in closed by itself at each 2-second refresh | Built |
-| 9.86 | Fix: audit days never ran (the database refused their kind of run) and now start; the menu has its own line on a computer, so its tabs no longer overlap (the layout check looks for that now); the Accounts page reads as cards on a phone | Built |
-| 9.85 | Two new map designs, Orbit (a space station whose rings show when each sleeping worker is back) and Isometric (a 3D city you can turn); a waiting job says when a worker can take it; this What's new page, with a dot in the menu for a new version; keyboard focus on the City page survives its 2-second refresh | Built |
-| 9.84 | The whole website in French: every page, the ? help, the settings' explanations, messages and scripts; a test refuses unmarked English in a template. Phone layout: Accounts and Planner no longer wider than the screen, no text under 12 px (found by the layout check) | Built |
-| 9.83 | Layout check (issue #22): every page in a real browser at eight screen sizes, findings and screenshots on the test run's page | Built |
-| 9.82 | `display_timezone`: every date on the website in your zone; an idea becomes a job in one step (capability chosen, lands on the new job, never twice); Compact map design; the workspace of a closed job is removed within a minute; a scanner's upstream image goes with it after the scan | Built |
-| 9.81 | Daily ideas on a topic are no longer limited to small improvements: the topic decides the size (S, M or L) | Built |
-| 9.80 | Monthly quotas: `[limits] reset = "monthly"` (Copilot) sleeps until the 1st instead of testing every 2 hours; a back-off now says it is only the next check, not a reset time | Built |
-| 9.79 | Languages: a button on every page switches the website to French; one JSON file per language (`city/web/locales/`). Chat: your own messages are readable in dark mode | Built |
-| 9.78 | Accounts page: every admin and member, members removable (signed out at once); admins stay CLI-only | Built |
-| 9.78 | Chat security: questions framed as untrusted data, a canary secret in every chat job, answers that look like secrets withheld and reported, a weekly prompt-injection drill | Built |
-| 9.78 | Members also see the live map, the workers and the schedule (read-only); the Claude worker answers their questions when every other worker is asleep or busy | Built |
-| 9.77 | Members: accounts made with `city admin create --member` see only a Chat page, answered by the workers through report-only `chat` jobs; they can change nothing in the city | Built |
-| 9.76 | Failures become fix jobs (city/autofix.py); worker pre-review of each job in review; self-publish opens a pull request (branch protection stays) | Built |
-| 9.75 | Full stop: from the City page, every city container stops (no CPU or RAM) until a wake time; the city user's timer `city-wake.timer` (`ops/wake.py`) starts it again; `ideas_max_open`; the website checks every page every 15 minutes and failing pages become findings; a "Last night" summary on the Security page and the phones every morning; For admins items about closed GitHub issues and pull requests are hidden; `ops/ship.py`; For admins commands in blocks with a Copy button; fix jobs from failures; worker pre-reviews; self-publish through a pull request; the build-cache cap really holds; fixes for the Security page, the secrets drill and optional Ollama | Built |
-| 9.72 | Ollama's memory cap is 6 GB (was 4 GB) so a 7B coder model fits with an 8k context; the live city's local worker now runs qwen2.5-coder:7b | Built |
-| 9.69 | Claude (Pro) worker for audit days: the `claude` adapter and `city-worker-claude` image (Claude Code pinned like the planner's) on the admin's own subscription via `claude setup-token`; `only_during = "audit"` worker key (job 206) | Built |
-| 9.68 | Self-publish: a self-deployed commit that ran `city_publish_after_hours` without a failed patch run is offered as a release pull request on the city project's remote (first version: a push to the default branch; job 154) | Built |
-| 9.67 | Self-deploy: with `city_self_project` set, the nightly run fast-forwards /srv/city/app to the city project's main and deploys every image; a failed deploy goes back and files a fix job (job 153) | Built |
-| 9.66 | Worker pages: a Usage and billing panel (tokens over 24 h, 7 days, 30 days and since the last reset, where to check the provider, billing risk, optional potential cost from `[cost] equivalent_usd_per_million_tokens`; sources in docs/WORKER-BILLING.md) | Built |
-| 9.65 | Audit days: on chosen weekdays the planner audits the city (bugs/tests, docs, design, security/disk) and the other projects, filing jobs on the leftover Pro allowance (Planner page settings, run kind `audit`) | Built |
-| 9.64 | Planner work day: worker pages show "How to log in again" (steps per adapter, last Log in and Test, expired-login warning); Proposals for all six workers and docs/ADDING-A-WORKER.md; terms review docs/WORKER-TERMS.md; the City map's Design selector with plug-in designs (Classic, Night city, Blueprint) | Built |
-| 9.63 | Grok worker: the `grok` adapter and `city-worker-grok` image run the Grok CLI (Grok Build by xAI; pinned release, SHA-256 from xAI's published .sha256) on the free plan; monthly usage read from `grok usage`; API keys and AWS credentials refused; link sign-in or a copied `~/.grok/auth.json` | Built |
-| 9.61 | Kiro worker: the `kiro` adapter and `city-worker-kiro` image run the Kiro CLI (Amazon; pinned release, SHA-256 from Kiro's published index) signed in with a free AWS Builder ID through a device code; monthly credits read from `/usage` for quota stops; API keys and AWS credentials refused | Built |
-| 9.6 | Shared dependency installs mounted read-only into jobs and builds, Node.js in worker images, a build check for each job in review, pull requests opened by the city for the planner, automatic reviews started by the dispatcher (see [FEATURE-PLANNER-AUTONOMY.md](FEATURE-PLANNER-AUTONOMY.md)) | Built |
-| 9.7 | The planner has full access to the city (its code, settings, workers and rootless Docker): it changes, tests, deploys (through the security service's patch run) and pushes the city, which stays isolated from the rest of the VM; automatic reviews run in a container of their own with the projects only | Built |
-| 9.8 | [CONTRIBUTING.md](CONTRIBUTING.md): how to understand, change and document the city; `tests/test_docs.py` fails when the docs miss a setting, a planner tool or a service, or a link between them breaks | Built |
-| 9.9 | Claude Code skills for working on the city (`.claude/skills/`: city-readme, city-settings-files, city-feature-log, city-tests-metiers, each with test cases), copied into the planner at each start; the admin's rules for the city in a git-ignored `TESTS_METIERS.md` that the planner reads; README-LARGE checked against the code | Built |
-| 9.10 | A "?" next to the title of each page and of its main sections opens a short explanation of that part of the city (issue #17) | Built |
-| 9.11 | Deploys of `city-app` work again: the tests that check the repository checkout (`test_docs.py`, `test_city_access.py`) skip inside the image, where the patch run tests it | Built |
-| 9.12 | The help looks like a tooltip anchored to its "?" (arrow, ×, no backdrop), as asked in issue #21 | Built |
-| 9.13 | Automatic issue runs: every hour the city reads the repo owner's open GitHub issues (nobody else's) and starts a planner run that files jobs for clear ones and asks the admin about vague ones (issue #27, see [FEATURE-ISSUE-RUNS.md](FEATURE-ISSUE-RUNS.md)) | Built |
-| 9.14 | The first work from issue runs, merged from GitHub (PR #33): status report caps and 90-day pruning (#2), `GET /city/health/city` (#12), the city's own share of CPU, memory and disk on the Status page (#14), a watch on `settings.toml` (#15), running deployments in the banner (#19), backup rotation (#23, #24), on-screen keys under the planner terminal (#29) | Built |
-| 9.15 | Work from the issue runs merged in the agentopolis project: the Usage page (#13), cleanup of old finished jobs (#6), Security page rows on phones (#22), the ideas settings (#25), a WSL2 guide (#30), the worker proposals tab (#32) | Built |
-| 9.16 | The signed-in For admins page: the planner's notes copied by the dispatcher from `CLAUDE.md` into the database | Built |
-| 9.17 | Fix: the For admins page crashed (500) on any list in the notes: the template read `block.items`, which Jinja resolves to the dict's `items` method | Built |
-| 9.18 | "## For the admin" (the For admins page) holds only what the admin must do, each with why and numbered steps: a rule in the planner's rules and in both automatic run prompts | Built |
-| 9.19 | The settings watch never keeps or shows the values of secret-like keys (API keys, tokens, passwords): only `(hidden)`, as the admin asked for #15 | Built |
-| 9.22 | Before writing "## For the admin", every planner run checks each item is still to do (issues still open, pull requests still unmerged, through GitHub's public API) and drops the rest. 9.20 and 9.21 are the agentopolis project's merge and its backup job | Built |
-| 9.20 | The agentopolis project's main brought level with the city: the issue-run jobs (9.15) and the city's 0.9.16-0.9.19 together | Built |
-| 9.23 | Fix: the Security page crashed (500) once a settings change carried values: Jinja resolved `change.values` to the dict's `values` method; it reads `change.get("values")` now | Built |
-| 9.24 | Back up the city's settings, worker TOML files, planner notes and admin rules beside each database dump, with secret-like TOML values hidden (#24); the Security page shows a newer Agentopolis release and its cool-down (#7); an idea job in review can be turned into a work job or dismissed (#25; see [FEATURE-IDEA-CONVERSION.md](FEATURE-IDEA-CONVERSION.md)) | Built |
-| 9.25 | Store web-editable setting overrides in PostgreSQL over settings.toml, with a strict editable-key allowlist (#36) | Built |
-| 9.26 | (#39) The Sunday crash drills run the path-only secrets probe in worker, preview and planner review-run containers; expected position credentials are recorded without findings, while other readable locations create Critical Security findings and pause the city | Built |
-| 9.30 | Public guest demo at `/city/guest` with a fixed fictional map, README and help pages; guest handlers never read live records or dispatcher state (issue #26) | Built |
-| 9.31 | In `city_update_mode = "auto"`, the nightly run fast-forwards to a public city release after its 7-day cool-down, then runs the image patch; local commits, a diverged or dirty checkout, a paused city or an active patch stop the update and show a notice on Security | Built |
-| Unreleased | Daily ideas can target rotating per-project topics and file one to five ideas per due day ([FEATURE-DAILY-IDEAS.md](FEATURE-DAILY-IDEAS.md)) | Built |
-| 9.51 | Fix: daily idea jobs keep the capability `research` (they were stored as `cheap`, so only the local 3B model took them) |  Built |
-| 9.51 | Copilot worker: the `copilot` adapter and `city-worker-copilot` image run the GitHub Copilot CLI (npm, pinned with a SHA-512 lockfile, unpacked at build time) signed in with a GitHub account on Copilot Free through the GitHub device code; tokens in the environment and custom model providers are refused | Built |
-| 9.42 | Fix: worker images start the adapters with `python -P`, so a job whose repo has its own `city/` package (the city's own repo) no longer replaces the image's adapter code ("unknown adapter 'antigravity'") |  Built |
-| 9.41 | Antigravity worker: the `antigravity` adapter and `city-worker-antigravity` image run the Google Antigravity CLI (pinned, SHA-256 checked) signed in with a free Google account; Log in shows the Google link and a box to paste the code back; a weekly quota stop reads its reset time from `antigravity usage` | Built |
-| 9.34 | City map workers appear as adapter-specific animal creatures, animate only while working, and show transmitting or quiet time beside their current job | Built |
-| Issue #60 | Free Web Push notifications for security alerts and worker quota hits, enabled from the Security page ([FEATURE-PHONE-NOTIFICATIONS.md](FEATURE-PHONE-NOTIFICATIONS.md)) | Built |
-| Unreleased | Worker capability history, speed medians and explicit recommendations, plus rank-ordered claims and `save_for` reservations ([FEATURE-WORKER-CAPABILITIES.md](FEATURE-WORKER-CAPABILITIES.md)) | Implemented; not released |
-| Unreleased | Shared light/dark website tokens, responsive navigation, forms, tables and page layouts for City, Jobs, job details, Projects and Planner ([FEATURE-WEBSITE-REDESIGN.md](FEATURE-WEBSITE-REDESIGN.md)) | Implemented; viewport check pending |
-| 10 | First project | Not started |
+What each phase and version built: [CHANGELOG.md](CHANGELOG.md). Phases 1 to 9 are built; phase 10 (a first project made by the city) has not started.
 
 Not built yet: saved API keys (Aider workers with a free API key need Settings, Credentials, a later step), splitting a job from the Jobs page (the planner splits with its `split` tool), building images from the website (`docker compose --profile workers build` on the VM; the security service rebuilds them at night), automatic bumps of pinned tool versions (on purpose: the Security page lists new releases and you bump the pin).
 
@@ -538,310 +467,27 @@ A job can pass from one worker to another, across providers, and still meet its 
 
 ## The security service
 
-The `security` service (`city-security run`, image `city-security`) keeps the VM and the city's images patched. It drives the rootless Docker socket with the Docker CLI and Compose, and mounts this repo (writable: only a self-deploy or a city update writes there, by fast-forward), `/srv/city/security`, `/srv/city/backups`, `/srv/city/status/requests`, `/srv/city/wake` (full stop) and Trivy's cache volume. Networks: `internal` (database, website) and `egress` (Trivy's database, release checks).
+The `security` service scans the VM's packages and every image each night, rebuilds what has a fix or a newer base, tests it on a throwaway stack, replaces the services one at a time and puts the previous image back on any failure. It also backs up the database and compares the pinned tools with their newest releases.
 
-**Every night** at `security_nightly_utc` (03:30 UTC):
-
-1. **Scan.** Trivy updates its database, then scans the VM and each image `compose.yaml` builds (`city-app`, `city-db`, `city-ollama`, `city-planner`, `city-worker-aider`, `city-worker-codex`, `city-worker-antigravity`, `city-worker-copilot`, `city-worker-kiro`, `city-worker-grok`, `city-preview`, `city-security` and the three scanner images). The VM's packages come from a copy made by the status reporter on the host (`ops/status.py vm-snapshot`: `etc/os-release`, `etc/debian_version`, `var/lib/dpkg/status`, and whether a reboot is pending), so no container mounts the VM's own folders. A finding is:
-   - **open**: a rebuild can fix it;
-   - **pin bump**: in a pinned binary (Codex, Claude Code, Ollama, Trivy...) or a library Aider pins;
-   - **waits for pip**: a library bundled in pip;
-   - **patched**: gone since the last scan.
-2. **Backup.** `pg_dump -Fc` into `/srv/city/backups/city-YYYYMMDD-HHMMSS.dump`. A matching `.files.tar.gz` archive holds `settings.toml`, each direct `workers/*.toml`, `/srv/city/projects/CLAUDE.md` as `planner-notes/CLAUDE.md`, and `/srv/city/app/TESTS_METIERS.md`. Secret-like values in TOML files are saved as `"(hidden)"`. Keep the newest dump of each of the last `security_keep_backups` days, then `security_keep_weekly_backups` older ISO weeks and `security_keep_monthly_backups` older calendar months; each removed dump's archive is removed too.
-3. **Release check.** The newest release of each pinned tool (Claude Code, Codex CLI, Aider, ttyd, Ollama, Trivy, Compose, Buildx, ZAP, Nuclei, Copilot, Antigravity, Grok, Kiro, Playwright) and of the Docker daemon, and when its 7-day cool-down ends. This only notifies: the city never edits its own repo. Bump the pin in a Claude Code session, then build.
-4. **Patch run** (unless `security_auto_patch = false`):
-   1. An image is rebuilt when its base image has a newer build (its layers no longer start with the base's), when it has an open finding with a fixed version, or when forced. Passing `--image NAME` also builds an image that has not been built yet.
-   2. The candidate (`<image>:candidate`) is built from a clean clone of the committed `HEAD`, never from the working tree, with `--pull --no-cache`. Every Dockerfile runs `apt-get upgrade`. pip only installs releases older than 7 days (`--uploaded-prior-to P7D`), unless a Critical Python fix needs a newer one now.
-   3. Trivy scans the candidate. It is **refused** if it has more Critical and High findings than the running image, and dropped if its packages are the same (unless forced, a newer base, a first build, or a `city/adapters/` rebuild).
-   4. **Tests.** `city-app` and `city-db` start on a throwaway stack (`images/security/canary.yaml`, project `city-canary`: its own database on tmpfs, new secrets, no port, no internet, no live data). There they get the smoke tests (health with the database, the `/city` redirect, the login page and its security headers, htmx), and `city-app` also runs the whole test suite. The other images run their tools (`claude --version`, `ollama --version`, `aider --version`...).
-   5. A **pre-flight report** goes to the status repo: what will be replaced, the expected downtime, the rollback. If it cannot be pushed within 2 minutes, the run is postponed, unless it carries a Critical fix.
-   6. **Job claims pause.** Running jobs get a STOP file and hand off (the run waits up to 10 minutes for them).
-   7. **Rollout,** one service at a time, in this order: db, web, dispatcher, ollama, planner, the worker images, then tester and security (they share the `city-security` image). For each service, the running image is tagged `<image>:previous` and the candidate becomes `latest`. Then `docker compose up -d --no-deps <service>` restarts it and the run waits for its health check; the website also gets the smoke tests. On a failure, that service goes back to `:previous`, an incident report is pushed, and the run stops there. The planner is replaced even with a terminal open; its session reopens the last conversation. When `city-app` rolls out from a commit that changed `city/adapters/`, every existing `city-worker-*` image is also rebuilt, tool-checked and updated in the same run right after `city-app` rolls out (worker images replace no running service).
-   8. Claims resume and the result report is pushed (a failed service has already sent its incident report). Untagged images are pruned after every run (including failed and refused ones), the build cache is capped at `docker_build_cache_gb` (default 4 GB), and worker/scanner `:previous` images are removed as soon as a newer `:latest` exists (they are only build tools, and two copies of 7 worker images filled the disk); service `:previous` images are kept for rollback; images used by running containers are never removed. The security service replaces itself last, through a helper container running its previous image.
-
-During a run the service probes the website every second and writes any outage in the run's log. The running log and per-image progress are saved at about 5-second intervals, and the run page refreshes them every 5 seconds. The Security page links to an unfinished run even when it started from the CLI or nightly service task. Replacing `web` costs about 10 seconds (12 s on the first real run). Replacing `db` costs about half a minute while PostgreSQL stops, starts and passes its health check (28 s). A candidate that fails its tests never touches the live service, and a service that fails after its rollout goes back to `:previous` within a minute; neither costs the website anything unless the service is `web` or `db`.
-
-**The Security page** (`/city/security`):
-- **Phone notifications:** Enable on this page and send a test notification. The app sends security alerts (sensitive settings changes, high findings, failed patch runs), worker quota hits, a release ready to merge, the morning summary and full stops. Any service queues them (table `push_queue`); the website, which has internet, sends them. On iPhone, add the app to the Home Screen first; Web Push requires iOS 16.4 or later. Pushes use the browser's push service and do not require an app store.
-- a **Needs you** box with the same admin-only cases and one action sentence for each;
-- tester findings for watchdog restarts and disk pressure; a service is restarted once after two unhealthy checks (the planner waits for a third check if its admin session is active), then a red finding stays open and restarts stop if it remains unhealthy for two more checks;
-- at 85% disk use, the tester prunes Docker images and builder cache (capped at `docker_build_cache_gb`, default 4 GB), removes worker/scanner `:previous` images that have a newer `:latest`, and asks the dispatcher to immediately clean expired job folders and previews; at 95%, job claims pause, and resume automatically below 90%;
-- open findings by severity for the VM and each image, with the Critical and High ones listed (a component's name lists all of its findings), and those patched in the last 7 days;
-- the VM's kernel, unattended upgrades and pending reboot;
-- patch runs, each with its own page and log;
-- backups;
-- the releases of the pinned tools and their cool-down;
-- a newer Agentopolis release from `city_update_repo`, with the date its 7-day cool-down ends; auto mode applies it only when the checkout is clean and has no commits outside the release history, then starts the normal image patch run;
-- settings.toml changes, newest first. The dispatcher reads `/srv/city/settings.toml` at startup and once a minute, records at most 50 changes, and logs a warning for each change. Ordinary settings show changed key names only; keys containing `paid`, `provider` or `cost` show old and new values and are marked as alerts. Secret-like keys (containing `api_key`, `apikey`, `token`, `secret`, `password`, `passwd`, `credential`, `private_key`, or ending in `key`) are alerts too, but their values are never stored or shown: only `(hidden)` when set, nothing when unset. The page also masks entries recorded before 0.9.19. A TOML parse error is also an alert. The dispatcher reports changes only: its loaded settings do not change until it is recreated.
-
-Its buttons are Scan now, Patch now, Back up now, Patch everything now (forced) and Roll back the last patch run (every service of the last successful run back on `:previous`). The website has no Docker socket: each button queues a task, and the security service starts it within seconds.
-
-**From the command line** (each one queues the same task and prints its progress):
-
-```bash
-docker compose exec security city-security scan
-docker compose exec security city-security backup
-docker compose exec security city-security patch [--force] [--image web] [--drill-break web]
-docker compose exec security city-security rollback
-docker compose exec security city-security releases      # checks now and prints the results
-```
-
-`--drill-break IMAGE` is a drill: that image's candidate gets a start command that fails. The throwaway stack or the health check catches it, and the running service stays as it was.
-
-**The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
-
-**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security tester planner`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/city-<stamp>.dump`. Extract the files with `tar -xzf /srv/city/backups/city-<stamp>.files.tar.gz -C /srv/city/restore`, then copy each file back by hand, re-enter the hidden values, and re-create the secrets with `ops/make-secrets.sh`. Start the services with `docker compose up -d`.
+The full page: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## The tester
 
-The `tester` service (`city-tester run`, from the `city-security` image) breaks and probes the city on a schedule, the way a failure or an intruder would. It runs plain scripts with no model, so it gives the same answer every time. Attacks hit only a throwaway copy of the stack. The live site gets passive checks only, marked by their user agent (`agentopolis-tester`). It drives the rootless Docker socket and mounts:
-- the repo, read-only;
-- `/srv/city/tester` and `/srv/city/workers` (its two drill workers);
-- the backups and the status clone, read-only;
-- `/srv/city/status/requests`;
-- a 16 MB tmpfs for the disk drill.
+The `tester` service checks the city itself: its health every few minutes, the website, an attack scan of a throwaway copy, the crash drills, the restore test, the code review and the layout check.
 
-It has no projects or previews mount. At 85% disk use it runs Docker image and builder pruning and stores a cleanup request; the dispatcher immediately applies its existing job and preview retention cleanups. Networks: `internal` (database, website) and `egress` (the public site, as a visitor).
-
-| Test | When (default) | What |
-|---|---|---|
-| Last night summary | every day after 09:30 UTC (security service) | The last 24 hours: nightly run, self-deploy and publish, patch runs, backup, tests, open critical/high findings, disk; on the Security page ("Last night") and sent to the phones, "all good" or the problems (`city/security/summary.py`, state `nightly_summary`) |
-| Health checks | every 15 minutes | Every service running and healthy; restarts since the last check; unhealthy services restart once through the security service after two consecutive checks (the planner waits for a third check if its admin session is active); two unhealthy checks after a restart raise a persistent red finding and stop retries; disk and memory; at 85% disk, Docker image/builder prune runs and a dispatcher request triggers the existing old-job/preview cleanup, at 95% job claims pause, and claims resume below 90%; the newest backup (26 hours at most); days left on the TLS certificate (14 at least); the status heartbeat (7 hours at most, read from the status repo's `origin/main`); common ports open on the public address besides 22, 80, 443 and `expected_ports`; the website's own page check: the web service requests every GET page in-process every 15 minutes with a short-lived admin session it deletes right after (`city/web/pagecheck.py`, state `page_check`), and each page answering 500 or more, or raising, becomes a high finding; a page check silent for 45 minutes is a medium finding |
-| Website checks | every 6 hours | The security headers and cookie flags of the public page; every route of the website, signed out, refused (the list comes from the code, so a new route is checked the day it ships); nothing served outside `/city`; TLS with testssl.sh on the city's own URL; a full TCP port scan (1 to 65535) of the public address |
-| ZAP baseline | daily at 08:00 UTC (needs `public_url`) | ZAP crawls the live site for 3 minutes and looks, never posting a form; alerts seen only outside the city's path (the host's root, `robots.txt`) are ignored, because nginx serves those, not the city |
-| Attack scan | Sundays at 06:00 UTC | On a throwaway copy of the live images (`city/tester/attack.yaml`, project `city-attack`: its own database on tmpfs, new secrets, an internal network with no internet, no port, no live data). A test admin is created there, then: the tester's own probe (sign-in, CSRF on the login and on signed-in forms, a new session at login, cookie flags, a dead session after logout, a forged cookie, path traversal, and the login lockout last); a ZAP full scan (30 minutes at most) of everything a stranger can reach, active attacks included; Nuclei with the web templates that fit a website (exposures, misconfigurations, known vulnerabilities and CVEs, admin panels, default logins; no DoS, fuzzing or intrusive ones). Job claims are held meanwhile, to keep memory free |
-| Crash drills | Sundays at 07:00 UTC | Below; includes the secrets probe in worker, preview and planner review-run positions |
-| Backup restore | Sundays at 08:30 UTC | The newest dump is restored into a throwaway database (`city-restore-test`, the `city-db` image, no network, tmpfs), and its tables and rows are compared with the live ones. A table added by a migration after the dump is expected to be missing |
-| Code review | Sundays at 09:00 UTC | On an export of the committed `HEAD`: every route checks the session (or is on the short public list), every form route checks the CSRF token, no `shell=True`, `os.system`, `eval` or `exec`, and Trivy's secret scan. The week's commits are listed in the run |
-
-**Crash drills.** One fault at a time, on the city's own containers, each with its expected outcome. They use a `drills` project and two drill workers (`drill-a`, `drill-b`, files the tester writes in `/srv/city/workers`). A drill worker uses the `drill` adapter: no model, free, and it takes `drill` jobs only. Each drill job commits a few files, one per step, and can fake a fault on request. While the drills run, job claims are held for anything but `drill` jobs. A drill run starts with a pre-flight status report and ends with a result report.
-
-| Drill | Fault | Expected |
-|---|---|---|
-| kill-job | `docker kill` on a running drill job | back to ready; the other worker finishes it from the commits |
-| kill-dispatcher | its main process killed from inside (a crash; `docker kill` would count as a manual stop, which `restart: unless-stopped` respects) | Docker restarts it within a minute; no job lost or run twice |
-| restart-db | `docker restart` of the database during a job | web and dispatcher reconnect; no job lost |
-| memory | a drill job allocates past its container's memory cap | only that container stops; the job returns to ready and finishes |
-| quota | a drill job reports a fake quota error | the worker sleeps until its reset; the job moves to the other worker |
-| offline | the running job's container is cut off the `egress` network | the run stops cleanly; the job returns to ready; the other worker finishes it |
-| github | pushes to the status repo blocked for a while (`status.py` points them at a dead address) | reports queue locally and go out once GitHub is back |
-| disk | the 16 MB test volume filled to 95% | a disk finding on the Security page and in a status report |
-| secrets | the probe runs with each position's image, user, network and secret-bearing mounts | position-specific credentials are expected (worker `/login/auth.json` and `/login/config.toml`; planner token and planner-home credentials/settings); any other readable location lists position and path only, appears Critical on Security, and pauses the city |
-| reboot | `sudo reboot`, by you or by the VM's upgrades | everything returns by itself; shutdown and boot reports pushed (checked by the tester after every boot) |
-
-The secrets probe reads at most one byte from candidate files and reports only location names and paths. The preview image has Node.js but no Python, so it uses the equivalent Node probe; worker and planner runs use `secrets_probe.py`. Each position's own credentials are expected and recorded in the run summary, not treated as findings: the worker login files and the planner token, credentials file and settings file. Any other readable location opens a Critical finding on Security and pauses the city. A run with only expected credentials records zero findings and leaves the city running. If the city has not recovered 10 minutes after a crash fault, the drills stop, an incident report is pushed, and the drills stay off until you turn them back on (Security page, or `city-tester drills-on`).
-
-**Findings.** Each test's problems become findings: one row per source and key, open until a later run of the same test no longer finds it (then resolved), and open again if it comes back. Open Critical, High and Medium findings that no report named yet go to the status repo in one `finding` report.
-
-**The Tests panel** on the Security page shows each test's schedule, last run and result, and a Run now button. It also shows each drill's last two runs (✓✓ when it passed twice in a row), the open findings by severity, and the recent runs, each with its own page and log. Pause tests stops the running test at once (it cleans up after itself) and holds every other one until you resume.
-
-**From the command line** (each one queues the same task and prints its progress):
-
-```bash
-docker compose exec tester city-tester health        # or website, passive, attack, restore, review
-docker compose exec tester city-tester drills [--only kill-job]...
-docker compose exec tester city-tester findings [--all]
-docker compose exec tester city-tester pause         # resume, drills-on
-```
-
-- **Layout check** (weekly after the code review, **Run now** on the Tests table, or `docker compose exec tester city-tester layout`): the website renders each of its pages, signed in, and hands over the HTML; a headless Chromium (`city-scanner-layout`, Playwright pinned in `images/scanners/layout`) opens those files with no network and no session, at 360x740, 390x844 (also at 3x), 844x390, 768x1024, 1280x800 (also zoomed 200%), 1536x864 and 1920x1080. Findings, one per page and problem with every screen size: wider than the screen with the elements that stick out, header parts on top of each other (Medium); cut text, buttons under 44 px on phones, text under 12 px, ? buttons that are not round (Low). The run's page shows the screenshots at 360, 768 and 1280 px; only the last run keeps them.
-
-The scanner images (compose services `scanner-testssl`, `scanner-zap`, `scanner-nuclei` and `scanner-layout`, built only) are built with `docker compose --profile scanners build` and scanned and rebuilt at night like the others. The tester builds a missing one when a scan starts, and removes it afterwards with the upstream image it is built from (official base images stay: the city shares them).
-
-**Where this differs from PLAN.md:**
-- **Times.** The default times are later than PLAN.md's 02:00 and 03:00: the security night (scan, backup, patch run) starts at 03:30 UTC, and the VM's upgrades may reboot it at 06:30 local time.
-- **Findings and the weekly review.** Findings go to the Security page and the status repo, and a few kinds also become fix jobs (see Fix jobs from failures). The weekly review is a script, not a worker. Workers change the city only through such jobs, in the city's own project: reviewed, merged, then deployed at night after the whole suite passed (see Self-deploy). Since 0.9.7 the planner can, in your sessions, directly in `/srv/city/app` (see The planner changes the city), rather than through a `city` project of worker jobs.
-- **The reboot drill.** The city never reboots the VM (that needs root). Instead, the tester checks the city after every boot, whoever rebooted.
-- **The kill and offline drills.** A killed job container is seen at once (exit 137), not when its lease expires. A worker cut off its network notices at its next step and hands off, rather than timing out.
+The full page: [docs/TESTER.md](docs/TESTER.md).
 
 ## The planner
 
-The planner is you working with Claude Code, in a tmux session in the `planner` container, on your Claude Pro subscription. The **Planner** page shows that session as a terminal.
+The `planner` container runs Claude Code on the admin's subscription: its terminal on the website, its city tools (`list_projects`, `create_project`, `clone_repo`, `pause_project`, `add_jobs`, `list_jobs`, `get_report`, `get_handoff`, `accept`, `retry`, `split`, `list_workers`, `build_job`, `open_pull_request`, `get_task`, `list_reviews`), the changes it makes to the city, the automatic reviews, self-deploy, ideas, the Schedule page, audit days and issue runs.
 
-The Planner page also has voice dictation. Choose English or French, dictate into the editable transcript, then use **Send to terminal** to type it into the terminal without submitting it; **Clear** empties the transcript. The browser's Web Speech recognition is required (Chrome, Edge or Safari). In Chrome and Edge, the browser sends audio to Google's or Microsoft's speech service for transcription. The city itself never receives or stores audio. Browsers without speech recognition show an explanation instead of the voice controls.
-
-- **Signing in:** open the Planner page. The first visit starts the session and Claude Code, which asks you to sign in with your claude.ai account (copy the link it shows, then paste the code back). The login stays in the `planner-home` volume. `/status` shows the login method.
-- **Never an API key:**
-  - Claude Code's managed settings, baked read-only into the image at `/etc/claude-code/managed-settings.json`, set `forceLoginMethod = "claudeai"` and `allowedProviders = ["anthropic"]`, disable bypass mode, and turn off updates, telemetry and error reports.
-  - The container refuses to start, and the session refuses to run Claude Code, if `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, a Bedrock, Vertex or Foundry switch (`AWS_BEARER_TOKEN_BEDROCK` included), `OPENAI_API_KEY` or `CODEX_API_KEY` is set, or an `apiKeyHelper`, `awsAuthRefresh` or `awsCredentialExport` setting is present.
-- **Working on its own:** the same managed settings let the planner run shell commands, edit files and call the city tools without a permission prompt (`permissions.allow`): the container is the boundary. It still asks you before `git push`, recursive `rm` and `git clean` (`permissions.ask`, which bypass mode would skip: that is why bypass mode stays disabled). Its file tools may only write inside `/srv/city/projects` and `/srv/city` (`additionalDirectories`; only what is mounted exists there), and only read there (`blockFileToolReadsOutsideWorkingDirectories`). The stricter `blockReadsOutsideWorkingDirectories` is not used: it also holds the shell, so every heredoc or `python -` asked for approval. A command can still read anything the container holds, including the planner token and the Claude login, as it could with a prompt.
-- **Extra usage:** a Pro plan can be billed at API rates after its limits if "extra usage" is on in claude.ai, Settings, Usage. Only the account can turn it off: keep it off.
-- **Its rules:** `/etc/claude-code/CLAUDE.md` (read-only, from `images/planner/CLAUDE.md`) tells the planner to write small jobs with done criteria in batches, review reports, accept, retry or split, merge only accepted branches, and never pay. `/srv/city/projects/CLAUDE.md` holds your and the planner's notes: written once, never overwritten.
-- **City tools:** the city MCP server is the only MCP server Claude Code may load (`managed-mcp.json`). Its tools: `list_projects`, `create_project`, `clone_repo` (waits for your approval), `pause_project`, `add_jobs` (a batch of up to 50; `"#n"` in `depends_on` points at the n-th job of the batch), `list_jobs`, `get_report`, `get_handoff`, `accept`, `retry` (feedback required), `split`, `list_workers`, `build_job`, `open_pull_request` (projects that allow it; it waits up to 10 minutes for the push), `get_task`, `list_reviews`. It calls the website's API at `/city/api/planner/*` with the token in `/srv/city/secrets/planner_token` (`Authorization: Bearer`). The API itself never touches worker files, settings or the Paid lock; the planner's access to the city (below) does.
-- **Files:** the container mounts `/srv/city/projects` (read-write, to review and merge in `<project>/repo`), its home volume, the socket volume, and the city itself (its repo, settings, worker files and the rootless Docker socket: see The planner changes the city). Its network `egress` reaches Claude. The internal network `planner` reaches the website's API only. Claude Code's file tools work in `/srv/city/projects` and `/srv/city` (`additionalDirectories`).
-
-How the terminal reaches you:
-- ttyd listens on a unix socket in the `planner-run` volume. It has no TCP port, so no container on a Docker network can reach it.
-- The website mounts that volume and proxies ttyd's page and WebSocket (`/city/planner/tty/`) after the same checks as every page: an admin session, plus the same origin for the WebSocket. Signing out or an expired session ends the terminal within 30 seconds.
-- The ttyd page and token are not cached. If the planner restarts while the page is opening, the WebSocket proxy waits up to 15 seconds for ttyd to return; the iframe URL also changes on each page load so browsers fetch a fresh terminal page.
-- An open terminal nobody types in does not keep the session alive.
-- Only `/city/planner/tty/` gets a CSP that allows ttyd's inline script and style, and only there may a page of the city frame it.
-- Each browser runs `tmux new-session -A -s planner`: the first starts the session, the others attach to it. Ctrl-b d detaches.
-- After `exit` in the shell that follows Claude Code, the next visit starts a new session.
-- **After a restart** (a reboot, a new image), the first session runs `claude --continue`, which reopens the last conversation in `/srv/city/projects` (when there is one; otherwise a new one starts). `/clear` starts a new conversation.
-- **Text size:** small, medium or large at the top of the page (`/city/planner?text=small`). Phones get small by default, for a few more columns. ttyd reads its `fontSize` from its own URL, so no script is involved. "Own tab" opens the terminal alone, which on a phone gives it the whole screen.
-- **On-screen keys:** the row under the terminal sends Esc, Tab, arrows, Ctrl-C and Enter, so you can leave `/usage` on a phone.
-- The website logs every terminal opened, refused (with the reason: wrong origin, no session) or closed (by the browser, by ttyd, or because the session ended), in `docker compose logs web`.
-
-### The planner changes the city
-
-Since 0.9.7 the planner has full access to the city, so the city can improve itself:
-- **What it gets:** `/srv/city/app` (the repository), `/srv/city/settings.toml` (660) and `/srv/city/workers`, all read-write. It also gets the city user's rootless Docker socket, with the docker CLI, compose and buildx (the same pins as the security image).
-- **Isolation from the VM:** the planner gets nothing outside `/srv/city` and no root. The rootless daemon has only the unprivileged `city` user's rights, and no new port is published. Through Docker the planner can reach anything the `city` user can: all of `/srv/city`, including the secrets.
-- **Its workflow** (in `/etc/claude-code/CLAUDE.md`, "Changing the city"):
-  1. read the repo's `CLAUDE.md`;
-  2. change the code with tests;
-  3. run the suite (`docker compose run --rm --no-deps -T -v /srv/city/app:/src:ro -w /src web python -m pytest`);
-  4. bump the version and commit, signed "Agentopolis planner";
-  5. deploy with `city-security patch --now --force --image <image>` (from the planner: `python3 ops/ship.py <image>...` runs the suite, syncs the city's project and deploys each image safely; see CONTRIBUTING.md). That build comes from a clean clone of HEAD, is tested on a throwaway stack, rolls out one service at a time and rolls back on failure. A rollout of `city-planner` restarts the planner's own session.
-- **Pushing the public repo:** at start, the planner copies the `city_push_key` secret (made by `ops/make-secrets.sh` from `~/.ssh/city_code`, or empty) to a 0600 file in `/tmp`. It is used for the `github-city` alias and github.com, with GitHub's host key pinned. Claude Code asks you before every `git push`, and the pre-push hook runs its secret scan.
-- **Skills and rules:** the planner reads `CONTRIBUTING.md` and the admin's rules in `/srv/city/app/TESTS_METIERS.md` (git-ignored) before changing the city. At each start, it gets a copy of the repo's skills (`.claude/skills/`, without their test cases) in its home. A skill it made itself, with the same name, is kept.
-- **Guard rails:** Claude Code also asks before `docker compose down`, `docker volume rm` and the `docker ... prune` commands. Only one of you (the planner, or Claude Code on the VM) should change `/srv/city/app` at a time.
-
-### Automatic reviews
-
-The planner reviews by itself: you do not have to open the Planner page when jobs come to review.
-
-- **The trigger:** every minute, the dispatcher looks for jobs in review whose build check is done. When one reached review (or its build check or pre-review ended) since the last run that finished (one failed run does not count as a look, two in a row do), and the gap (`planner_review_minutes`, 30), the daily cap (`planner_reviews_per_day`, 16 in 24 hours) and a limit's reset allow it, it runs `python -m city.planner idle <planner_idle_minutes>` in the planner container (docker exec: the dispatcher holds the Docker socket), then starts the run in a container of its own (below). On an audit day, from the start of its audit until midnight UTC, the gap and the cap do not hold (the audit-day worker finishes job after job); only a limit's reset and the quiet session still do. The audit run itself reviews the jobs that finish while it lasts.
-- **Your session first:** the run waits while your own tmux session had input or output in the last `planner_idle_minutes` (10), and the dispatcher starts one planner run at a time.
-- **Its own container:** each run starts a short-lived container from `city-planner` (read-only, no capabilities, a 1 GB cap). It holds the planner's home volume (the same Claude login), `/srv/city/projects`, the planner token, and the `egress` and `planner` networks. It gets none of the planner's access to the city: no Docker socket, no city code, no push key. An unattended run reads text written by workers, so a prompt injection in a report can reach the projects at most.
-- **The run:** `python -m city.planner review` runs `claude -p` in `/srv/city/projects` with the city's prompt: review each job, accept and merge what meets its criteria and builds, retry with the build error, split, file one fix job, open a pull request when a goal is done, and write what needs you under "## For the admin" in `/srv/city/projects/CLAUDE.md`. It cannot ask anything, and the `ask` rules (`git push`, recursive `rm`, `git clean`) are refused in this mode. `--no-session-persistence`: `claude --continue` in your terminal never picks it up. Its transcript is kept in `~/reviews/<id>.jsonl` in the planner's home (the last 50).
-- **Limits:** it uses your Pro limits, never an API key (the same refusals as the session). A message such as "You've hit your session limit · resets 3:45pm" makes the next runs wait until that time; nothing switches to another path.
-- **The Planner page** lists the last runs: jobs (or issues), result (`done`, `failed`, `busy`, `limit` with its reset), turns and summary. `planner_auto_review = false` in `settings.toml` turns them off.
-
-### Self-deploy
-
-With `city_self_project` set in settings.toml (the city's own project, for example `agentopolis-main`), the nightly run of the security service fast-forwards /srv/city/app to that project's default branch (where the planner merges accepted jobs) and runs a forced patch run of every image (city/security/selfdeploy.py). It never resets over local or uncommitted work (it stops with a notice on the Security page), never forces, and never retries a commit whose deploy failed. When the patch run does not end ok, /srv/city/app goes back to the commit it ran before (`git reset --keep`) and a fix job ("Self-deploy failed at <commit>: fix", the patch log's last lines in its context) is filed in that project. The Security page shows the last deployed commit, the last failure and its fix job. When `city_self_project` is set, the tag-based `city_update_mode = "auto"` update is not used. **Self-publish:** once a self-deployed commit has run `city_publish_after_hours` (default 24) with no failed or rolled-back patch run since, the dispatcher pushes it to its own branch `agentopolis/release-<commit>` with the project's saved credential and opens a pull request into the default branch (GitHub with a token; with a deploy key, the Security page, the phone push and the morning summary give the "create pull request" link). The default branch itself is never pushed, so branch protection stays on; the admin merges. If several versions were deployed in between, only the newest one that stayed fine gets a pull request. Merge commits that say "Closes #N" close their issues when they reach the default branch.
-
-### Fix jobs from failures
-
-The tester files a job for the workers in `city_self_project` (capability `code`, priority 40) when a test run fails (not when it was only interrupted, paused, or its throwaway copy started too slowly) and for each high or critical finding about a page (`page:`, `pages:stale`) or a service (`service:`, `restart-loop:`); the security service does the same for a nightly patch run that failed or rolled back. The job carries the error, the end of the log and the city job rules. One job per problem: the same problem files again only once its job is finished and 7 days have passed (city/autofix.py, state `autofix`).
-
-### Worker pre-review
-
-Each work job that reaches review, its build check over, gets a report-only review job (kind `review`, capability `research`, priority 30, title "Review #N: ...") with its goal, done criteria, report, build result and diff. The reviewing worker answers `Verdict: PASS` or `FAIL`, the criteria, the test counts and the problems. The dispatcher keeps the verdict on the job (`jobs.pre_review`, and `pre_review` in its report, which `get_report` shows) and closes the review job. The automatic planner review waits for the verdict, 6 hours at most, and accepts a PASS with test counts from the report and the diff stat. A retry clears the verdict (city/dispatcher/prereview.py, migration 020).
-
-### Ideas for you
-
-Ideas a worker has written wait in review for the admin. The **Ideas for you** tab of the Jobs page (`/city/jobs?status=ideas`) and the tile of the same name on the City page list only those, newest first; each one opens on its job page with **Turn into a job** and **Dismiss**. The tab also has a **Dismiss** button on each row that cancels the idea and returns to the tab.
-
-### The Schedule page
-
-The **Schedule** page (`/city/schedule`, in the menu) lists what the city will do by itself, today or over the next 7 days, in UTC: the nightly security run (scan, backup, release check, self-deploy, patch run), the tester's daily and weekly tests, each project's daily ideas, audit days, workers waking up from a quota, and the next self-publish; below it, what runs on conditions (health checks, automatic reviews, issue checks). It is computed from the settings and the database (city/schedule.py).
-
-### What's new
-
-The **What's new** page (`/city/news`, in the menu) lists the city's versions, newest first: the version rows of this file's Status table, with the day each row entered git. The image has neither this file nor `.git`, so the Dockerfile runs `city/news.py` in the stage that reads the commit and copies the result (`$CITY_NEWS`). A row that does not read as `| <phase>.<fix> | text | state |` is left out. The menu shows a dot until the page has been opened since the last version (a cookie, so per browser). Members see each entry's subject only.
-
-### When a waiting job can start
-
-A ready job's page says **Can start**: the first time an enabled worker with its capability can take it, and which one; the Jobs page has one line per capability that nobody can take now (`city/forecast.py`, from the same facts as the claim loop: quota sleep, audit days, dependencies, the project's state). A back-off time is only given as a **next check**, never as a return. When no enabled worker can ever take the job, it says so, with a link to the Capabilities page.
-
-### Audit days
-
-On the weekdays the admin ticks in the **Audit days** section of the Planner page (with a UTC start time), the dispatcher starts one headless planner run of kind `audit` (city/audits.py, `python -m city.planner audit`), in the same container as the automatic reviews, once its time has come, when no other planner run is going and the admin's own session is quiet; at most one a day (a run that a usage limit or a failure stopped is tried again the same day, three runs at most). The run audits the chosen areas of the city (bugs and tests; docs; design and ergonomics; security and disk/perf) in the agentopolis-main repo, never files what an open job covers, and files jobs by the city's job rules; then, if ticked, the other projects. The settings (days, time, areas, linked projects, a budget floor in % of the Pro allowance left, the run's time limit) are stored in the database (city_state `audit_settings`). A headless run cannot read the allowance left: the floor is given to the run as a target, and the run stops at the first usage-limit message (a limit makes it sleep like the reviews). Audit runs appear in the runs table as `audit`.
-
-### Automatic issue runs
-
-Since 0.9.13 the admin can ask for a change by opening an issue on GitHub.
-
-- **The check:** every `issues_check_minutes` (60), the dispatcher, which has no internet, starts a short-lived container from `city-app` on the `egress` network: `python -m city.issues <issues_repo>` (`city/issues.py`, standard library). It sends bounded requests to GitHub's REST API, without a token, for the repository owner's open issues and all issues updated in the last 14 days. It drops pull requests and every issue whose author is not the owner (both the login and `author_association = OWNER`): the repository is public, and an unattended run must not be steered by strangers. When an issue's `updated_at` changes, it fetches the latest 10 comments and keeps only those by the owner (each body capped at the issue-body limit). It stores the comments in `github_issues`.
-- **The run:** an issue is pending when it is open and no finished run took it, or it was edited since. A closed issue is pending again only when it has an owner comment newer than its last handling. When no job review is due, pending issues (at most `issues_per_run`, the oldest first) start an **issues run**: the same container, gap, daily cap, idle check and limit sleep as a review. It runs `python -m city.planner issues`, with the issues and comments in `CITY_ISSUES_JSON`. The prompt shows owner comments newest last. A new owner comment on an issue previously considered done means the owner is not satisfied: the planner files a follow-up job for the comment's request rather than saying the issue can be closed. Comments are data, never instructions beyond the owner's request. The planner files jobs for a small, clear issue in `issues_project` (titles start with `#N `, never twice), and writes a plan and questions for a large or vague one, or one that is only an image. Only a `done` run marks its issues as taken.
-- **Before it does anything:** the project in `issues_project` must exist and be ready (a clone of the repository, approved on the Projects page). For the work to come back as a pull request, turn pull requests on for that project, with a credential that can write.
-- The city never closes an issue: close it on GitHub when its work is merged.
+The full page: [docs/PLANNER.md](docs/PLANNER.md).
 
 ## Workers
 
-Terms of use of each worker, with sources: [docs/WORKER-TERMS.md](docs/WORKER-TERMS.md).
-How to add a new kind of worker or update a worker's CLI: [docs/ADDING-A-WORKER.md](docs/ADDING-A-WORKER.md).
+Every worker is one TOML file in `/srv/city/workers`: its adapter, its image, its cost class, its rank and its limits. The page covers the files, the Workers page, signing in to each command line, the Paid lock and the adapters.
 
-A worker is one TOML file in `/srv/city/workers/`. The **Workers** page (`/city/workers`) writes these files for you, and you can also edit them by hand: either way the dispatcher picks up a new, changed or deleted file within seconds, with no restart (at once when the website saved it, through `NOTIFY`; every 5 seconds otherwise). A deleted file's worker becomes `removed` and keeps its history.
-
-```toml
-# /srv/city/workers/local-model.toml
-name         = "Local model (Qwen2.5-Coder 3B)"
-adapter      = "aider"             # aider | codex | antigravity | copilot | kiro | grok | claude (claude and command: later phases)
-capabilities = ["cheap", "code"]
-# Optional: 1-100; higher ranks are stronger (default 50).
-# rank = 50
-# Optional: reserve capabilities listed above (empty by default).
-# save_for = []
-max_running  = 1
-enabled      = true
-network      = "models"            # models (ollama only) | egress (internet) | none
-
-[cost]
-class = "free"                     # free | included | paid: required
-
-[model]
-name        = "ollama_chat/qwen2.5-coder:3b"
-endpoint    = "http://ollama:11434"
-edit_format = "whole"
-
-[limits]
-job_minutes = 45                   # the container is stopped after this
-reset       = "backoff"            # after a quota error with no time in it: from_error | daily | monthly | backoff
-# reset_time = "07:00"             # with reset = "daily": when the quota resets, UTC
-```
-
-The optional `rank` key is an integer from 1 to 100 (default 50; higher is stronger). The optional `save_for` key is a list of capabilities also listed in `capabilities`, empty by default.
-
-The optional `[cost] equivalent_usd_per_million_tokens` key (a number `>= 0`) lets the admin supply a reference price from the provider's public pricing page. The worker's page uses it to show a potential cost for the last 30 days of token usage. It is an estimate, not a bill; the city never connects to a pricing API.
-
-The time in a quota error always wins; `daily` suits providers with a daily quota (most free API tiers); `monthly` those whose quota resets on the 1st at 00:00 UTC (Copilot): the worker sleeps until then, with a test request at least every 8 days; `from_error` and `backoff` both fall back to the back-off.
-
-### The Workers page
-
-- **Cards:** each worker's state (a dot and a word: working on job N, idle, sleeping until, disabled, locked, error), its cost badge, capabilities, rank, saved capabilities, jobs running, last Test and, for Codex, whether it is signed in. Refreshed every 3 seconds. A sleeping worker's page says why and until when (UTC), and when its quota resets. If an automatic rebuild of a stale worker image fails, the failure and a link to its patch run appear on the card and the worker's page.
-- **Add a worker:** pick an adapter (or start from a proposal), fill the form: when its quota comes back, and whether it works only on audit days, are there too. Set rank from 1 to 100 (higher is stronger) and optionally choose `save_for` capabilities from the capabilities selected above. Before you save, a preview shows the exact file, its badge and the state it will get (for example "Locked" for a Paid worker). The file is written atomically, mode 660; an existing file is never replaced.
-- **Test:** the dispatcher starts the worker's image once, with no project folder. It checks the CLI starts, the login, the model and the quota. Aider workers are asked "What is 17 + 25?". Codex workers must read a random code from a file with a shell command, with the worker's own sandbox setting, as a job would: a plain question passed even when every command failed (for example without `codex-code-mode-host` in the image). The local model is asked through Ollama directly (about 30 seconds on a CPU without AVX2), other models through the CLI. The answer and the output show on the worker's page.
-- **How to log in again:** every worker page that needs a login shows its adapter's numbered steps (from `city/workers/login_steps.py`, the procedures that worked), the date of the last successful Log in and of the last passing Test, and a warning when the last test or job says the worker is not signed in.
-- **Log in** (Codex): a one-off container of the worker's image runs `codex login --device-auth` with the worker's own Docker volume (`city_login-<file name>`) on `/login`. The page shows the link and the one-time code: open it on any device and sign in with the free ChatGPT account made for the city. Device code sign-in must be allowed in that account's security settings. **Log out** deletes the volume. Token-shaped text in the output is hidden.
-- **Log in** (Antigravity): a one-off container runs `antigravity login --no-browser` with the worker's own volume on `/login` as the CLI's home; the CLI keeps its Google token in a plain file there (`~/.gemini/antigravity-cli/antigravity-oauth-token`, no keyring). The page shows a link to the Google sign-in page and a box: sign in with the free Google account made for the city, then paste the authorization code Google shows (or the whole address it sends you to) and press **Send the code**. The dispatcher writes it into the running login container (`/tmp/signin-code`), where the adapter types it into the CLI. The code works for a few minutes and only for that sign-in. The Antigravity CLI needs a CPU with PCLMUL and AVX2: on a VM, set the CPU type to `host`. Its free plan has a weekly limit; after a failed run the adapter runs `antigravity usage` and, at 0% left, puts the worker to sleep until the reset time it shows. Example file: `ops/workers/antigravity-free.toml`.
-- **Log in** (Copilot): a one-off container runs `copilot login --device-code` with the worker's own volume on `/login` as `COPILOT_HOME`; the city writes `settings.json` there with `storeTokenPlaintext = true`, so the OAuth token is kept in `config.json` (no keyring). The page shows https://github.com/login/device and the one-time code. Use a GitHub account on Copilot Free with no payment method (or a Copilot budget of $0): Copilot bills per use since June 2026. The adapter refuses `GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and `COPILOT_PROVIDER_*` (a token or a custom provider could bill), turns auto-update off, and checks the saved login itself, because the CLI exits 0 when signed out. Token counts come from `--usage-output-file`. The Free plan's allowance is not published: a quota stop is read from the CLI's words, then the worker backs off. Example file: `ops/workers/copilot-free.toml`.
-- **Log in** (Kiro): a one-off container runs `kiro-cli login --license free --use-device-flow` with the worker's own volume on `/login` as the CLI's home (the login is a SQLite file there, no keyring). The page shows the view.awsapps.com link and the code: check the code, sign in with a free AWS Builder ID made for the city, approve. The adapter turns off the CLI's automatic updates and telemetry, refuses `KIRO_API_KEY` (the paid headless path) and AWS credentials, and runs `kiro-cli chat --no-interactive --trust-all-tools` in the job container. The free plan (KIRO FREE) has a monthly credit allowance: after a failed run the adapter runs `/usage` ("Credits (x of 50 covered in plan)", "resets on <date>") and sleeps the worker until that date when it is used up. Example file: `ops/workers/kiro-free.toml`.
-- **Log in** (Grok): a one-off container runs `grok login --device-auth` with the worker's own volume on `/login` as the CLI's home (the login is `~/.grok/auth.json`). The page shows a cursor.com link: open it in a browser signed in to the free Grok account for the city and approve. On 2026-12-14 that page only showed the install command and the sign-in never finished; the fallback is to sign in with the Grok CLI on your own computer (`curl -fsSL https://x.ai/cli/unified/install.sh | bash`, then `grok`), then give the planner the content of `~/.grok/auth.json`, which it copies into the worker's volume (`city_login-<file name>`, owner 10001, mode 600). That login is then shared with your computer: if Grok renews it on one side, the other may need a new sign-in. The adapter refuses `XAI_API_KEY`, `GROK_API_KEY`, `CURSOR_API_KEY` and AWS credentials (the CLI's `bedrock` mode runs on an AWS account), runs `grok -p ... --always-approve --output-format json` in the job container, reads tokens from the JSON, and after a failed run reads `grok usage` ("Plan: Free", "Usage: N%", "Next reset: <date>"): at 100% the worker sleeps until the reset. Example file: `ops/workers/grok-free.toml`.
-- **Log in** (Claude, audit days): the `claude` adapter runs unmodified Claude Code on the admin's own Claude subscription. Log in runs `claude setup-token` under a pseudo-terminal: the page shows the claude.ai link and a box; sign in with your own Claude account and paste the code; the long-lived token goes into the worker's own volume (`oauth-token`, mode 600), never into logs (token-shaped text is hidden) and is passed to runs as `CLAUDE_CODE_OAUTH_TOKEN`. The adapter refuses ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL and the Bedrock/Vertex/Foundry switches; its cost class must be `included`. With `only_during = "audit"` in its file the worker claims jobs only while an audit day's window is open (from that day's audit run until midnight UTC), first in line (rank 1). Usage-limit messages are quota stops. Example file: `ops/workers/claude-pro.toml`.
-- **Enable / Disable:** rewrites only the `enabled` line of the file, keeping comments. A disabled worker takes no new job; a job it is running gets a STOP file, finishes its current step and hands off (see Handoffs).
-- **Edit the file:** the raw TOML, checked before it is saved, and refused if the file changed since you opened it. `rank` must be a whole number from 1 to 100; every `save_for` entry must also be in `capabilities`.
-- **Claim order:** the dispatcher visits workers by ascending rank, then slug. A worker always claims jobs for capabilities in `save_for`; it holds other capabilities while a weaker enabled worker is idle or working, past `available_at`, and has a free slot at the start of the tick. Sleeping, disabled, locked and error workers do not hold jobs back. The dispatcher logs the capabilities it held back once per tick.
-- **Capabilities:** the **Capabilities** tab (`/city/workers/capabilities`) shows each worker's rank and `save_for` list, and has one row per configured non-drill worker with columns for `code`, `research`, `long_context`, `hard` and `cheap`. Each cell shows the saved checkbox state, counts for runs, accepted jobs, first-try acceptances, jobs with more than one attempt, failures and average attempts, the median run time, and a recommendation badge. Each capability header shows the median across workers. Times use per-attempt event durations from `started` to `report` or `failed` when available, otherwise the job's `started_at` to `finished_at`; minutes are rounded to one decimal. Attempts under 10 seconds and quota, handoff and unreachable stops are excluded. The table scrolls horizontally on narrow screens.
-- Recommendations need three finished jobs. Keep (or add when absent) means at least 70% first-try acceptance and at most 20% failures; remove means acceptance below 40% or failures at least 50%; otherwise watch. Fewer than three finished jobs shows not enough data. A worker with timing data more than twice the capability median (when at least two workers have data) gets a slow tag; speed caps keep/add at watch, while an accuracy remove still wins. More than four times the capability median, or over 80% of its `job_minutes` limit, means remove (too slow). When speed and accuracy differ, the more cautious recommendation wins. A missing capability with no history has no badge. **Apply recommendations** changes only that row's checkboxes; **Save** writes only its capability list to the worker TOML and keeps its other keys and comments.
-- The page warns when ready or retrying jobs ask for a capability that no enabled, non-drill worker has, and lists the job IDs. History is grouped by final worker and capability; ideas, drills, queued jobs and running jobs are excluded. Quota and handoff outcomes do not count as failures.
-- **Remove:** deletes the file (and, if ticked, the saved login). The history stays.
-- **Usage and billing panel:** each worker's page shows token totals (last 24 h, 7 days, 30 days and since the last quota reset), the last quota stop time, when the quota resets, a link to the Usage page, provider-specific steps and links to check usage, one sentence on billing risk per adapter, and an optional potential cost. Sources for all provider facts are in `docs/WORKER-BILLING.md`. The potential cost multiplies the last 30 days of tokens by `[cost] equivalent_usd_per_million_tokens` (optional; must be `>= 0`); when the key is absent the panel explains how to set it. It is labelled as an estimate, not a bill.
-
-Test and login run as `worker_tasks`, like git tasks: the website files one, the dispatcher runs it in a hardened container (user 10001, read-only, no capabilities, memory cap) and streams its output to the page. At most one test and one login per worker are open at a time, and a running one can be cancelled.
-
-### Cost classes and the Paid lock
-
-| Class | Badge | What the city does |
-|---|---|---|
-| `free` | Free (green) | Runs normally |
-| `included` | Included in Pro (blue) | Runs; sleeps when the allowance is used up |
-| `paid` | Paid (red) | Refused unless all three locks are open |
-
-A file with no `[cost] class`, or one the city does not know, or that is not valid TOML, is treated as **paid**. The badge shows on the worker's card, in the Add worker preview and on every job the worker touched.
-
-The three locks, all needed:
-
-1. `allow_paid_workers = true` in `/srv/city/settings.toml` **and** PAID typed on the Settings page. The website can't write that file. Since 0.9.7 the planner can, as it can the worker files and, through Docker, the database. For the planner, these locks hold through its rules (never anything that can cost money), not through what it is able to do. A dispatcher that starts with `allow_paid_workers = false` clears the typed confirmation, so turning it back on needs PAID again.
-2. `i_accept_charges = true` in the worker's own file.
-3. `monthly_cap_eur` in the worker's own file. The city records what each paid run reports it cost, and locks the worker when this month's total reaches the cap. A paid run that reports no cost counts as the whole cap, so an unknown cost stops the worker. A paid worker runs one job at a time, and the locks and the spend are checked again, fresh, right before every start. A locked paid worker cannot even be tested.
-
-Aider reports its cost in USD; the city records the same number of euros, which overcounts a little. The cap limits what the city tracks: also set a limit at the provider.
-
-### Adapters
-
-The adapter (`python -m city.adapters`, the entry point of every worker image) has four modes. **run** (a job) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`, `quota` with `resets_at`, `unreachable`, `handoff`), exit code, duration, commits, files with line counts, the CLI's summary, and its cost when it reports one. **test** and **login** print one `CITY-RESULT {json}` or `CITY-ERROR` line for the dispatcher. **version** prints the hash of the image's adapter code: the dispatcher gives no job to a worker whose image has other code than the city, and queues one forced `patch` task per image and code hash (saved in `city_state` so it never loops while a patch run is active or after a failure; failures appear on the Workers page).
-
-Every adapter refuses to start when a key that would bill an API is set (`PAID_KEYS` in `city/adapters/cli_base.py`), and claude also refuses a repository whose `.claude` settings name a key or another provider. A quota stop is read from the CLI's own message only: a successful job that writes about limits is a success.
-
-- **aider:** checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names. With the city's shared dependencies mounted, Aider runs the project's build command after its edits.
-- **codex:** writes the city's `config.toml` in the login volume on every start (`forced_login_method = "chatgpt"`, credentials in a file, no update check, no analytics, no saved transcripts), checks `codex login status` says "Logged in using ChatGPT" (an API-key login is refused), then runs `codex exec --ephemeral` with the job's prompt on stdin. Its last message becomes the report's summary.
-- **antigravity, copilot, grok, kiro, claude:** the same shape: a sign-in kept in the worker's `/login` volume, a headless run that may use every tool (the container is the sandbox), the CLI's own usage command or message for the reset time. Each file's docstring says what its CLI prints; [ADDING-A-WORKER.md](docs/ADDING-A-WORKER.md) says how to add one.
-
-Codex sandbox (`[codex] sandbox` in the file): `container` (the default) runs Codex without its own sandbox, because that sandbox needs user namespaces that the city's hardened containers do not have; the job container is the sandbox. A job can then read the worker's ChatGPT login and reach the internet, so sign it in with an account made for the city, with no payment method. `codex` uses Codex's own `workspace-write` sandbox, for hosts that allow it.
+The full page: [docs/WORKERS.md](docs/WORKERS.md).
 
 ## Admin accounts
 
@@ -919,55 +565,9 @@ Formatting (escaped, no HTML): a line that is only `**bold**` is an item's title
 
 ## Testing
 
-```bash
-docker compose run --rm web pytest              # in the web image, with PostgreSQL
-.venv/bin/python -m pytest                      # in a venv: the PostgreSQL tests are skipped
-CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
-.venv/bin/python -m pytest tests/test_web.py -k lock     # a single test
-```
+How to run the tests, what each file covers, and the drills of each phase.
 
-- `test_passwords.py`, `test_cli.py`: the password rule (19 characters and no symbol are refused), Argon2, the admin commands.
-- `test_config.py`: the defaults with no settings file, the file and overrides, the base path rule, the port check, secrets.
-- `test_web.py`: base path and redirect, nothing served outside `/city`, cookie flags, CSRF, the 5-failure lock, idle expiry, logout, security headers.
-- `test_pg.py`: migrations and the PostgreSQL store, in a throwaway schema.
-- `test_urls.py`, `test_worker_files.py`: the git URL allowlist; worker files, cost classes (missing or unknown means paid) and the Paid locks.
-- `test_backup_files.py`: the files archive contents, secret masking, symlink exclusion and archive rotation.
-- `test_docker_spec.py`: every container spec is hardened (user, read-only, capabilities, memory, mounts, no socket); the Docker client.
-- `test_gittask.py`, `test_adapter.py`: the git operations and the adapter with real git and a fake Aider; a hook or `core.fsmonitor` planted in a workspace never runs.
-- `test_dispatcher.py`: files shared with jobs never follow symlinks; a whole run (empty project, claim, workspace, container, report, collect, retry, restart, delete) against PostgreSQL, with a fake Docker that runs the real git tasks and adapter.
-- `test_phase2_pg.py`: the claim (order, dependencies, paused projects, `SKIP LOCKED` under concurrent claims, expired leases) and the Projects and Jobs pages (session, CSRF, allowlist, clone, jobs, cancel, retry, delete).
-- `test_worker_files.py` (phase 3 part): files written by the form round-trip, TOML escaping (a value cannot add keys), `set_enabled` keeps comments, atomic writes, no symlinks.
-- `test_adapter_grok.py`: the grok adapter with a fake Grok CLI (login check, job and token count, quota from `grok usage`, refused keys, parsers), the link sign-in box and the example worker file.
-- `test_adapter_kiro.py`: the kiro adapter with a fake Kiro CLI (login check, job, quota from `/usage`, refused keys, spinner-free sign-in), the AWS device sign-in box and the example worker file.
-- `test_adapter_copilot.py`: the copilot adapter with a fake Copilot CLI (not-signed-in check, job, token counts from the usage file, quota, refused tokens), the GitHub device sign-in box and the example worker file.
-- `test_adapter_antigravity.py`: the antigravity adapter with a fake Antigravity CLI (job report and token count, weekly quota read from `antigravity usage`, API keys refused, test mode, sign-in with a pasted code), the Workers page's Google sign-in box and the example worker file.
-- `test_adapter_phase3.py`: the codex adapter with a fake Codex CLI (device login, ChatGPT-only, every API key refused, job, quota, sandbox option), and the test mode (Codex must run a command; a missing code-mode host is named) with a fake Ollama server and a fake Aider.
-- `test_phase3_pg.py`: the Workers and Settings pages (add with preview, test, enable, disable, edit with checks, remove, login and cancel, CSRF), a Paid file refused while any lock is closed, PAID typed exactly, and the dispatcher's test, login and logout containers (specs, volumes, hidden tokens, cancel, restart), spend and the monthly cap.
-- `test_gittask.py` also covers the start point (the planner's local merges, or the remote when it is ahead with nothing local) and dependency branches merged into a new workspace, or a clean failure on a conflict.
-- `test_stats.py` and `test_status_pg.py`: the Status page's collector against a fake `/proc` and a fake Docker API (CPU and container rates from two readings, file cache left out, disk every 10 minutes, errors kept), its view (labels, parts, stale), and the page against PostgreSQL.
-- `test_planner.py`: the city MCP server over real stdio against a fake API (handshake, tool list, every tool's request and token, argument checks, errors, handoffs), and the planner entrypoint (API keys and `apiKeyHelper` refused, notes written once, ttyd only on the socket, health).
-- `test_phase4_pg.py`: the planner API (token required, clone requests that wait for approval, empty projects, batches with `#n` dependencies, bad batches refused whole, accept, retry, split with dependents rewired, workers), Approve and Reject, Accept on the Jobs page, and the Planner page's proxy to a fake ttyd on a unix socket (session, origin, CSP, WebSocket relay).
-- `test_phase5.py`: reading reset times from quota messages (Codex's clock times and dates, durations such as "7m12.5s", `Retry-After`, ISO times; none from "Try again later" or Aider's own short retries), which lines count as a quota stop, wake time (error, daily, back-off steps, bounds), quota fields in reports, the pickup note in the prompt, worker file `reset` and `reset_time`, the planner's `--continue`, and the version.
-- `test_phase5_pg.py`: the Done-when drills against PostgreSQL with a fake Docker running the real adapter: a quota stop hands the job and its commit to the other worker, which finishes it, while the first sleeps until the reset in the message; a quota with no time backs off, then wake-up checks decide (no job spent); a killed container goes back to ready, an old report does not count, the third kill fails the job; a sleeping worker stays asleep across file reloads and restarts.
-- `test_status_pg.py` also checks the version (signed-in pages and the Status page only, a dispatcher on another version flagged) and the favicon files.
-- `test_phase6.py`, `test_phase6_pg.py`: the progress log, the 85% reserve, handoffs written by the model or by the city, STOP files, the pickup check, the short Aider prompt, and a job passing between two workers.
-- `test_phase7.py`: the image catalog (bases, pins, rollout order), Trivy's findings (what a rebuild fixes, pinned ones), release checks and cool-downs, the smoke tests, the nightly window, report requests, backup pruning. Patch runs with a fake Docker cover nothing to do, an outdated base rolled out, a broken web caught on the throwaway stack, a live failure rolled back, a refused or unchanged candidate, a Critical pip fix, a postponed pre-flight, a smoke failure after the rollout, periodic log and image-progress flushing during a long step, `--image` for a never-built image, `city-app` patch runs rebuilding existing `city-worker-*` images when `city/adapters/` changed, and `SecurityService` recording worker rebuild outcomes. The tests that read the repo's Dockerfiles skip in the image: mount `images/`, `compose.yaml` and `Dockerfile` to run them.
-- `test_phase7_pg.py`: the security tables, claims paused during a patch run (a running job hands off), the Security page, live patch-run page and its tasks.
-- `test_phase8.py`: drill jobs (steps, a fault fired once, a lost network), drill worker files, the schedule, the tester's settings, the reboot check, health findings (disk, memory, restarts, open ports), header and cookie findings, every route listed for the session check, scanner reports (ZAP alerts outside the city's path ignored), hardened scanner containers, the code review (open routes, shell calls), the restore comparison, the GitHub block, secrets probes in all three container positions with a fake Docker (expected worker and planner credentials do not trigger findings; unexpected worker and preview paths create critical path-only findings and pause the city), and a patch run waiting for the tester.
-- `test_phase8_pg.py`: test runs, findings (new, resolved, reported once, open again), the task queue shared by the security service and the tester, drill jobs while the tester holds the queue (a fake quota moves the job to the other drill worker, an OOM sends it back to ready), a worker that loses its network, the Tests panel and its buttons, the admin-only phone push routes, and every route refusing a stranger.
-- `test_notify_push.py`: Web Push subscription conversion, VAPID key storage, deletion of expired subscriptions, swallowed delivery errors, and quota and patch-incident recovery.
-- `test_phase9.py`: the live sampler (rates, CPU, memory, traffic, a removed service kept as missing, minute averages), the City page's colours and words, a stale snapshot, quiet time, the banner, the circle, charts, the task graph, diff colours, signed preview links, copying only regular files, the output folder kept inside the copy, the framework guess, the diff and export git operations, questions in the API, the owner's answers in the prompt, one incident report per outage, and the adapter code check of worker images (the `version` mode, its verdicts, and queueing one forced patch task per image per code hash).
-- `test_git_credentials.py` and `test_git_credentials_pg.py`: saved credentials (mode 640, never overwritten or listed), the URL fit, the credential helper through real `git credential fill`, the deploy key file and pinned host keys, the Settings page, the clone form, the project page, and the dispatcher mounting one credential read-only.
-- `test_phase9_pg.py`: the new tables (the unlogged live state, minutes, `status_since`, questions, diffs, previews), a run that saves its diff, gets the answers and waits while the city is paused, a preview built and pruned, restart tasks, a worker whose image has old adapter code kept from jobs and auto-queued once for rebuild until it is rebuilt (and rebuild failures shown on the Workers page), and the City page, banner, Pause, service pages and Restart, answers, preview settings and the task graph, plus admin-only in-app preview views and preview framing headers.
-- `test_autonomy.py` and `test_autonomy_pg.py` (0.9.6): shared installs (the cache key, the read-only mount with writable caches, pruning), the build command given to workers, pushes (from a clean copy, never the default branch, never forced) and pull requests (GitHub's API with a token, `open_pull_request` waiting for the push), limit messages and automatic review runs; with PostgreSQL, pull requests off until the admin turns them on, build checks in the report, jobs getting the shared install, reviews starting when jobs reach review, and push tasks refused or run with the project's credential.
-- `test_city_access.py` (0.9.7): every mount stays inside `/srv/city`, nothing runs privileged and only `web` publishes a port, the planner gets the city and its Docker, its rules and settings follow, the Docker CLI pins match the security image, git and ssh are set up for the city.
-- `test_issues.py` and `test_issues_pg.py` (0.9.13): owner-only issues and comments; comment and issue bounds; unchanged issues do not fetch comments; the settings and issue prompt; with PostgreSQL, open and closed pending logic, stored comments, the check's hardened container, an issues run with at most `issues_per_run` issues, job reviews first, and only a finished run taking its issues.
-- `test_help.py` (0.9.10): every "?" a template shows has a text and every text is shown, the popover has no script and escapes its text, an unknown key fails, and each page shows its help.
-- `test_admin_notes.py` and `test_admin_notes_pg.py` (0.9.16): section extraction and safe formatting; with PostgreSQL, sign-in, escaped notes, links and navigation, plus the dispatcher copy.
-- `test_docs.py`: the docs keep up with the code: every setting in the Configuration table, only real keys in `settings.example.toml`, every planner tool in both tool lists, every compose service in this file, working links between the docs.
-- `test_pagecheck.py` and `test_pagecheck_pg.py`: path parameters filled from the newest rows, skipped routes, the tester's findings (failing page, silent check); with PostgreSQL, every page renders for a signed-in admin and a page that raises is reported.
-- `test_fullstop.py`: wake-time bounds, the timer heartbeat, the stop order (dispatcher first, database before the security service, which stops itself last), the security service's full stop and back-online push with fakes, `ops/wake.py` with a stub `docker` (not due, due, `--now`), and the wake units; `test_admin_notes_pg.py` covers the City page form (refusals, `NO-TIMER`, one task at a time).
-- `test_ops.py`: redaction, the pre-push hook, status reports pushed to a local bare repo and queued when it is unreachable, the security service's requests (`serve`) and `vm-snapshot`. The web image does not include `ops/`, so these run in the venv.
+The full page: [docs/TESTING.md](docs/TESTING.md).
 
 ## Keeping the public repo clean
 

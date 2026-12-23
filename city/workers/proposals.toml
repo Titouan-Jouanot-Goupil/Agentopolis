@@ -61,7 +61,7 @@ adapter = "grok"
 model = "Grok Build's default model for the free plan."
 tier = "Free Grok (Grok Build) account"
 limits = "Small monthly allowance; grok usage shows the percentage used and the next reset. Give it cheap jobs."
-how_to_add = "Add it here and press Log in; if the approval page only shows the install command, sign in with the Grok CLI on your own computer and give the planner ~/.grok/auth.json (README-LARGE.md, Log in (Grok))."
+how_to_add = "Add it here and press Log in; if the approval page only shows the install command, sign in with the Grok CLI on your own computer and give the planner ~/.grok/auth.json (docs/WORKERS.md, Log in (Grok))."
 source_url = "https://x.ai/cli/unified/install.sh"
 paid = false
 prefill = { name = "Grok (free)", slug = "grok", adapter = "grok", capabilities = ["cheap"], rank = "35", cost_class = "free", cost_note = "Grok Build free plan, monthly allowance", reset = "from_error", network = "egress", job_minutes = "45" }

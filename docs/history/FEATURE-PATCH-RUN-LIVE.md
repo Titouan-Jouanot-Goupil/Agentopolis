@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.47. Kept as history; what is true today is in the manual.
+
 # FEATURE-PATCH-RUN-LIVE
 
 GitHub issue: #64. Version: unchanged (0.9.39).

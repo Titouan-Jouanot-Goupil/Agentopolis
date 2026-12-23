@@ -417,7 +417,7 @@
   "Ideas for you": "Idées pour vous",
   "Ideas per day (1-5)": "Idées par jour (1 à 5)",
   "If that page only shows the install command (it did on 2026-12-14), use the fallback: on your own computer run curl -fsSL https://x.ai/cli/unified/install.sh | bash, start grok and sign in.": "Si cette page n'affiche que la commande d'installation (c'était le cas le 2026-12-14), passez par votre ordinateur : lancez curl -fsSL https://x.ai/cli/unified/install.sh | bash, démarrez grok et connectez-vous.",
-  "If the page only shows an install command, the sign-in cannot finish from here: see \"Log in (Grok)\" in README-LARGE.md for copying the login from your own computer.": "Si la page n'affiche qu'une commande d'installation, la connexion ne peut pas aboutir d'ici : voir \"Log in (Grok)\" dans README-LARGE.md pour copier la connexion depuis votre ordinateur.",
+  "If the page only shows an install command, the sign-in cannot finish from here: see \"Log in (Grok)\" in docs/WORKERS.md for copying the login from your own computer.": "Si la page n'affiche qu'une commande d'installation, la connexion ne peut pas aboutir d'ici : voir \"Log in (Grok)\" dans docs/WORKERS.md pour copier la connexion depuis votre ordinateur.",
   "Image": "Image",
   "Images": "Images",
   "Improve existing": "Améliorer l'existant",

@@ -53,7 +53,7 @@ afterwards: it holds a copy of the admin's login.
 - `ops/workers/<name>-free.toml` (disabled), `city/workers/proposals.toml` (a test fails
   without a proposal), `tests/test_adapter_<name>.py` (fake CLI: job, login check, quota,
   refused keys, sign-in box, example file; skip the example when ops/ is absent).
-- Docs: README.md (workers row), README-LARGE.md (status row, stack table, layout, build
+- Docs: README.md (workers row), CHANGELOG.md (its row), docs/WORKERS.md, README-LARGE.md (stack table, layout, build
   command, "Log in (<name>)" bullet, adapter list, tests list), CONTRIBUTING.md (image
   lists), docs/WORKER-TERMS.md, docs/WORKER-OPTIONS.md.
 - Bump the version once, run the full suite.

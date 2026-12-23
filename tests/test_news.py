@@ -1,6 +1,7 @@
-"""The What's new page: README-LARGE.md's version rows, and the dot in the menu."""
+"""The What's new page: CHANGELOG.md's version rows, and the dot in the menu."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -44,7 +45,7 @@ def test_the_date_is_the_day_the_row_first_appeared():
 
 
 def test_built_from_a_checkout_and_without_git(tmp_path):
-    (tmp_path / "README-LARGE.md").write_text(README)
+    (tmp_path / "CHANGELOG.md").write_text(README)
     assert news.build(tmp_path)[0]["date"] is None
     if subprocess.run(["git", "--version"], capture_output=True).returncode:
         pytest.skip("no git")
@@ -100,3 +101,14 @@ def test_the_dockerfile_builds_the_file():
     if not path.is_file():
         pytest.skip("not in the image")
     assert "city/news.py /src > /news.json" in path.read_text() and "CITY_NEWS=/app/news.json" in path.read_text()
+
+
+def test_the_real_changelog_reads_as_versions():
+    path = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
+    if not path.is_file():
+        pytest.skip("the changelog is in the repo only")
+    import tomllib
+    text = path.read_text()
+    entries = news.parse(text)
+    assert sum(len(e["items"]) for e in entries) == len(re.findall(r"(?m)^\|\s*\d+\.\d+\s*\|", text)) >= 50
+    assert entries[0]["version"] == tomllib.loads((path.parent / "pyproject.toml").read_text())["project"]["version"]

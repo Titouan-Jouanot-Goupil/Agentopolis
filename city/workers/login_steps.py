@@ -1,7 +1,7 @@
 """How to sign each kind of worker in again: the procedures that worked, shown on the
 worker's page ("How to log in again") and tested to cover every adapter that needs a login.
 
-Keep them short, exact and in the order the admin follows them. README-LARGE.md's
+Keep them short, exact and in the order the admin follows them. docs/WORKERS.md's
 "Log in (...)" bullets describe the same flows in more detail.
 """
 

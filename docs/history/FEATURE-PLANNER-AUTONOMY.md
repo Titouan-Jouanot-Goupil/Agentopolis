@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.6. Kept as history; what is true today is in the manual.
+
 # FEATURE-PLANNER-AUTONOMY
 
 GitHub issues #10 (pull requests), #9 (dependencies, build checks), #5 (planner reviews by itself). Version 0.9.6.

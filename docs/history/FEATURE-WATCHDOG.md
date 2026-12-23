@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.48. Kept as history; what is true today is in the manual.
+
 # FEATURE-WATCHDOG
 
 GitHub issues: #160. Version: 0.9.39 (unchanged).

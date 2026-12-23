@@ -16,7 +16,7 @@ The rules that must never break are in [CLAUDE.md](CLAUDE.md). This file says ho
    - Read its Status table: what exists, by phase and version.
    - Then read the sections of the parts you will touch.
 4. **[PLAN.md](PLAN.md):** the design and its intent. Where the build differs, README-LARGE says so under "Where this differs from PLAN.md". The build wins.
-5. **`FEATURE-*.md`:** the logs of complex features, with decisions, measurements, and what worked and what failed. Read the one for the feature you touch.
+5. **`FEATURE-*.md`** (and `docs/history/`, the finished ones): the logs of complex features, with decisions, measurements, and what worked and what failed. Read the one for the feature you touch.
 6. **The tests (`tests/`):** the expected behaviour, one file per phase or feature (`test_phase9_pg.py`, `test_autonomy.py`...). `*_pg.py` files need PostgreSQL.
 7. **`git log`:** why things changed. Commit messages give the reason.
 
@@ -154,13 +154,14 @@ What to rebuild:
 | File | Its job | Put in it | Never put in it |
 |---|---|---|---|
 | `README.md` | Understand the city and run it in one minute | A 1 to 3 sentence description, the main technologies table, "How to run" (Prod, Dev, Test) with exact commands, and the links | Feature lists, architecture, configuration details, troubleshooting |
-| `README-LARGE.md` | The complete manual | The Status table (one row per phase or version), the repository layout, the `/srv/city` folder table, setup, the Configuration table (every settings key), one section per service and page, where the build differs from PLAN.md, testing, troubleshooting | Stories of how things were built (they go in commit messages and `FEATURE-*.md`) |
+| `README-LARGE.md` | The complete manual | The repository layout, the `/srv/city` folder table, setup, the Configuration table (every settings key), one section per part of the city (the long ones have a page of their own: `docs/PLANNER.md`, `docs/WORKERS.md`, `docs/SECURITY.md`, `docs/TESTER.md`, `docs/TESTING.md`, with a summary and a link here), where the build differs from PLAN.md, testing, troubleshooting | Stories of how things were built (they go in commit messages and `FEATURE-*.md`) |
+| `CHANGELOG.md` | What each version built; the What's new page is made from it (`city/news.py`) | One row per phase or version, linking its log when there is one | How things work today (the manual) |
 | `PLAN.md` | The design and its intent | Changes to the design that the admin decided, dated | Implementation details, or rewrites to match the code: record differences in README-LARGE |
 | `CLAUDE.md` | The rules for agents (Claude Code on the VM; the planner reads it before changing the city) | The seven rules, the working conventions, a short layout | Long explanations (link to README-LARGE or this file) |
 | `.claude/skills/*/SKILL.md` | The routines of this file as Claude Code skills | The steps, the checks, examples | Instance details; rules that contradict this file |
 | `CONTRIBUTING.md` | How to work on the city (this file) | Reading order, safe change, deploy and docs routines, lessons that cost a failure | What a part does (README-LARGE) |
 | `images/planner/CLAUDE.md` | The planner's rules, baked into its image | How the planner plans, reviews, builds, opens pull requests and changes the city; its tools | City internals (link to this file) |
-| `FEATURE-<NAME>.md` | The log of a complex feature | The goal, the current state, user decisions, measurements, what worked and what failed, untested ideas | Secrets, instance names |
+| `FEATURE-<NAME>.md` | The log of a complex feature; once shipped, it moves to `docs/history/` with a first line naming the version | The goal, the current state, user decisions, measurements, what worked and what failed, untested ideas | Secrets, instance names |
 | `settings.example.toml` | Every setting an admin may change, with its default | Comments of 2 lines at most | Real values; longer explanations (README-LARGE, Configuration) |
 | Docstrings and headers of `ops/` scripts | What the file does and why, its contract | What a reader needs before reading the code | History |
 | Code comments | Why, when the code cannot say it | The constraint or the lesson | What the next line plainly does |
@@ -185,16 +186,16 @@ Claude Code sessions in `/srv/city/app` load them, and the planner gets a copy a
 | You add or change | Update |
 |---|---|
 | A setting | `city/config.py` (default, range check), `settings.example.toml` (when an admin may change it), the Configuration table in README-LARGE. `tests/test_docs.py` fails when a key is missing from the table |
-| A worker-file key | `city/workers/files.py` (default and validation), the Add/Edit forms, README-LARGE's Workers section, and `ops/workers/*.toml` examples |
+| A worker-file key | `city/workers/files.py` (default and validation), the Add/Edit forms, docs/WORKERS.md, and `ops/workers/*.toml` examples |
 | A file or module | The repository layout in README-LARGE, and the short layout in CLAUDE.md for a new folder |
 | A folder under `/srv/city` | `ops/make-secrets.sh`, the `/srv/city` folder table, the compose mounts |
 | A secret | `ops/make-secrets.sh`, the compose `secrets:`, the secrets row of the folder table |
 | A service, image or container kind | `compose.yaml` (with a comment), README-LARGE (layout and its section), the rebuild table above |
 | A long or branching function | `python3 ops/code_health.py`: `tests/test_code_health.py` refuses a more tangled city than [AUDIT.md](AUDIT.md) measured |
-| A planner tool | `city/mcp/server.py`, `images/planner/CLAUDE.md` (the tools list and when to use it), README-LARGE's planner section. `tests/test_docs.py` checks both lists |
+| A planner tool | `city/mcp/server.py`, `images/planner/CLAUDE.md` (the tools list and when to use it), docs/PLANNER.md. `tests/test_docs.py` checks both lists |
 | A text on the website | Mark it with `{% trans %}...{% endtrans %}` or `_("...")` (template), `tr("...")` (Python) or `cityText("...")` (script) and add its French to `city/web/locales/fr.json` |
-| A page, button or API route | README-LARGE's section of that page |
-| A phase or a version | `pyproject.toml`, a row in README-LARGE's Status table, README.md only if its one-paragraph summary changes |
+| A page, button or API route | The manual's section of that page (README-LARGE, or the page in `docs/` that holds it) |
+| A phase or a version | `pyproject.toml`, a row in CHANGELOG.md, README.md only if its one-paragraph summary changes |
 | A root step | `ops/`, README-LARGE (setup or troubleshooting), the list for the admin |
 | A decision of the admin | CLAUDE.md if it is a rule, PLAN.md if it changes the design, README-LARGE for the behaviour |
 | A known failure with a clear symptom | README-LARGE, Troubleshooting: the symptom, then the fix |

@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.59. Kept as history; what is true today is in the manual.
+
 # FEATURE-WEBSITE-REDESIGN
 
 Version: 0.9.58 (unchanged).

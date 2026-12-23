@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.13. Kept as history; what is true today is in the manual.
+
 # Automatic issue runs (issue #27)
 
 ## Goal

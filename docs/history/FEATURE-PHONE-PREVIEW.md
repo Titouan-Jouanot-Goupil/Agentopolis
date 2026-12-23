@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.58. Kept as history; what is true today is in the manual.
+
 # FEATURE-PHONE-PREVIEW
 
 Job: 191. Version: unchanged.

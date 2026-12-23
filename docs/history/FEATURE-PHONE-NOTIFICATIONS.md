@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.50. Kept as history; what is true today is in the manual.
+
 # FEATURE-PHONE-NOTIFICATIONS
 
 GitHub issue: #60. Version: 0.9.38 (unchanged).

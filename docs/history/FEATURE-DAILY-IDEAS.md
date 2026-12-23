@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.55. Kept as history; what is true today is in the manual.
+
 # FEATURE-DAILY-IDEAS
 
 ## Goal

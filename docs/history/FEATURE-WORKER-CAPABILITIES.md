@@ -1,3 +1,5 @@
+> Finished: shipped in 0.9.56. Kept as history; what is true today is in the manual.
+
 # FEATURE-WORKER-CAPABILITIES
 
 GitHub issues: none. Version: unchanged (0.9.55; no version bump for this change).

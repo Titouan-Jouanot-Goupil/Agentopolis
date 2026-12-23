@@ -9,7 +9,7 @@ as the CLI's HOME: the CLI keeps it in ~/.grok/auth.json (a plain JSON file).
 
 Sign-in (`login`): `grok login --device-auth` prints a cursor.com link. On 2026-12-14
 approving that link from another machine did not finish the sign-in (the page showed the
-install command). The fallback documented in README-LARGE.md: sign in with the Grok CLI
+install command). The fallback documented in docs/WORKERS.md: sign in with the Grok CLI
 on your own computer, then copy its ~/.grok/auth.json into the worker's volume.
 
 Quota: the free plan has a monthly allowance. `grok usage` prints "Plan: Free",
@@ -58,7 +58,7 @@ def signed_in(h: Path) -> bool:
 def require_login() -> None:
     if not signed_in(home()):
         raise AdapterError("Grok is not signed in: press Log in on the Workers page, or copy ~/.grok/auth.json"
-                           " from a computer where the Grok CLI is signed in (see README-LARGE.md)")
+                           " from a computer where the Grok CLI is signed in (see docs/WORKERS.md)")
 
 
 def base_cmd(prompt: str) -> list[str]:
@@ -170,6 +170,6 @@ def login() -> dict:
         return base.already_signed_in()
     print("Starting the Grok sign-in. Open the link below in a browser where you are signed in to your"
           " Grok/Cursor account, and approve. If the page only shows the install command, use the fallback"
-          " in README-LARGE.md (copy ~/.grok/auth.json from your own computer).", flush=True)
+          " in docs/WORKERS.md (copy ~/.grok/auth.json from your own computer).", flush=True)
     code, lines = run_streaming([*GROK, "login", "--device-auth"], env, base.SIGNIN_SECONDS, cwd=str(home()))
     return base.signed_in_result(signed_in(home()), code, f". {base.end_of(lines, 3, 300)}")

@@ -13,7 +13,7 @@
 <div class="signin" data-signin-provider="{{ signin.kind }}">
 {% if signin.kind == "link" %}
   <p>{% trans %}<strong>1.</strong> In a browser where you are signed in to the account for the city, open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the sign-in link{% endtrans %}</a> {% trans %}and approve.{% endtrans %}</p>
-  <p class="small muted">{% trans %}If the page only shows an install command, the sign-in cannot finish from here: see "Log in (Grok)" in README-LARGE.md for copying the login from your own computer.{% endtrans %}</p>
+  <p class="small muted">{% trans %}If the page only shows an install command, the sign-in cannot finish from here: see "Log in (Grok)" in docs/WORKERS.md for copying the login from your own computer.{% endtrans %}</p>
 {% elif signin.kind in ("google", "claude") %}
   {% if signin.kind == "claude" %}<p>{% trans %}<strong>1.</strong> Open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the Claude sign-in page{% endtrans %}</a> {% trans %}and sign in with your own Claude account (your subscription; never an API key).{% endtrans %}</p>
   {% else %}<p>{% trans %}<strong>1.</strong> Open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the Google sign-in page{% endtrans %}</a> {% trans %}and sign in with the free Google account made for the city.{% endtrans %}</p>{% endif %}

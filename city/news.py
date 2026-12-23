@@ -1,7 +1,7 @@
 """What changed in the city, for the "What's new" page: the version rows of
-README-LARGE.md's Status table, with the day each row entered git.
+CHANGELOG.md's table, with the day each row entered git (README-LARGE.md's Status until 0.9.92).
 
-README-LARGE.md and .git are not in the image, so the Dockerfile runs this file as a
+CHANGELOG.md and .git are not in the image, so the Dockerfile runs this file as a
 script in the stage that has them (standard library only: nothing else of the city is
 installed there) and the image gets the result as one JSON file ($CITY_NEWS). Outside an
 image the table is read straight from the checkout, without dates.
@@ -86,12 +86,13 @@ def build(repo: Path) -> list[dict]:
     """The page's data from a checkout; without git, the same rows without dates."""
     try:
         done = subprocess.run(
-            ["git", "-c", "safe.directory=*", "log", "--reverse", "--format=@%cs", "-m", "-p", "--", "README-LARGE.md"],
+            ["git", "-c", "safe.directory=*", "log", "--reverse", "--format=@%cs", "-m", "-p", "--", "README-LARGE.md",
+             "CHANGELOG.md"],
             cwd=repo, capture_output=True, text=True, errors="replace", timeout=120)
         log = done.stdout if done.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         log = ""
-    return parse((repo / "README-LARGE.md").read_text(encoding="utf-8"), dates_from_log(log))
+    return parse((repo / "CHANGELOG.md").read_text(encoding="utf-8"), dates_from_log(log))
 
 
 @lru_cache(maxsize=1)
@@ -102,7 +103,7 @@ def news() -> list[dict]:
         if path:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             return data if isinstance(data, list) else []
-        return parse((Path(__file__).resolve().parents[1] / "README-LARGE.md").read_text(encoding="utf-8"))
+        return parse((Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
 
