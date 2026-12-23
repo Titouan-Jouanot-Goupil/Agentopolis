@@ -60,7 +60,7 @@
   <p class="sea-key">{{ _("A job floats at the surface and sinks a little each day it waits. Four levels: today, a few days (1 to 6), a week (7 to 13), more (14 days or longer); the time is written on each job. A submarine with its lamp on stands beside the job it runs. A resting worker lies on the sea floor, a sleeping one with the time it wakes (~ marks only a next check); ! is an error.") }}</p>
   <ul class="sea-list" aria-label="{{ _("Open jobs") }}">
     {% for r in d.reefs %}<li><b>{{ r.code }}</b> <a href="{{ base_path }}/projects/{{ r.id }}" aria-label="{{ r.name }}: {{ _("waiting jobs: {n}", n=r.waiting) }}">{{ r.name }}</a>:
-      {% for j in r.all %}{% if loop.first %}{% endif %}<a href="{{ base_path }}/jobs/{{ j.id }}" aria-label="#{{ j.id }} {{ j.title }}: {{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}">#{{ j.id }} {{ j.title }}</a> <span>({{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}, {{ _(d.levels | selectattr("key", "equalto", j.level) | map(attribute="label") | first) }})</span>{% if not loop.last %}, {% endif %}{% else %}<span>{{ _("no open job") }}</span>{% endfor %}
+      {% for j in r.all %}<a href="{{ base_path }}/jobs/{{ j.id }}" aria-label="#{{ j.id }} {{ j.title }}: {{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}">#{{ j.id }} {{ j.title }}</a> <span>({{ _(j.status) }}, {{ _("waiting {time}", time=j.age_words) }}, {{ _(d.levels | selectattr("key", "equalto", j.level) | map(attribute="label") | first) }})</span>{% if not loop.last %}, {% endif %}{% else %}<span>{{ _("no open job") }}</span>{% endfor %}
     </li>{% endfor %}
     {% if not d.reefs %}<li>{{ _("No projects yet") }}</li>{% endif %}
   </ul>

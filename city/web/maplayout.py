@@ -240,6 +240,8 @@ def deepsea(projects: list[dict], workers: list[dict], jobs: list[dict], now: da
         top = [DEEPEST_Y + JOB_H + 2] * slots
         for j in sorted(mine, key=lambda j: -j["y"])[:MAX_PER_REEF]:
             s = max(range(slots), key=lambda n: (min(j["y"], top[n] - JOB_H - 2), -n))
+            if min(j["y"], top[s] - JOB_H - 2) < SURFACE + JOB_H / 2:
+                continue                  # no room left below the surface: it stays in the list as a number
             j["y"] = round(min(j["y"], top[s] - JOB_H - 2), 1)
             top[s] = j["y"]
             j["x"] = round(left + (width - slots * (JOB_W + 1)) / 2 + s * (JOB_W + 1) + (JOB_W + 1) / 2, 1)
