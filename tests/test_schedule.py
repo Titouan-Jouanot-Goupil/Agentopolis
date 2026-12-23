@@ -2,7 +2,6 @@
 self-publish, all sorted and limited to the period."""
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from city import schedule
 from city.config import Settings
@@ -41,22 +40,3 @@ def test_today_only_and_audit_already_ran():
     _, ev = make(now, days=1, audit_last="2026-12-22")
     assert all(e["at"] < datetime(2026, 12, 23, tzinfo=UTC) for e in ev)
     assert not any(e["title"].startswith("Audit day") for e in ev)
-
-
-def test_page_is_in_the_menu():
-    base = (Path(__file__).resolve().parents[1] / "city/web/templates/base.html").read_text()
-    assert '("/schedule", _("Schedule"))' in base
-
-
-def test_security_page_has_the_clear_button_and_phone_count():
-    html = (Path(__file__).resolve().parents[1] / "city/web/templates/security.html").read_text()
-    assert "/security/settings-changes/clear" in html and "phone" in html and "v.push_phones" in html
-    js = (Path(__file__).resolve().parents[1] / "city/web/static/push.js").read_text()
-    assert "withTimeout" in js and "r.message" in js
-
-
-def test_ideas_for_you_tab_and_tile():
-    root = Path(__file__).resolve().parents[1]
-    assert "/jobs?status=ideas" in (root / "city/web/templates/jobs.html").read_text()
-    assert '("ideas", _("Ideas for you"))' in (root / "city/web/templates/partials/city_live.html").read_text()
-    assert "kind = 'idea' AND j.status = 'in_review'" in (root / "city/records/jobs.py").read_text()

@@ -128,6 +128,7 @@ def test_everything_is_a_labelled_link_and_said_in_words(layout):
 
 
 def test_motion_can_be_stopped():
+    """Text only: a stylesheet and a browser script, which nothing in the suite runs."""
     css = (DESIGNS_DIR / "isometric/design.css").read_text()
     assert "html.animations-off" in css and "transition: none" in css
     base = Path(HERE / "static/city.css").read_text()
@@ -164,6 +165,7 @@ def test_metro_a_train_moves_only_while_its_worker_transmits():
 
 
 def test_metro_motion_stops_and_fits_a_phone():
+    """Text only; the layout check (city-tester layout) measures the pages in a real browser."""
     css = (DESIGNS_DIR / "metro/design.css").read_text()
     assert "html.animations-off" in css and "prefers-reduced-motion" in css
     assert maplayout.METRO_W <= 440 and "max-width: 44rem" in css and "width: 100%" in css   # a viewBox scales to 360 px

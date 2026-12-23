@@ -47,6 +47,7 @@ def test_install_button_is_in_signed_in_navigation(client, store):
 
 
 def test_install_button_hides_when_installed_and_keeps_prompt_until_appinstalled():
+    """Text only: nothing in the suite runs a browser."""
     source = (STATIC / "pwa.js").read_text()
     assert "window.matchMedia('(display-mode: standalone)')" in source
     assert "navigator.standalone === true" in source
@@ -57,6 +58,7 @@ def test_install_button_hides_when_installed_and_keeps_prompt_until_appinstalled
 
 
 def test_preview_link_opens_in_app_when_standalone():
+    """Text only, as above."""
     source = (STATIC / "pwa.js").read_text()
     click_handler = source.split("document.addEventListener('click'", 1)[1]
     assert "a[data-preview-standalone]" in click_handler
