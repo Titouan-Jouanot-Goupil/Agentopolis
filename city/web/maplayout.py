@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 MAX_PROJECTS = 24        # what both pictures have room for; the list below names the others
 MAX_MOONS = 7            # from 8 waiting jobs on, a number
 MAX_FLOORS = 8
+MAX_WINDOWS = 12         # lit windows on a building: the jobs accepted today; from 13 on, a number
 GOLDEN = math.pi * (3 - math.sqrt(5))
 
 
@@ -34,9 +35,20 @@ def sign(w: dict) -> str:
 
 
 def scene(view: dict, projects: list[dict], job_projects: dict[int, int], open_jobs: list[dict] | None = None,
-          now: datetime | None = None) -> dict:
-    """Everything the layouts and their shared list draw. open_jobs: id, title, status, project_id, updated_at."""
-    shown = [{"id": p["id"], "name": p["name"], "waiting": int(p.get("jobs_ready") or 0), "code": letter(i)}
+          now: datetime | None = None, midnight: datetime | None = None) -> dict:
+    """Everything the layouts and their shared list draw. open_jobs: id, title, status, project_id, updated_at.
+    midnight: the start of today in the site's time zone (default: today's start in UTC)."""
+    now = now or datetime.now(UTC)
+    midnight = midnight or now.replace(hour=0, minute=0, second=0, microsecond=0)
+    review: dict[int, int] = {}
+    done: dict[int, list[int]] = {}
+    for j in open_jobs or []:
+        if j["status"] == "in_review":
+            review[j["project_id"]] = review.get(j["project_id"], 0) + 1
+        elif j["status"] == "accepted" and j.get("updated_at") and j["updated_at"] >= midnight:
+            done.setdefault(j["project_id"], []).append(j["id"])
+    shown = [{"id": p["id"], "name": p["name"], "waiting": int(p.get("jobs_ready") or 0), "code": letter(i),
+              "review": review.get(p["id"], 0), "done": sorted(done.get(p["id"], []))}
              for i, p in enumerate(projects)]
     places = {p["id"]: i for i, p in enumerate(shown[:MAX_PROJECTS])}
     workers = []
@@ -45,8 +57,8 @@ def scene(view: dict, projects: list[dict], job_projects: dict[int, int], open_j
         workers.append({**w, "code": str(i), "sign": sign(w), "place": at if w["working"] else None})
     return {"projects": shown, "workers": workers, "planner": view["planner"],
             "orbit": orbit(shown[:MAX_PROJECTS], workers), "iso": isometric(shown[:MAX_PROJECTS], workers),
-            "metro": metro(shown[:MAX_PROJECTS], workers, open_jobs or [], now or datetime.now(UTC)),
-            "sea": deepsea(shown, workers, open_jobs or [], now or datetime.now(UTC))}
+            "metro": metro(shown[:MAX_PROJECTS], workers, open_jobs or [], now),
+            "sea": deepsea(shown, workers, open_jobs or [], now)}
 
 
 # ---------- Orbit ----------
@@ -105,7 +117,9 @@ def isometric(projects: list[dict], workers: list[dict]) -> dict:
                   # Nearest to the tower first, but the lots right behind it (seen as the page
                   # opens) last: it would hide them.
                   key=lambda c: (c[0] == c[1] < middle, max(abs(c[0] - middle), abs(c[1] - middle)), -c[1], -c[0]))
-    buildings = [{**p, "x": x, "y": y, "floors": min(p["waiting"], MAX_FLOORS)}
+    buildings = [{**p, "x": x, "y": y, "floors": min(p["waiting"], MAX_FLOORS),
+                  "windows": min(len(p["done"]), MAX_WINDOWS), "more": len(p["done"]) > MAX_WINDOWS,
+                  "gate_dx": middle - x, "gate_dy": n + 1 - y}
                  for p, (x, y) in zip(projects, lots, strict=False)]
     end = n + 1
     parking = ([(x, end) for x in range(1, end)] + [(end, y) for y in range(n, 0, -1)]

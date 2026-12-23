@@ -23,7 +23,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from city import fullstop
-from city.web import citymap, maplayout
+from city.web import citymap, localtime, maplayout
 from city.web.map_designs import designs as map_designs
 from city.web.needs import needs_you
 from city.web.pages import admin, checked_form, fmt_ago, go, render, signed_in
@@ -89,7 +89,8 @@ async def live_context(request: Request, session) -> dict:
     wanted = request.query_params.get("design")
     all_designs = map_designs()
     design = wanted if wanted in {d["slug"] for d in all_designs} else None
-    v["map"] = maplayout.scene(v, rows["projects"], {j["id"]: j["project_id"] for j in rows["claimed"]}, rows["open"])
+    v["map"] = maplayout.scene(v, rows["projects"], {j["id"]: j["project_id"] for j in rows["claimed"]}, rows["open"],
+                            midnight=localtime.local(datetime.now(UTC)).replace(hour=0, minute=0, second=0, microsecond=0))
     return {"v": v, "counts": counts, "claims_paused": rows["claims"], "city_paused": rows["city"],
             "map_designs": all_designs, "design": design, "projects": rows["projects"],
             "questions": rows["questions"], "restarts": rows["restarts"]}
