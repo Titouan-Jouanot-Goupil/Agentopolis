@@ -315,10 +315,17 @@ def op_prepare(spec: dict) -> dict:
     (d / "logs" / str(job_id)).mkdir(exist_ok=True)
 
     remotes = git("remote", cwd=str(repo)).split()
-    fetched = False
+    if work.exists() and any(work.iterdir()):
+        # A later attempt continues in the same workspace, with its commits and handoff.
+        exclude_node_modules(work)
+        return {"created": False, "fetched": False, "workdir": str(work), "base_commit": None}
+    fetched, fetch_error = False, None
     if "origin" in remotes and spec.get("fetch", True):
-        git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
-        fetched = True
+        try:
+            git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
+            fetched = True
+        except TaskError as exc:       # the remote is down: the job starts from what the city has
+            fetch_error = str(exc)[:500]
     # The planner merges accepted jobs into repo's own default branch, which may
     # never be pushed: a new job starts from it, so it sees that work. Only when
     # the remote moved ahead and the local branch has nothing of its own does the
@@ -330,19 +337,23 @@ def op_prepare(spec: dict) -> dict:
     else:
         base = local or remote or git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(repo)).strip()
 
-    if work.exists() and any(work.iterdir()):
-        # A later attempt continues in the same workspace, with its commits and handoff.
-        exclude_node_modules(work)
-        return {"created": False, "fetched": fetched, "workdir": str(work), "base_commit": None}
     if work.exists():
         work.rmdir()
     # A full copy (no hardlinks): a job can never alter the main repository's objects.
     git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(repo), str(work), timeout=600)
-    git(*IDENTITY, "checkout", "--quiet", "-b", branch, base, cwd=str(work))
+    # A job that ran before and lost its workspace (closed, then tried again) goes on
+    # from its own commits, which were brought back to the repository.
+    own = rev(f"refs/remotes/origin/{branch}", str(work))
+    known = str(spec.get("base_commit") or "")
+    resumed = bool(own and re.fullmatch(r"[0-9a-f]{40,64}", known) and rev(known, str(work))
+                   and is_ancestor(known, own, str(work)))
+    if resumed:
+        base = known
+    git(*IDENTITY, "checkout", "--quiet", "--no-track", "-b", branch, own if resumed else base, cwd=str(work))
     # Jobs this one depends on are accepted, but the planner may not have merged
     # them yet: bring in each branch the base lacks, so the job sees their work.
     merged = []
-    for dep in [checked_branch(b) for b in spec.get("dependencies") or []]:
+    for dep in [] if resumed else [checked_branch(b) for b in spec.get("dependencies") or []]:
         ref = f"refs/remotes/origin/{dep}"
         if rev(ref, str(work)) is None or is_ancestor(ref, "HEAD", str(work)):
             continue                                   # no branch (no changes), or already in the base
@@ -359,8 +370,51 @@ def op_prepare(spec: dict) -> dict:
     git("remote", "remove", "origin", cwd=str(work))
     git("config", "core.hooksPath", "/dev/null", cwd=str(work))
     exclude_node_modules(work)
-    return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base,
-            "dependencies_merged": merged}
+    return {"created": True, "fetched": fetched, "fetch_error": fetch_error, "workdir": str(work),
+            "base_commit": base, "dependencies_merged": merged, "resumed": resumed}
+
+
+def save_branch(repo: Path, work: Path, branch: str) -> None:
+    """Make sure the commits of a workspace's branch are in the repository; TaskError when they
+    are not and cannot be. Never moves a branch backwards, never brings back a merged one."""
+    out = git("ls-remote", "--", str(work), f"refs/heads/{branch}", cwd=str(repo)).split()
+    if not out or rev(out[0], str(repo)):
+        return
+    git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", str(work),
+        f"refs/heads/{branch}:refs/heads/{branch}", cwd=str(repo), timeout=300)
+
+
+def op_release(spec: dict) -> dict:
+    """Remove the workspaces of closed jobs, each one only once its commits are in the repository."""
+    d = project_dir(spec)
+    removed, kept = [], {}
+    for item in spec.get("jobs") or []:
+        job_id = int(item["id"])
+        work = d / "work" / str(job_id)
+        if work.is_symlink() or not work.is_dir():
+            continue
+        try:
+            if item.get("branch") and (work / ".git").is_dir():
+                save_branch(d / "repo", work, checked_branch(item["branch"]))
+            shutil.rmtree(work)
+            removed.append(job_id)
+        except (TaskError, OSError) as exc:
+            kept[str(job_id)] = str(exc)[:300]
+    return {"removed": removed, "kept": kept}
+
+
+def op_forget(spec: dict) -> dict:
+    """Delete the branches of deleted jobs that are merged into the default branch."""
+    repo = project_dir(spec) / "repo"
+    default = checked_branch(spec.get("default_branch") or "main")
+    removed = []
+    for job_id in spec.get("jobs") or []:
+        for branch in git("for-each-ref", "--format=%(refname:short)", f"refs/heads/job/{int(job_id)}-*",
+                          cwd=str(repo)).split():
+            if is_ancestor(f"refs/heads/{branch}", f"refs/heads/{default}", str(repo)):
+                git("branch", "--quiet", "-D", "--", branch, cwd=str(repo))
+                removed.append(branch)
+    return {"removed": removed}
 
 
 def exclude_node_modules(work: Path) -> None:
@@ -720,6 +774,7 @@ def op_pushcheck(spec: dict) -> dict:
 
 
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
+       "release": op_release, "forget": op_forget,
        "export": op_export, "push": op_push, "publish": op_publish, "pushcheck": op_pushcheck}
 
 

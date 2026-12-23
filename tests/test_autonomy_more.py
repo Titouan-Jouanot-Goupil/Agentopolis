@@ -36,6 +36,14 @@ class Records:
         return job_id
 
     # pre-review
+    orphans = ()
+
+    async def pre_reviews_orphaned(self):
+        return list(self.orphans)
+
+    async def job_cancel(self, job_id):
+        self.jobs[job_id]["status"] = "cancelled"
+
     async def jobs_needing_pre_review(self):
         return self._need
 
@@ -47,6 +55,7 @@ class Records:
 
     async def job_pre_review_set(self, job_id, value, in_report=False):
         self.pre[job_id] = (value, in_report)
+        self.jobs.setdefault(job_id, {"id": job_id})["pre_review"] = value
 
     async def job_accept(self, job_id, by):
         self.accepted.append(job_id)
@@ -96,5 +105,11 @@ def test_pre_review_files_a_review_job_and_collects_its_verdict():
     asyncio.run(prereview.step(records, logging.getLogger("t")))
     value, in_report = records.pre[7]
     assert value["verdict"] == "FAIL" and in_report and records.accepted == [review["id"]]
+    # Tried again since, with a newer review job: the old verdict does not land on it.
+    records.jobs[7]["pre_review"] = {"status": "pending", "review_job": 999}
+    records._done[0]["id"] = review["id"]
+    records.orphans, records.jobs[555] = [555], {"id": 555, "status": "ready"}
+    asyncio.run(prereview.step(records, logging.getLogger("t")))
+    assert records.jobs[7]["pre_review"]["review_job"] == 999 and records.jobs[555]["status"] == "cancelled"
     assert prereview.verdict({"id": 1, "status": "failed", "report": {}})["status"] == "none"
     assert prereview.verdict({"id": 1, "status": "in_review", "report": {"summary": "**Verdict:** pass"}})["verdict"] == "PASS"

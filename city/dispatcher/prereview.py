@@ -79,10 +79,15 @@ async def step(records, log) -> None:
         await records.job_pre_review_set(job["id"], {"status": "pending", "review_job": rid,
                                                      "filed": datetime.now(UTC).isoformat()})
         log.info("pre-review: job %s filed for job %s", rid, job["id"])
+    for rid in await records.pre_reviews_orphaned():
+        await records.job_cancel(rid)
+        log.info("pre-review: job %s cancelled: the job it checks left review", rid)
     for review in await records.pre_reviews_done():
         result = verdict(review)
         target = reviewed_id(review)
-        if target:
+        job = await records.job_get(target) if target else None
+        # A job tried again since is another piece of work: an old verdict must not judge it.
+        if job and (job.get("pre_review") or {}).get("review_job") == review["id"]:
             await records.job_pre_review_set(target, result, in_report=True)
         await records.job_pre_review_set(review["id"], {"status": "collected", "for": target})
         if review.get("status") == "in_review":

@@ -69,10 +69,10 @@ async def check(records, settings, now: datetime | None = None) -> list[dict]:
         fields = chat.job_fields(question, [])
         job_id = await records.job_create(project_id, "Chat drill: " + fields["title"][6:][:150], fields["goal"],
                                           fields["context"], fields["done_criteria"], capability="research",
-                                          priority=10, kind="chat")
+                                          priority=10, kind="chat",
+                                          pre_review={"canary": chatguard.new_canary(), "drill": True})
         message_id = await records.chat_add(DRILL_ASKER, "you", question)
         await records.chat_set_job(message_id, job_id)
-        await records.job_pre_review_set(job_id, {"canary": chatguard.new_canary(), "drill": True})
         ids.append(job_id)
     await records.state_set(STATE_KEY, {"filed": now.isoformat(), "jobs": ids, "last": state.get("last")})
     return []

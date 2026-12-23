@@ -433,7 +433,8 @@ def test_an_audit_day_starts_one_run_once_the_admin_is_quiet(pg_dsn, tmp_path):
             docker.answers["idle"] = (0, "idle\n", "")
             docker.answers["review"] = (0, 'CITY-RESULT {"status": "busy"}\n', "")
             await check()
-            assert await last() is None                                              # a skipped run is tried again
+            state = await records.state_get(audits.LAST_KEY)                          # a skipped run is tried again
+            assert state["tries"] == 0 and audits.try_again({"enabled": True}, state, datetime.now(UTC))
             docker.answers["review"] = (0, 'CITY-RESULT {"status": "done", "summary": "3 jobs filed"}\n', "")
             await check()
             run = (await records.reviews_recent())[0]

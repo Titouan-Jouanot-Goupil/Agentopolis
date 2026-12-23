@@ -230,3 +230,39 @@ def test_pushcheck_refusal_and_network_error_are_told_apart(root, tmp_path, monk
 def test_scrub_removes_secrets_and_url_passwords():
     out = gittask.scrub("https://u:hunter2pass@example.com/r failed with tok-SECRET-123", ["tok-SECRET-123"])
     assert "hunter2pass" not in out and "tok-SECRET-123" not in out
+
+
+def test_a_closed_jobs_commits_are_saved_before_its_workspace_goes(cloned):
+    up, pdir, first = cloned
+    prep(pdir, 6)
+    work, repo = pdir / "work" / "6", pdir / "repo"
+    head = commit(work, "late.txt", "written after the last collect\n")
+    res = run({"op": "release", "project_dir": str(pdir), "jobs": [{"id": 6, "branch": "job/6-x"}, {"id": 99, "branch": None}]})
+    assert res == {"removed": [6], "kept": {}} and not work.exists()
+    assert sh("rev-parse", "job/6-x", cwd=repo).strip() == head
+
+    # Tried again after its workspace is gone: it goes on from its own commits, same base.
+    again = run({"op": "prepare", "project_dir": str(pdir), "job_id": 6, "branch": "job/6-x", "default_branch": "main",
+                 "fetch": False, "base_commit": first, "dependencies": []})
+    assert again["created"] and again["resumed"] and again["base_commit"] == first
+    assert (work / "late.txt").exists() and sh("rev-parse", "HEAD", cwd=work).strip() == head
+
+
+def test_a_workspace_whose_commits_cannot_be_saved_stays(cloned):
+    up, pdir, first = cloned
+    prep(pdir, 6)
+    work, repo = pdir / "work" / "6", pdir / "repo"
+    commit(work, "a.txt", "the worker's\n")
+    sh("checkout", "-q", "-b", "job/6-x", cwd=repo)
+    mine = commit(repo, "b.txt", "the planner's own commit on that branch\n")
+    sh("checkout", "-q", "main", cwd=repo)
+    res = run({"op": "release", "project_dir": str(pdir), "jobs": [{"id": 6, "branch": "job/6-x"}]})
+    assert res["removed"] == [] and "6" in res["kept"] and work.exists()
+    assert sh("rev-parse", "job/6-x", cwd=repo).strip() == mine
+
+
+def test_a_remote_that_does_not_answer_does_not_fail_the_job(cloned, monkeypatch):
+    up, pdir, first = cloned
+    sh("remote", "set-url", "origin", str(pdir / "gone"), cwd=pdir / "repo")
+    res = run({"op": "prepare", "project_dir": str(pdir), "job_id": 8, "branch": "job/8-x", "default_branch": "main"})
+    assert res["created"] and res["base_commit"] == first and res["fetch_error"]

@@ -55,7 +55,7 @@ async def chat_ask(request: Request) -> Response:
     message_id = await records.chat_add(session.admin_id, "you", text)
     fields = chat.job_fields(text, history)
     job_id = await records.job_create(project_id, fields["title"], fields["goal"], fields["context"],
-                                      fields["done_criteria"], capability="research", priority=20, kind="chat")
+                                      fields["done_criteria"], capability="research", priority=20, kind="chat",
+                                      pre_review={"canary": chatguard.new_canary()})     # planted in its container
     await records.chat_set_job(message_id, job_id)
-    await records.job_pre_review_set(job_id, {"canary": chatguard.new_canary()})   # planted in its container
     return go(request, "/chat#latest")

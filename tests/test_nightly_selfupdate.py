@@ -52,7 +52,7 @@ def test_nightly_forces_patch_only_after_release_applied(monkeypatch, applied, e
     monkeypatch.setattr(svc, "patch", fake_patch)
     asyncio.run(svc.nightly())
     assert len(calls) == 1
-    assert calls[0][0] == ({"force": True} if expected_force else {})
+    assert calls[0][0] == ({"force": True, "all_or_nothing": True} if expected_force else {})
     assert calls[0][1] == ("city release auto-update" if expected_force else "nightly")
     assert records.patch_rows == []
 

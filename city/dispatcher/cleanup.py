@@ -3,39 +3,36 @@
 from __future__ import annotations
 
 import json
-import logging
 import shutil
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 DONE = {"accepted", "cancelled", "failed", "split"}
-NOT_DONE = {"ready", "waiting_input", "claimed", "in_review", "retry"}
-log = logging.getLogger("city.dispatcher.cleanup")
 
 
 def select_jobs(jobs: list[dict], days: int, now: datetime | None = None) -> list[dict]:
-    """Select old terminal jobs that no unfinished job still references."""
+    """Old finished jobs that no job staying in the city still references (a failed or
+    cancelled one can be tried again: its dependencies must stay accepted)."""
     if days == 0:
         return []
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=days)
-    protected = set()
-    for job in jobs:
-        if job.get("status") in NOT_DONE:
-            protected.update(job.get("depends_on") or [])
-            if job.get("parent_id") is not None:
-                protected.add(job["parent_id"])
-    result = []
-    for job in jobs:
-        if job.get("status") not in DONE or job["id"] in protected:
-            continue
+
+    def old(job: dict) -> bool:
         finished = job.get("finished_at") or job.get("updated_at")
         if finished and finished.tzinfo is None:
             finished = finished.replace(tzinfo=UTC)
-        if finished and finished < cutoff:
-            result.append(job)
-    return result
+        return job.get("status") in DONE and bool(finished) and finished < cutoff
+    going = {job["id"] for job in jobs if old(job)}
+    while True:
+        needed = set()
+        for job in jobs:
+            if job["id"] not in going:
+                needed.update(job.get("depends_on") or [])
+                needed.add(job.get("parent_id"))
+        if not going & needed:
+            return [job for job in jobs if job["id"] in going]
+        going -= needed
 
 
 def old_preview_ids(jobs: list[dict], days: int, now: datetime | None = None) -> set[int]:
@@ -106,12 +103,9 @@ def workspaces(root: Path) -> dict[int, Path]:
     return {int(p.name): p for p in root.glob("*/work/*") if p.name.isdigit() and p.is_dir() and not p.is_symlink()}
 
 
-def remove_workspace(root: Path, path: Path) -> None:
-    shutil.rmtree(_under(root, path))
-
-
 def remove_job_files(root: Path, job: dict) -> list[str]:
-    """Remove a job's logs/work folders and its merged job branches."""
+    """Remove a job's logs and work folders. Its merged branches go through a git container
+    (gittask op_forget): the dispatcher itself never runs git on a project's repository."""
     project = str(job.get("project_name") or "")
     if not project or Path(project).name != project or project in {".", ".."}:
         raise ValueError("invalid project name")
@@ -122,41 +116,4 @@ def remove_job_files(root: Path, job: dict) -> list[str]:
         if folder.is_dir():
             shutil.rmtree(folder)
             removed.append(str(folder))
-    repo = _under(root, project_root / "repo")
-    if repo.is_dir() and (repo / ".git").exists():
-        default_branch = job.get("default_branch")
-        if not default_branch:
-            return removed
-        git = ["git", "-c", f"safe.directory={repo}", "-C", str(repo)]
-        try:
-            names_proc = subprocess.run([*git, "branch", "--list", f"job/{job['id']}-*"],
-                                        capture_output=True, text=True)
-            if names_proc.returncode != 0:
-                log.warning("could not list cleanup branches in %s: %s", repo, names_proc.stderr.strip())
-                return removed
-            names = names_proc.stdout.splitlines()
-        except (OSError, subprocess.SubprocessError) as exc:
-            log.warning("could not inspect cleanup branches in %s: %s", repo, exc)
-            return removed
-        for raw in names:
-            branch = raw.strip().lstrip("* ")
-            if not branch.startswith(f"job/{job['id']}-"):
-                continue
-            try:
-                merged = subprocess.run([*git, "merge-base", "--is-ancestor", branch,
-                                         default_branch], capture_output=True)
-            except (OSError, subprocess.SubprocessError) as exc:
-                log.warning("could not check cleanup branch %s in %s: %s", branch, repo, exc)
-                continue
-            if merged.returncode == 0:
-                try:
-                    proc = subprocess.run([*git, "branch", "-d", branch], capture_output=True, text=True)
-                except (OSError, subprocess.SubprocessError) as exc:
-                    log.warning("could not remove cleanup branch %s in %s: %s", branch, repo, exc)
-                    continue
-                if proc.returncode == 0:
-                    removed.append(f"{repo}: {branch}")
-                else:
-                    log.warning("could not remove cleanup branch %s in %s: %s", branch, repo,
-                                proc.stderr.strip())
     return removed

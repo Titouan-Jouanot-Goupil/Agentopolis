@@ -64,12 +64,13 @@ import re
 import secrets
 import shutil
 import stat
-import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import psycopg
+from psycopg_pool import PoolTimeout
 
 from city import audits
 from city.adapters.common import code_hash, strip_ansi
@@ -96,9 +97,11 @@ LOG_TAIL_LINES = 200
 TICK = 5.0
 MAX_GIT_TASKS = 2
 GIT_TIMEOUTS = {"check": 120, "clone": 1800, "init": 60, "prepare": 900, "collect": 300, "export": 600, "push": 900,
-                "publish": 900, "pushcheck": 300}
+                "publish": 900, "pushcheck": 300, "release": 900, "forget": 120}
 CREDENTIAL_CHECKS_KEY = "credential_checks"      # city_state: {project id: the last check of its credential}
 CREDENTIAL_CHECK_HOUR = 3                        # UTC: the nightly check starts at this hour
+LEASE_BEAT_SECONDS = 60
+REPO_WRITERS = {"prepare", "collect", "release", "forget"}    # git tasks that write in <project>/repo
 REVIEW_CHECK_SECONDS = 60                       # how often the dispatcher looks for jobs to review
 SETTINGS_WATCH_SECONDS = 60                     # refresh saved settings overrides once a minute
 ADMIN_NOTES_WATCH_SECONDS = 60
@@ -290,6 +293,33 @@ def publish_candidate(live: dict | None, self_deploy: dict | None) -> tuple[str 
     at, commit = max(options)
     return commit, at
 
+
+
+def ready_since(job: dict) -> datetime:
+    """When a job in review became the planner's to take: its last news, or the end of its wait
+    for a pre-review that never came."""
+    waited = job.get("pre_review") or {}
+    if waited.get("status") == "pending" and waited.get("filed"):
+        return max(job["updated_at"], datetime.fromisoformat(waited["filed"]) + timedelta(hours=6))
+    return job["updated_at"]
+
+
+def fit_issues(issues: list[dict], limit: int = 100_000) -> str:
+    """The issues as JSON for the run's environment: one variable holds at most 128 KB on Linux."""
+    def cut(value, n: int):
+        if isinstance(value, str):
+            return value if len(value) <= n else value[:n] + "\n... (cut: read the rest on GitHub)"
+        if isinstance(value, list):
+            return [cut(v, n) for v in value]
+        return {k: cut(v, n) for k, v in value.items()} if isinstance(value, dict) else value
+    text = json.dumps(issues, ensure_ascii=False)
+    for n in (20_000, 6_000, 2_000, 500):
+        if len(text.encode()) <= limit:
+            break
+        text = json.dumps(cut(issues, n), ensure_ascii=False)
+    return text
+
+
 class Dispatcher:
     def __init__(self, settings: Settings, records: Records, docker: Docker, dsn: str | None = None):
         self.base_settings = settings
@@ -320,6 +350,9 @@ class Dispatcher:
         self.deps_in_use: dict[str, int] = {}            # "<project>/<key>" -> containers mounting it
         self._deps_pruned = 0.0
         self._jobs_pruned = 0.0
+        self._history_pruned = float("-inf")
+        self.background: dict[str, asyncio.Task] = {}    # long steps of a tick that run beside it
+        self.repo_locks: dict[str, asyncio.Lock] = {}    # project folder -> one git writer at a time
         self._workspaces_pruned = float("-inf")
         self._workspaces_kept: set[int] = set()
         self._ideas_checked = 0.0
@@ -437,7 +470,8 @@ class Dispatcher:
                 if t:
                     t.cancel()
             running = (list(self.jobs.values()) + list(self.git_tasks.values()) + list(self.worker_tasks.values())
-                       + list(self.previews.values()) + ([self.review_task] if self.review_task else []))
+                       + list(self.previews.values()) + ([self.review_task] if self.review_task else [])
+                       + list(self.background.values()))
             for t in running:
                 t.cancel()
             if running:
@@ -597,28 +631,46 @@ class Dispatcher:
                 log.warning("LISTEN connection lost (%s); retrying in 5 s", type(exc).__name__)
                 await asyncio.sleep(5)
 
+    async def step(self, name: str, run) -> None:
+        """One step of a tick. A step that fails is logged, and the next ones still run: a broken
+        clean-up must not stop the jobs. A lost database ends the tick, for the next one."""
+        try:
+            await run()
+        except (psycopg.OperationalError, PoolTimeout):
+            raise
+        except Exception:                        # noqa: BLE001
+            log.exception("dispatcher: %s failed", name)
+
+    def in_background(self, name: str, run) -> None:
+        """A step that can take minutes (GitHub, a push check, a clean-up) never holds up the jobs."""
+        if name in self.background and not self.background[name].done():
+            return
+        self.background[name] = asyncio.create_task(self.step(name, run))
+
+    async def requeue_expired(self) -> None:
+        for job_id in await self.records.jobs_requeue_expired(list(self.jobs)):
+            log.info("job %s: lease expired, back to ready", job_id)
+
     async def tick(self) -> None:
-        await self.run_watchdog_cleanup()
-        await self.sync_workers()
-        for job_id in await self.records.jobs_requeue_expired():
-            if job_id not in self.jobs:
-                log.info("job %s: lease expired, back to ready", job_id)
-        await self.wake_workers()
-        await self.start_git_tasks()
-        await self.start_worker_tasks()
-        await self.start_restarts()
-        await self.start_jobs()
-        await self.start_previews()
-        await self.maybe_check_issues()
-        await self.pre_reviews()
-        await self.maybe_review()
-        await self.maybe_audit()
-        await self.maybe_check_credentials()
-        await self.maybe_publish()
-        await self.file_ideas()
-        await self.prune_deps()
-        await self.prune_workspaces()
-        await self.prune_jobs()
+        for run in (self.sync_workers, self.requeue_expired, self.wake_workers, self.start_git_tasks,
+                    self.start_worker_tasks, self.start_restarts, self.start_jobs, self.start_previews,
+                    self.pre_reviews, self.maybe_review, self.maybe_audit, self.file_ideas):
+            await self.step(run.__name__, run)
+        for run in (self.maybe_check_issues, self.maybe_check_credentials, self.maybe_publish, self.clean_up):
+            self.in_background(run.__name__, run)
+
+    async def clean_up(self) -> None:
+        for run in (self.run_watchdog_cleanup, self.prune_deps, self.prune_workspaces, self.prune_jobs,
+                    self.prune_history):
+            await self.step(run.__name__, run)
+
+    async def prune_history(self) -> None:
+        if time.monotonic() - self._history_pruned < 6 * DEPS_PRUNE_SECONDS:
+            return
+        self._history_pruned = time.monotonic()
+        removed = {k: n for k, n in (await self.records.history_prune()).items() if n}
+        if removed:
+            log.info("old history rows removed: %s", removed)
 
     async def file_ideas(self) -> None:
         """File each enabled project's daily report-only idea job when due."""
@@ -856,6 +908,7 @@ class Dispatcher:
                     available_capabilities[index].clear()      # an audit-day worker outside its window
                     continue
                 only_kinds = ["chat"]
+                available_capabilities[index].clear()     # it takes no other job: nobody waits for it
             if not await self.local_model_available(w):
                 available_capabilities[index].clear()
                 continue
@@ -896,8 +949,7 @@ class Dispatcher:
                                 if (only is None or c in only) and c not in save_for and c in weaker_capabilities)
                 if not caps:
                     break
-                job = await self.records.job_claim(w["id"], caps, kinds=only_kinds) if only_kinds else \
-                    await self.records.job_claim(w["id"], caps)
+                job = await self.records.job_claim(w["id"], caps, kinds=only_kinds, busy=list(self.jobs))
                 if not job:
                     break
                 log.info("job %s claimed by %s", job["id"], w["slug"])
@@ -961,6 +1013,7 @@ class Dispatcher:
 
     async def run_job(self, job: dict, worker: dict) -> None:
         job_id = job["id"]
+        lease = asyncio.create_task(self.keep_lease(job_id))
         try:
             await self._run_job(job, worker)
         except asyncio.CancelledError:
@@ -975,9 +1028,14 @@ class Dispatcher:
             if isinstance(exc, httpx.TransportError):
                 await self.docker_unreachable(job_id, worker, exc)
                 return
+            if isinstance(exc, (psycopg.OperationalError, PoolTimeout)):
+                # Not the job's fault: it stays claimed, its lease runs out, and it goes on from its commits.
+                log.warning("job %s: the database went away during its run; it returns to ready", job_id)
+                return
             log.exception("job %s: dispatcher error", job_id)
             await self.records.job_finish(job_id, "failed", error=f"dispatcher error: {type(exc).__name__}: {exc}"[:2000])
         finally:
+            lease.cancel()
             self.jobs.pop(job_id, None)
             self.job_worker.pop(job_id, None)
             self.stopped_for.pop(job_id, None)
@@ -986,11 +1044,21 @@ class Dispatcher:
             # During a stop the database may be closed already: a reboot stops Docker
             # too, and removing the container can outlast SHUTDOWN_SECONDS. The next
             # start's recover() sets the worker's state right.
+            self.wake.set()
             if not self.stopping:
                 w = next((x for x in await self.records.workers_list() if x["id"] == worker["id"]), None)
                 if w:
                     await self.refresh_worker_state(w)
-            self.wake.set()
+
+    async def keep_lease(self, job_id: int) -> None:
+        """The job is this dispatcher's for its whole run: preparing the workspace, installing
+        dependencies and collecting the branch can each outlast a lease."""
+        while True:
+            await asyncio.sleep(LEASE_BEAT_SECONDS)
+            try:
+                await self.records.job_renew_lease(job_id)
+            except Exception as exc:             # noqa: BLE001
+                log.warning("job %s: could not renew the lease: %s", job_id, type(exc).__name__)
 
     async def _run_job(self, job: dict, worker: dict) -> None:
         job_id = job["id"]
@@ -1004,11 +1072,15 @@ class Dispatcher:
         ok, res, out = await self.git("prepare", {
             "job_id": job_id, "branch": branch, "default_branch": project["default_branch"] or "main",
             "dependencies": await self.records.job_branches(job.get("depends_on") or []),
+            "base_commit": job.get("base_commit"),
         }, pdir, network=bool(project["repo_url"]), credential=project.get("credential"))
         if not ok:
             await self.records.job_finish(job_id, "failed", error=f"could not prepare the workspace: {res}")
             return
         base = res.get("base_commit") or job.get("base_commit")
+        if res.get("fetch_error"):
+            log.warning("job %s: the remote gave no answer, it starts from the city's copy: %s", job_id, res["fetch_error"])
+            await self.records.event(job_id, worker["id"], "fetch failed", {"error": res["fetch_error"]})
         if res.get("created"):
             await self.records.job_prepared(job_id, branch, base, res["workdir"])
             if res.get("dependencies_merged"):
@@ -1185,13 +1257,18 @@ class Dispatcher:
         root = Path(self.settings.projects_dir)
         found = await asyncio.to_thread(job_cleanup.workspaces, root)
         ids = [i for i in found if i not in self.jobs and i not in self._workspaces_kept]
-        for job_id in await self.records.jobs_closed(ids) if ids else []:
-            try:
-                await asyncio.to_thread(job_cleanup.remove_workspace, root, found[job_id])
-                log.info("job %s is closed: its workspace is removed", job_id)
-            except (OSError, ValueError) as exc:
-                self._workspaces_kept.add(job_id)          # logged once, not every minute
-                log.warning("job %s: could not remove its workspace: %s", job_id, exc)
+        by_project: dict[Path, list[dict]] = {}
+        for job in await self.records.jobs_closed(ids) if ids else []:
+            by_project.setdefault(found[job["id"]].parent.parent, []).append(job)
+        for pdir, jobs in by_project.items():
+            # In a git container, which first makes sure the job's commits are in the repository.
+            ok, res, _ = await self.git("release", {"jobs": jobs}, pdir, network=False)
+            kept = res.get("kept") or {} if ok else {str(j["id"]): res for j in jobs}
+            for job_id, why in kept.items():
+                self._workspaces_kept.add(int(job_id))          # logged once, not every minute
+                log.warning("job %s: its workspace stays: %s", job_id, why)
+            if ok and res.get("removed"):
+                log.info("closed jobs, workspaces removed: %s", res["removed"])
 
     async def prune_jobs(self, *, force: bool = False) -> None:
         if not force and time.monotonic() - self._jobs_pruned < DEPS_PRUNE_SECONDS:
@@ -1207,7 +1284,7 @@ class Dispatcher:
             return
         jobs = await self.records.job_list(limit=1_000_000)
         candidates = job_cleanup.select_jobs(jobs, self.settings.jobs_cleanup_days)
-        deleted = []
+        deleted, forget = [], {}
         for job in candidates:
             # A concurrent state change to claimed means its workspace is live; recheck it.
             current = await self.records.job_get(job["id"])
@@ -1216,16 +1293,22 @@ class Dispatcher:
             if current.get("status") not in job_cleanup.DONE:
                 continue
             try:
-                project = await self.records.project_get(current["project_id"])
-                current["default_branch"] = (project or {}).get("default_branch")
                 await asyncio.to_thread(job_cleanup.append_archive, root, current)
                 if await self.records.job_delete(current["id"]):
                     deleted.append(str(current["id"]))
+                    forget.setdefault(current["project_id"], []).append(current["id"])
                     files = await asyncio.to_thread(job_cleanup.remove_job_files, root, current)
                     for path in files:
                         log.info("job %s cleanup removed %s", current["id"], path)
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            except (OSError, ValueError) as exc:
                 log.warning("job %s cleanup skipped: %s", current["id"], exc)
+        for project_id, ids in forget.items():
+            project = await self.records.project_get(project_id)
+            if not project or project.get("repo_state") != "ready":
+                continue
+            ok, res, _ = await self.git("forget", {"jobs": ids, "default_branch": project["default_branch"] or "main"},
+                                        self.projects_root / project["name"], network=False)
+            log.info("merged branches of deleted jobs in %s: %s", project["name"], res.get("removed") if ok else res)
         if deleted or removed_archive:
             log.info("finished jobs removed: %s; archive lines pruned: %s", ", ".join(deleted) or "none",
                      removed_archive)
@@ -1294,8 +1377,8 @@ class Dispatcher:
             return
         self._warned.discard("review-cap")
         jobs = await self.records.jobs_awaiting_review()
-        done = await self.records.review_last(("done", "failed"))
-        new = [j["id"] for j in jobs if done is None or j["updated_at"] > done["started_at"]]
+        seen = await self.reviewed_until()
+        new = [j["id"] for j in jobs if seen is None or ready_since(j) > seen]
         issues = [] if new else await self.issues_for_run()
         if not new and not issues:
             return
@@ -1320,6 +1403,14 @@ class Dispatcher:
         rid = await self.records.review_start(ids)
         log.info("automatic review %s: jobs %s in review (new: %s)", rid, ids, new)
         self.review_task = asyncio.create_task(self.run_review(rid, ids, new))
+
+    async def reviewed_until(self) -> datetime | None:
+        """The start of the last run that looked at the jobs in review. A failed run saw nothing, but
+        two failures in a row count as a look, or a broken planner would start again all day."""
+        ended = await self.records.reviews_ended()
+        if [r["status"] for r in ended[:2]] == ["failed", "failed"]:
+            return ended[0]["started_at"]
+        return next((r["started_at"] for r in ended if r["status"] == "done"), None)
 
     async def maybe_publish(self) -> None:
         """Self-publish: once a self-deployed commit has run city_publish_after_hours with
@@ -1382,8 +1473,9 @@ class Dispatcher:
         self._audit_checked = time.monotonic()
         settings = audits.normalize(await self.records.state_get(audits.STATE_KEY))
         now = datetime.now(UTC)
-        last = (await self.records.state_get(audits.LAST_KEY) or {}).get("date")
-        if not audits.due(settings, now, last) or await self.records.city_paused():
+        state = await self.records.state_get(audits.LAST_KEY) or {}
+        again = audits.try_again(settings, state, now)
+        if not (again or audits.due(settings, now, state.get("date"))) or await self.records.city_paused():
             return
         if not await self.image_ready(self.settings.planner_image):
             return
@@ -1395,7 +1487,8 @@ class Dispatcher:
                 log.debug("audit waits: %s", out.strip()[-200:])
                 return
         rid = await self.records.review_start([], "audit")      # first: a day only counts once its run exists
-        await self.records.state_set(audits.LAST_KEY, {"date": now.date().isoformat()})
+        await self.records.state_set(audits.LAST_KEY, {
+            "date": now.date().isoformat(), "tries": (int(state.get("tries") or 0) if again else 0) + 1})
         log.info("audit run %s: %s", rid, ", ".join(settings["areas"]))
         self.review_task = asyncio.create_task(self.run_review(rid, [], [], audit=settings))
 
@@ -1522,11 +1615,11 @@ class Dispatcher:
         elif issues:              # an issues run: the issues go in the environment, the jobs to issues_project
             cmd = ["issues", "--id", str(rid), "--repo", s.issues_repo, "--project", s.issues_project,
                    "--minutes", str(s.planner_review_timeout_minutes)]
-            env["CITY_ISSUES_JSON"] = json.dumps(
+            env["CITY_ISSUES_JSON"] = fit_issues(
                 [{**{k: i[k] for k in ("number", "title", "body", "url")},
                   "state": i["state"], "owner_comments": i["owner_comments"],
                   "handled_updated_at": i["handled_updated_at"].isoformat() if i["handled_updated_at"] else None}
-                 for i in issues], ensure_ascii=False)
+                 for i in issues])
         else:
             cmd = ["review", "--id", str(rid), "--jobs", ",".join(map(str, ids)), "--new", ",".join(map(str, new)),
                    "--minutes", str(s.planner_review_timeout_minutes)]
@@ -1571,8 +1664,6 @@ class Dispatcher:
             sleep_until = parse_utc(res.get("resets_at")) if res.get("resets_at") else None
             await self.records.review_finish(rid, status, summary=str(res.get("summary") or ""),
                                              error=res.get("error"), turns=res.get("turns"), sleep_until=sleep_until)
-            if audit and status == "busy":       # the admin came back in the last minute: try again today
-                await self.records.state_set(audits.LAST_KEY, {})
             if issues and status == "done":       # only a finished run took them; any other one leaves them pending
                 await self.records.issues_handled(self.settings.issues_repo, issues, rid)
             log.info("automatic review %s: %s%s", rid, status,
@@ -1587,8 +1678,19 @@ class Dispatcher:
         finally:
             if cid is not None:
                 await self.remove_quietly(cid)
+            if audit and not self.stopping:      # a run that never got to work is tried again today
+                await self.audit_ended(rid)
             self.review_task = None
             self.wake.set()
+
+    async def audit_ended(self, rid: int) -> None:
+        try:
+            run = await self.records.review_get(rid) or {}
+            state = await self.records.state_get(audits.LAST_KEY)
+            await self.records.state_set(audits.LAST_KEY, audits.after_run(
+                state, run.get("status") or "failed", run.get("sleep_until"), datetime.now(UTC)))
+        except Exception:                        # noqa: BLE001
+            log.exception("audit run %s: could not plan the next try", rid)
 
     async def remove_quietly(self, cid: str) -> None:
         """Remove a container in a cleanup step: a failure (the Docker client closing
@@ -1811,7 +1913,7 @@ class Dispatcher:
                         self._tails[job_id] = tail
                         self.output_at[job_id] = time.time()
                     status = await self.records.job_renew_lease(job_id, tail)
-                except (DockerError, OSError) as exc:
+                except (DockerError, OSError, httpx.TransportError, psycopg.OperationalError, PoolTimeout) as exc:
                     log.warning("job %s: could not renew the lease: %s", job_id, exc)
                     continue
                 if status != "claimed" and not cancelled:
@@ -1945,7 +2047,7 @@ class Dispatcher:
                     await self.docker.kill(cid)
             stdout, stderr = await self.docker.logs(cid)
         finally:
-            await self.docker.remove(cid)
+            await self.remove_quietly(cid)
             self.job_worker.pop(-tid, None)
         shown = redact(tail_lines(stdout + ("\n" + stderr if stderr.strip() else ""), 80))
         ok, result, error = parse_task_output(stdout, f"the {kind} container")
@@ -2045,6 +2147,15 @@ class Dispatcher:
 
     async def git(self, op: str, spec: dict, pdir: Path | None, *, network: bool,
                   on_progress=None, credential: str | None = None) -> tuple[bool, dict | str, str]:
+        """One git operation; those that write in a project's repository go one after the other
+        (two fetches at once fail on "cannot lock ref")."""
+        if op not in REPO_WRITERS:
+            return await self._git(op, spec, pdir, network=network, on_progress=on_progress, credential=credential)
+        async with self.repo_locks.setdefault(str(pdir), asyncio.Lock()):
+            return await self._git(op, spec, pdir, network=network, on_progress=on_progress, credential=credential)
+
+    async def _git(self, op: str, spec: dict, pdir: Path | None, *, network: bool,
+                   on_progress=None, credential: str | None = None) -> tuple[bool, dict | str, str]:
         """Run one git operation in a short-lived container. Returns (ok, result or error, progress).
         A credential (a saved one's name) is mounted read-only, alone, for a private repository."""
         task = {"op": op, **spec}
@@ -2090,7 +2201,7 @@ class Dispatcher:
                     return False, f"git {op} took longer than {GIT_TIMEOUTS.get(op)} s", ""
             stdout, stderr = await self.docker.logs(cid)
         finally:
-            await self.docker.remove(cid)
+            await self.remove_quietly(cid)
         ok, result, error = parse_task_output(stdout)
         return ok, (result if ok else error), tail_lines(stderr, 30)
 

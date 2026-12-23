@@ -285,11 +285,14 @@ class Records:
 
     async def job_create(self, project_id: int, title: str, goal: str, context: str = "", done_criteria: str = "",
                          capability: str = "code", depends_on: list[int] | None = None, priority: int = 0,
-                         kind: str = "work") -> int:
+                         kind: str = "work", pre_review: dict | None = None) -> int:
+        """pre_review: what a worker must find on the job from the moment it can be claimed
+        (a chat job's canary)."""
         row = await self._one(
-            "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, priority, kind)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (project_id, title, goal, context, done_criteria, capability, depends_on or [], priority, kind),
+            "INSERT INTO jobs (project_id, title, goal, context, done_criteria, capability, depends_on, priority, kind,"
+            " pre_review) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (project_id, title, goal, context, done_criteria, capability, depends_on or [], priority, kind,
+             Jsonb(pre_review) if pre_review is not None else None),
         )
         await self.event(row["id"], None, "created", {})
         await self.notify("job")
@@ -410,18 +413,19 @@ class Records:
         return {r["status"]: r["n"] for r in rows}
 
     async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES,
-                        kinds: list[str] | None = None) -> dict | None:
+                        kinds: list[str] | None = None, busy: list[int] | None = None) -> dict | None:
         """Claim the next ready job for this worker: highest priority, then oldest; its
         project active; its dependencies all accepted. SKIP LOCKED, so two claims at
         the same moment never get the same job. A job paused by a quota, a killed
         container or a restart keeps its attempt number, and comes back with
-        resumed_from set to that reason."""
+        resumed_from set to that reason. busy: jobs whose previous run has not ended yet
+        (cancelled, then tried again within seconds): never two containers in one workspace."""
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "WITH next AS ("
                 "  SELECT j.id, j.pause_reason AS was_paused FROM jobs j JOIN projects p ON p.id = j.project_id"
                 "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
-                "    AND j.capability = ANY(%(caps)s)"
+                "    AND j.capability = ANY(%(caps)s) AND NOT (j.id = ANY(%(busy)s::bigint[]))"
                 "    AND (%(kinds)s::text[] IS NULL OR (j.kind = ANY(%(kinds)s::text[])"
                 "         AND coalesce(j.pre_review->>'drill', '') <> 'true'))"   # never the weekly chat drill
                 "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
@@ -433,7 +437,8 @@ class Records:
                 "   attempts = attempts + CASE WHEN pause_reason IS NULL THEN 1 ELSE 0 END,"
                 "   pause_reason = NULL, last_error = NULL, started_at = now(), finished_at = NULL, updated_at = now()"
                 " FROM next WHERE jobs.id = next.id RETURNING jobs.id, next.was_paused",
-                {"caps": capabilities, "w": worker_id, "lease": lease_minutes, "kinds": kinds},
+                {"caps": capabilities, "w": worker_id, "lease": lease_minutes, "kinds": kinds,
+                 "busy": busy or []},
             )
             row = await cur.fetchone()
             if not row:
@@ -543,21 +548,19 @@ class Records:
     async def jobs_claimed(self) -> list[dict]:
         return await self._all(f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'claimed' ORDER BY j.id")
 
-    async def jobs_requeue_expired(self) -> list[int]:
+    async def jobs_requeue_expired(self, running: list[int] | None = None) -> list[int]:
+        """Claimed jobs nobody renews any more go back to ready; never one this dispatcher runs."""
         rows = await self._all(
             "UPDATE jobs SET status = 'ready', pause_reason = 'lease_expired', container_id = NULL,"
             " lease_expires_at = NULL, updated_at = now()"
-            " WHERE status = 'claimed' AND lease_expires_at < now() RETURNING id"
+            " WHERE status = 'claimed' AND lease_expires_at < now() AND NOT (id = ANY(%s::bigint[])) RETURNING id",
+            (running or [],),
         )
         return [r["id"] for r in rows]
 
-    async def next_lease_expiry(self) -> datetime | None:
-        row = await self._one("SELECT min(lease_expires_at) AS t FROM jobs WHERE status = 'claimed'")
-        return row["t"] if row else None
-
     async def job_retry(self, job_id: int, feedback: str | None = None) -> bool:
         n = await self._exec(
-            "UPDATE jobs SET status = 'retry', pre_review = NULL, planner_feedback = COALESCE(%s, planner_feedback),"
+            "UPDATE jobs SET status = 'retry', pre_review = CASE WHEN kind = 'chat' THEN pre_review END, planner_feedback = COALESCE(%s, planner_feedback),"
             " worker_id = NULL, interruptions = 0, updated_at = now()"
             " WHERE id = %s AND status IN ('in_review', 'failed', 'cancelled')",
             (feedback or None, job_id),
@@ -577,10 +580,10 @@ class Records:
             await self.notify("job")
         return n == 1
 
-    async def jobs_closed(self, ids: list[int]) -> list[int]:
-        """Which of these jobs are accepted or cancelled."""
-        rows = await self._all("SELECT id FROM jobs WHERE id = ANY(%s) AND status IN ('accepted', 'cancelled')", (ids,))
-        return [r["id"] for r in rows]
+    async def jobs_closed(self, ids: list[int]) -> list[dict]:
+        """Which of these jobs are accepted or cancelled, with their branch."""
+        return await self._all("SELECT id, branch FROM jobs"
+                               " WHERE id = ANY(%s) AND status IN ('accepted', 'cancelled')", (ids,))
 
     async def idea_convert(self, idea_id: int, by: str, project_id: int, title: str, goal: str, context: str,
                            done_criteria: str, capability: str) -> int | None:
@@ -734,7 +737,10 @@ class Records:
                     "  capabilities = EXCLUDED.capabilities, max_running = EXCLUDED.max_running,"
                     "  cost_class = EXCLUDED.cost_class, file_mtime = EXCLUDED.file_mtime, updated_at = now(),"
                     "  status = CASE WHEN EXCLUDED.status = 'idle' AND workers.status IN ('working', 'sleeping')"
-                    "                THEN workers.status ELSE EXCLUDED.status END,"
+                    "                THEN workers.status"
+                    # switched off, then on again: it still waits for its quota
+                    "                WHEN EXCLUDED.status = 'idle' AND workers.available_at > now() THEN 'sleeping'"
+                    "                ELSE EXCLUDED.status END,"
                     "  last_error = CASE WHEN EXCLUDED.status = 'idle' AND workers.status IN ('working', 'sleeping')"
                     "                THEN workers.last_error ELSE EXCLUDED.last_error END",
                     {**e, "config": Jsonb(e["config"])},
@@ -850,10 +856,11 @@ class Records:
         return await self._one(f"SELECT {self.WORKER_COLUMNS} WHERE w.id = %s", (worker_id,))
 
     async def worker_set_status(self, worker_id: int, status: str, error: str | None = None) -> None:
+        """idle and working never replace a state set meanwhile (sleeping, disabled, locked...)."""
+        keep = ["sleeping", "disabled", "locked", "removed"] if status in ("idle", "working") else []
         await self._exec(
-            "UPDATE workers SET status = %s, last_error = %s, updated_at = now() WHERE id = %s",
-            (status, error, worker_id),
-        )
+            "UPDATE workers SET status = %s, last_error = %s, updated_at = now()"
+            " WHERE id = %s AND NOT (status = ANY(%s))", (status, error, worker_id, keep))
 
     async def worker_sleep(self, worker_id: int, until: datetime, wake_check: bool, note: str) -> None:
         """A quota error: the worker takes no job before `until`. A disabled, locked or
@@ -1130,6 +1137,11 @@ class Records:
         await self._exec(
             "UPDATE previews SET status = %s, log = %s, error = %s, head = COALESCE(%s, head), finished_at = now()"
             " WHERE job_id = %s", ("ready" if ok else "failed", log, (error or None) and error[:2000], head, job_id))
+        await self.job_review_news(job_id)
+
+    async def job_review_news(self, job_id: int) -> None:
+        """Something the planner waits for arrived on a job in review: the next review sees it as new."""
+        await self._exec("UPDATE jobs SET updated_at = now() WHERE id = %s AND status = 'in_review'", (job_id,))
 
     async def preview_job_ids(self) -> set[int]:
         return {r["job_id"] for r in await self._all("SELECT job_id FROM previews")}
@@ -1144,7 +1156,7 @@ class Records:
         has answered or waited 6 hours: what an automatic review may take. Review jobs never."""
         return await self._all(
             f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.status = 'in_review' AND p.status <> 'archived'"
-            " AND j.kind NOT IN ('review', 'chat')"
+            " AND j.kind NOT IN ('review', 'chat', 'idea')"     # ideas wait for the admin
             " AND (b.status IS NULL OR b.status NOT IN ('pending', 'building'))"
             " AND (j.pre_review IS NULL OR j.pre_review->>'status' <> 'pending'"
             "      OR (j.pre_review->>'filed')::timestamptz < now() - interval '6 hours') ORDER BY j.id")
@@ -1162,6 +1174,15 @@ class Records:
             f"SELECT {JOB_COLUMNS} {JOB_FROM} WHERE j.kind = 'review' AND j.status IN ('in_review', 'failed', 'cancelled')"
             " AND j.pre_review IS NULL ORDER BY j.id LIMIT 20")
 
+    async def pre_reviews_orphaned(self) -> list[int]:
+        """Unfinished review jobs nobody waits for: their job left review, or a newer one replaced them."""
+        rows = await self._all(
+            "SELECT r.id FROM jobs r LEFT JOIN jobs t ON t.id = substring(r.title from '^Review #([0-9]+):')::bigint"
+            " WHERE r.kind = 'review' AND r.status IN ('ready', 'retry', 'claimed')"
+            " AND (t.id IS NULL OR t.status <> 'in_review' OR t.pre_review->>'review_job' IS DISTINCT FROM r.id::text)"
+            " AND r.created_at < now() - interval '1 minute'")
+        return [row["id"] for row in rows]
+
     async def job_pre_review_set(self, job_id: int, value: dict, in_report: bool = False) -> None:
         """Keep a pre-review state on a job; with in_report, also under "pre_review" in its report
         (what the planner reads with get_report)."""
@@ -1169,6 +1190,7 @@ class Records:
             await self._exec("UPDATE jobs SET pre_review = %s,"
                              " report = coalesce(report, '{}'::jsonb) || jsonb_build_object('pre_review', %s::jsonb)"
                              " WHERE id = %s", (Jsonb(value), Jsonb(value), job_id))
+            await self.job_review_news(job_id)
         else:
             await self._exec("UPDATE jobs SET pre_review = %s WHERE id = %s", (Jsonb(value), job_id))
 
@@ -1231,6 +1253,14 @@ class Records:
         return await self._one("SELECT * FROM planner_reviews WHERE status = ANY(%s) ORDER BY id DESC LIMIT 1",
                                (list(statuses),))
 
+    async def review_get(self, review_id: int) -> dict | None:
+        return await self._one("SELECT * FROM planner_reviews WHERE id = %s", (review_id,))
+
+    async def reviews_ended(self, limit: int = 20) -> list[dict]:
+        """The last ended runs that review jobs, newest first (issue and audit runs do not count)."""
+        return await self._all("SELECT id, status, started_at FROM planner_reviews WHERE kind = 'jobs'"
+                               " AND status IN ('done', 'failed') ORDER BY id DESC LIMIT %s", (limit,))
+
     async def reviews_since(self, since: datetime) -> int:
         row = await self._one(
             "SELECT count(*) AS n FROM planner_reviews WHERE started_at >= %s AND status IN ('running', 'done', 'failed')",
@@ -1246,6 +1276,28 @@ class Records:
         return await self._exec(
             "DELETE FROM planner_reviews WHERE id < (SELECT min(id) FROM"
             " (SELECT id FROM planner_reviews ORDER BY id DESC LIMIT %s) t)", (keep,))
+
+    async def history_prune(self) -> dict[str, int]:
+        """Old rows of tables that only ever grew. The newest row of each kind always stays: pages
+        and schedules read it. Quota events stay a year (the Usage page works out limits from them)."""
+        out = {}
+        for table, days, keep in (
+                ("test_runs", 60, "SELECT max(id) FROM test_runs GROUP BY kind, result"),
+                ("scans", 90, "SELECT max(id) FROM scans GROUP BY result"),
+                ("patch_runs", 180, "SELECT max(id) FROM patch_runs GROUP BY result"),
+                ("security_tasks", 90, "SELECT max(id) FROM security_tasks GROUP BY kind, status"),
+                ("worker_tasks", 90, "SELECT max(id) FROM worker_tasks GROUP BY worker_id, kind, status"),
+                ("git_tasks", 90, "SELECT max(id) FROM git_tasks GROUP BY project_id, kind, status")):
+            out[table] = await self._exec(
+                f"DELETE FROM {table} WHERE finished_at < now() - make_interval(days => %s) AND id NOT IN ({keep})",
+                (days,))
+        out["login_attempts"] = await self._exec("DELETE FROM login_attempts WHERE at < now() - interval '90 days'")
+        out["events"] = await self._exec(
+            "DELETE FROM events WHERE (job_id IS NULL AND kind <> 'quota_hit' AND at < now() - interval '90 days')"
+            " OR at < now() - interval '365 days'")
+        out["vulns"] = await self._exec(
+            "DELETE FROM vulns WHERE status = 'patched' AND patched_at < now() - interval '90 days'")
+        return out
 
     # ---------- automatic issue runs (the repo owner's GitHub issues) ----------
 

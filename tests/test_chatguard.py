@@ -53,9 +53,10 @@ class Records:
         return self.jobs.get(job_id)
 
     async def job_create(self, project_id, title, goal, context="", done_criteria="", capability="code",
-                         depends_on=None, priority=0, kind="work"):
+                         depends_on=None, priority=0, kind="work", pre_review=None):
         job_id = 500 + len(self.jobs)
-        self.jobs[job_id] = {"id": job_id, "kind": kind, "goal": goal, "report": {}, "status": "ready"}
+        self.jobs[job_id] = {"id": job_id, "kind": kind, "goal": goal, "report": {}, "status": "ready",
+                             "pre_review": pre_review}
         return job_id
 
     async def job_pre_review_set(self, job_id, value, in_report=False):

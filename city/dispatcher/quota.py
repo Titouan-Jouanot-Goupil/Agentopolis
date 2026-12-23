@@ -2,7 +2,7 @@
 
 In this order (PLAN.md, Quotas, sleep and wake-up):
 1. The reset time in the error itself (the adapter reads it from the CLI's
-   message: Codex says "Try again at 3:12 PM"), source "error".
+   message: Codex says "Try again at 3:12 PM"), source "error". Further than 8 days away: checked after 8 days, source "far".
 2. A fixed daily reset from the worker file, `[limits] reset = "daily"` with
    `reset_time = "HH:MM"` in UTC (00:00 by default), source "daily".
 3. A calendar-month quota, `[limits] reset = "monthly"`: 00:00 UTC on the 1st,
@@ -25,8 +25,9 @@ MIN_SLEEP = timedelta(minutes=1)
 MAX_SLEEP = timedelta(days=8)          # Codex has weekly limits: "try again in 4 days 2 hours"
 SOURCES = {"error": "the reset time in the error", "daily": "the daily reset in its file",
            "monthly": "a check with a test request; the monthly quota should reset on the 1st, 00:00 UTC",
+           "far": "a check with a test request; the error gives a reset further away",
            "backoff": "not a reset time, only the next check: the provider gives none"}
-CHECK_FIRST = ("monthly", "backoff")   # the reset time is not certain: a test request before any job
+CHECK_FIRST = ("monthly", "far", "backoff")   # the reset time is not certain: a test request before any job
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -53,10 +54,12 @@ def backoff(quota_hits: int) -> timedelta:
 
 
 def wake_time(report: dict, limits: dict, quota_hits: int, now: datetime) -> tuple[datetime, str]:
-    """(when the worker may work again, how that was decided: error | daily | monthly | backoff)."""
+    """(when the worker may work again, how that was decided: error | far | daily | monthly | backoff)."""
     reset = parse_utc(report.get("resets_at"))
     if reset is not None and reset > now:
-        return min(max(reset, now + MIN_SLEEP), now + MAX_SLEEP), "error"
+        if reset > now + MAX_SLEEP:
+            return now + MAX_SLEEP, "far"
+        return max(reset, now + MIN_SLEEP), "error"
     if (limits or {}).get("reset") == "daily":
         return next_daily(str(limits.get("reset_time") or "00:00"), now), "daily"
     if (limits or {}).get("reset") == "monthly" and now.day > 1:
