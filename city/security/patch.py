@@ -32,13 +32,13 @@ from pathlib import Path
 
 import httpx
 
+from city.security import diskclean
 from city.security import images as cat
 from city.security import report, smoke, trivy
 from city.security.compose import PROJECT, WORKDIR, Compose, changed_between, clean_clone, run
 
 CANARY_PROJECT = "city-canary"
 HEALTH_TIMEOUT = 240            # seconds for a replaced service to turn healthy
-BUILD_CACHE_MAX = "5gb"         # build cache kept after a run (nightly builds use --no-cache anyway) [legacy fallback]
 JOB_WAIT = 600                  # seconds for running jobs to hand off
 TEST_WAIT = 3600                # seconds to let a running drill or attack scan (claims held for "testing") end
 TEST_POLL = 10
@@ -77,13 +77,16 @@ def now() -> str:
 
 class PatchRun:
     def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
-                 drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False,
+                 drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False, all_or_nothing: bool = False,
                  initial_log: list[str] | None = None, settings=None):
         self.docker, self.records = docker, records
         self.trigger, self.force, self.only = trigger, force, set(only or [])
         self.drill_break = drill_break
         self.require_report = require_report
         self.keep_canary = keep_canary
+        # A deploy of one commit (self-deploy, a city release): every image or none. Without it, an
+        # ordinary run rolls out the images that passed and still ends "rolled_back" for the others.
+        self.all_or_nothing = all_or_nothing
         self.settings = settings
         self.lines: list[str] = []
         for line in initial_log or []:
@@ -116,7 +119,10 @@ class PatchRun:
     async def _flush_while_running(self) -> None:
         while True:
             await asyncio.sleep(FLUSH_INTERVAL)
-            await self.flush(force=True)
+            try:
+                await self.flush(force=True)
+            except Exception as exc:  # noqa: BLE001 - the database restarts when city-db is replaced
+                self.log(f"could not save the log just now: {type(exc).__name__}")
 
     async def _stop_periodic_flush(self) -> None:
         if self._flush_task is None:
@@ -171,7 +177,7 @@ class PatchRun:
                                                         "run": self.run_id})
             except Exception:                    # noqa: BLE001 - never fails the run
                 pass
-        if self._self_update and result == "ok":
+        if self._self_update:
             # last of all: the helper stops this container a few seconds later
             await self.self_update(*self._self_update, result)
         return result
@@ -213,13 +219,19 @@ class PatchRun:
             await self.flush()
             if ok:
                 ready.append((img, item))
+        failed = [i for _, i in plan if i["result"] in ("failed", "rolled_back")]
+        refused = [i for _, i in plan if i["result"] == "refused"]
+        if failed:
+            stays = not ready or self.all_or_nothing
+            await self.incident(f"Patch run #{self.run_id}: "
+                                + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
+                                "Nothing was replaced: the running images stay." if stays else
+                                "These keep their running image; the others are rolled out.")
+        if failed and self.all_or_nothing:
+            for _, item in ready:
+                item["result"], item["why"] = "skipped", "another image of this deploy failed"
+            return "rolled_back"
         if not ready:
-            failed = [i for _, i in plan if i["result"] in ("failed", "rolled_back")]
-            refused = [i for _, i in plan if i["result"] == "refused"]
-            if failed:
-                await self.incident(f"Patch run #{self.run_id}: "
-                                    + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
-                                    "Nothing was replaced: the running images stay.")
             return "rolled_back" if failed else ("refused" if refused else "nothing")
 
         critical = any(i.get("critical") for _, i in ready)
@@ -256,6 +268,8 @@ class PatchRun:
                 await self.flush(force=True)
                 if not ok:
                     result = "rolled_back"
+                    if self.all_or_nothing:
+                        await self._undo(compose, [(g, i) for g, i in ready if i is not item])
                     break
             if result == "ok" and rebuild_workers:
                 extra_items, extra_result = await self._rebuild_workers(compose, catalog, ready)
@@ -264,16 +278,33 @@ class PatchRun:
                     result = extra_result
         finally:
             await self._resume_claims()
-        skipped = [i for _, i in ready if i["result"] == "pending"]
+        promoted = result == "ok"
+        if promoted and failed:
+            result = "rolled_back"               # not "ok": what failed must be seen, and never published
+            reported.extend(failed)
+        skipped = [i for _, i in ready if i["result"] in ("pending", "tested")]
         for item in skipped:
             item["result"] = "skipped"
         done = ", ".join(f"{i['image']}: {i['result']}" for i in reported)
         # The result report: a failed service already sent its incident report.
         report.request("patch-post", f"Patch run #{self.run_id} ended {result}: {done}.", rollback)
         self_item = next((i for img, i in ready if img.name == "city-security" and i["result"] == "ready_self"), None)
-        if self_item and result == "ok":
+        if self_item and promoted:
             self._self_update = (compose, self_item)      # started by run(), after the cleanup and the last flush
         return result
+
+    async def _undo(self, compose: Compose, others: list[tuple[cat.CityImage, dict]]) -> None:
+        """A deploy stopped half-way: the images it had already rolled out go back too, so the city
+        never runs two commits at once."""
+        for img, item in others:
+            if item["result"] not in ("rolled_out", "ready_self"):
+                continue
+            services = [s for s in img.services if s != cat.SELF]
+            self.log(f"{img.name}: going back too, the deploy stopped")
+            if await self.rollback_image(compose, img, services):
+                item["result"], item["why"] = "rolled_back", "another image of this deploy failed"
+            else:
+                item["result"], item["why"] = "failed", "could not go back: no healthy previous image"
 
     async def adapters_changed(self, repo: Path, new_sha: str) -> bool:
         """True when city-app:latest was built from a commit whose tree differs in city/adapters/."""
@@ -612,16 +643,20 @@ class PatchRun:
         failed = [f"{n}: {d}" for n, ok, d in results if not ok]
         return (not failed), ("smoke tests: " + "; ".join(failed)) if failed else "smoke tests passed"
 
-    async def rollback_image(self, compose: Compose, img: cat.CityImage, services: list[str]) -> None:
+    async def rollback_image(self, compose: Compose, img: cat.CityImage, services: list[str]) -> bool:
+        """True when the previous image is back, and healthy where a service runs it."""
         previous = img.tagged("previous")
         if not await self.docker.image_inspect(previous):
             self.log(f"{img.name}: no previous image to go back to")
-            return
+            return False
+        healthy = True
         await self.docker.image_tag(previous, img.tag)
         for svc in services:
             code, out = await compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", svc, timeout=300)
             ok, why = await self.healthy(svc)
             self.log(f"{svc}: back on the previous image ({'healthy' if ok else why})")
+            healthy = healthy and ok
+        return healthy
 
     async def cleanup(self) -> None:
         """Every build leaves old layers and build cache behind.  Drop untagged
@@ -639,66 +674,11 @@ class PatchRun:
                 code, out = 1, f"{type(exc).__name__}: {exc}"
             last = (out.strip().splitlines() or ["done"])[-1]
             self.log(f"{' '.join(cmd[1:3])}: {last if code == 0 else 'failed: ' + out[-300:]}")
+        await diskclean.remove_candidates(self.docker, self.log)
         await self._prune_old_worker_previous()
 
     async def _prune_old_worker_previous(self) -> None:
-        """Remove :previous worker images older than PREVIOUS_MAX_AGE_DAYS when
-        there is a newer :latest that passed its checks.  Service images keep
-        their :previous for rollback; images used by running containers are never
-        removed."""
-        # Collect image ids of running containers so we never touch them.
-        running_ids: set[str] = set()
-        try:
-            containers = await self.docker.list("city.managed", all_=False)
-            for c in containers:
-                iid = c.get("ImageID") or c.get("Image") or ""
-                if iid:
-                    running_ids.add(iid.split(":")[-1] if ":" in iid else iid)
-        except Exception:  # noqa: BLE001
-            pass
-
-        # Find worker images that have both :latest and :previous.
-        try:
-            all_images = await self.docker.images()
-        except Exception:  # noqa: BLE001
-            return
-        tagged: dict[str, dict] = {}
-        for img in all_images:
-            for tag in img.get("RepoTags") or []:
-                tagged[tag] = img
-
-        cutoff = time.time() - PREVIOUS_MAX_AGE_DAYS * 86400
-        for name, img in list(tagged.items()):
-            # Only worker/scanner :previous tags (no running service uses them).
-            if not name.endswith(":previous"):
-                continue
-            base = name[: -len(":previous")]
-            if not (base.startswith("city-worker-") or base.startswith("city-scanner-")):
-                continue
-            latest = tagged.get(f"{base}:latest")
-            if latest is None:
-                continue
-            # :previous must be older than PREVIOUS_MAX_AGE_DAYS and different from :latest.
-            created = img.get("Created") or 0
-            if isinstance(created, str):
-                try:
-                    created = datetime.fromisoformat(created.rstrip("Z")).replace(tzinfo=UTC).timestamp()
-                except Exception:  # noqa: BLE001
-                    created = 0
-            if created > cutoff:
-                continue
-            if img["Id"] == latest["Id"]:
-                continue
-            img_short = img["Id"].split(":")[-1] if ":" in img["Id"] else img["Id"]
-            if img_short in running_ids or img["Id"] in running_ids:
-                self.log(f"{name}: in use by a running container, keeping")
-                continue
-            try:
-                removed = await self.docker.image_remove(name)
-                if removed:
-                    self.log(f"{name}: removed (a newer :latest passed its checks)")
-            except Exception as exc:  # noqa: BLE001
-                self.log(f"{name}: could not remove: {exc}")
+        await diskclean.prune_previous(self.docker, self.log, PREVIOUS_MAX_AGE_DAYS)
 
     # ---------- disk space check ----------
 
@@ -826,7 +806,27 @@ async def finish_self_update(records, log=print) -> None:
         text = run_row["log"] + "\n" + "\n".join(f"{now()} security: {line}" for line in data.get("log", []))
         await records.patch_update(int(run_id), items, text,
                                    run_row["result"] if data.get("ok") else "rolled_back")
+        if not data.get("ok"):
+            await _self_update_failed(records, str(run_id), log)
     log(f"self-update of run {run_id}: {'ok' if data.get('ok') else 'rolled back'}")
+
+
+async def _self_update_failed(records, run_id: str, log) -> None:
+    """The run had ended well before this service was replaced: say it now, and publish nothing."""
+    from city.notify_push import push_all
+    from city.security.selfdeploy import STATE_KEY
+
+    report.request("incident", f"Patch run #{run_id}: the security service failed on its new image;"
+                               " it is back on the previous one.", "Done automatically.")
+    try:
+        state = await records.state_get(STATE_KEY) or {}
+        if state.get("run") == int(run_id):
+            await records.state_set(STATE_KEY, {**state, "result": "rolled_back", "failed": state.get("deployed")})
+        if (await records.state_get(LIVE_KEY) or {}).get("run") == int(run_id):
+            await records.state_delete(LIVE_KEY)
+        await push_all(records, "Security alert", "A patch run failed; see the Security page", "/city/security")
+    except Exception as exc:  # noqa: BLE001 - never stops the service's start
+        log(f"could not record the failed self-update: {type(exc).__name__}: {exc}")
 
 
 async def self_update_helper(docker, project_dir: str, run_id: str) -> int:

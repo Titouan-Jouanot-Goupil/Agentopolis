@@ -28,6 +28,7 @@ from city.dispatcher.docker import service_of
 log = logging.getLogger("city.security")
 HEARTBEAT = Path("/tmp/security-heartbeat")
 NIGHTLY_KEY = "security_nightly"
+NIGHT_TRIES = 2                           # a night cut by a reboot or a crash starts again once
 NIGHTLY_WINDOW = timedelta(hours=3)       # a night missed (VM off) waits for the next one
 KINDS = ("scan", "patch", "rollback", "backup", "full_stop")   # its share of security_tasks; the tester takes the rest
 WATCHDOG_RESTARTS = ("restart",)
@@ -46,6 +47,7 @@ class _SkipSelfUpdate(Exception):
 class SecurityService:
     def __init__(self, settings, records, docker):
         self.settings, self.records, self.docker = settings, records, docker
+        self.last_run: int | None = None         # the last patch run this service made
 
     async def run_forever(self) -> None:
         await self.recover()
@@ -98,7 +100,7 @@ class SecurityService:
             self_publish=await self.records.state_get("self_publish"),
             self_project=getattr(self.settings, "city_self_project", "") or "",
             patch_runs=await self.records.patch_runs(10), backups=await self.records.backups_recent(5),
-            tests=await self.records.test_runs(100), findings=await self.records.findings_counts(), disk_pct=disk)
+            tests=await self.records.test_runs(100), scans=await self.records.scans_recent(5), findings=await self.records.findings_counts(), disk_pct=disk)
         await self.records.state_set(nightly_summary.STATE_KEY, result)
         title, body = nightly_summary.push_text(result)
         await self._push(title, body)
@@ -120,8 +122,36 @@ class SecurityService:
         if n:
             log.warning("closed %d task(s) or run(s) interrupted by a restart", n)
             await self._fail_interrupted_worker_rebuilds()
+            await self._night_again()
         await patch.finish_self_update(self.records, log=log.info)
+        await self._undo_interrupted_deploy()
         await self.back_from_full_stop()
+
+    async def _night_again(self) -> None:
+        """This restart cut a nightly run: let it start again tonight (its steps can be repeated),
+        once, so a run that crashes the service cannot loop."""
+        night = await self.records.state_get(NIGHTLY_KEY) or {}
+        if night.get("started") and not night.get("finished") and int(night.get("tries") or 1) < NIGHT_TRIES:
+            await self.records.state_set(NIGHTLY_KEY, {"date": None, "tries": int(night.get("tries") or 1)})
+            log.warning("the nightly run was cut by a restart: it starts again if its window is still open")
+
+    async def _undo_interrupted_deploy(self) -> None:
+        """A restart in the middle of a self-deploy: the checkout goes back, so the next night sees
+        a commit to deploy instead of believing it already runs."""
+        state = await self.records.state_get(selfdeploy.STATE_KEY) or {}
+        pending = state.pop("deploying", None)
+        if not pending:
+            return
+        reverted, out = await selfdeploy.revert(pending["previous"])
+        state.pop("at", None)
+        await self.records.state_set(selfdeploy.STATE_KEY, {**state, "result": "interrupted",
+                                                            "at": datetime.now(UTC).isoformat()})
+        message = f"Self-deploy of {pending['target'][:10]} was cut by a restart; it is tried again tonight."
+        if not reverted:
+            message = (f"Self-deploy was cut by a restart and /srv/city/app could not go back to"
+                       f" {pending['previous'][:10]}: {out[-200:]}")
+        log.warning("%s", message)
+        await self.records.state_set("city_update_notice", {"message": message})
 
     async def back_from_full_stop(self) -> None:
         """The city is up again after a full stop: drop the wake file, note when, tell the phones."""
@@ -196,11 +226,17 @@ class SecurityService:
         await self.records.state_set("city_update_notice", {"message": result.notice} if result.notice else {})
         if not result.applied:
             return False
-        outcome = await self.patch({"force": True}, f"self-deploy {result.target[:10]}", initial_log=result.lines)
+        kept = {k: v for k, v in state.items() if k not in ("at", "deploying")}
+        # Written first: recover() reads it when a reboot cuts the run below.
+        await self.records.state_set(selfdeploy.STATE_KEY, {
+            **kept, "deploying": {"target": result.target, "previous": result.previous}})
+        outcome = await self.patch({"force": True, "all_or_nothing": True}, f"self-deploy {result.target[:10]}",
+                                   initial_log=result.lines)
         now = datetime.now(UTC).isoformat()
         if outcome in ("ok", "nothing"):
-            await self.records.state_set(selfdeploy.STATE_KEY, {**state, "deployed": result.target, "at": now,
-                                                                "result": outcome, "failed": state.get("failed")})
+            await self.records.state_set(selfdeploy.STATE_KEY, {
+                **{k: v for k, v in kept.items() if k not in ("failed", "fix_job", "reverted")},
+                "deployed": result.target, "at": now, "result": outcome, "run": self.last_run})
             return True
         reverted, out = await selfdeploy.revert(result.previous)
         tail = await self.records.patch_log_last() or ""
@@ -209,7 +245,7 @@ class SecurityService:
                                                job["done_criteria"], capability="research", priority=50)
         log.warning("self-deploy of %s ended %s; reverted=%s; fix job %s", result.target[:10], outcome, reverted, job_id)
         await self.records.state_set(selfdeploy.STATE_KEY, {
-            **state, "failed": result.target, "at": now, "result": outcome, "fix_job": job_id,
+            **kept, "failed": result.target, "at": now, "result": outcome, "fix_job": job_id,
             "reverted": reverted})
         if not reverted:
             await self.records.state_set("city_update_notice", {
@@ -218,7 +254,9 @@ class SecurityService:
 
     async def nightly(self) -> None:
         today = datetime.now(UTC).date().isoformat()
-        await self.records.state_set(NIGHTLY_KEY, {"date": today, "started": datetime.now(UTC).isoformat()})
+        tries = int((await self.records.state_get(NIGHTLY_KEY) or {}).get("tries") or 0) + 1
+        await self.records.state_set(NIGHTLY_KEY, {"date": today, "started": datetime.now(UTC).isoformat(),
+                                                   "tries": tries})
         log.info("nightly run")
         steps = [("scan", lambda: scan.scan(self.docker, self.records, "nightly", log=log.info)),
                  ("backup", self.backup),
@@ -252,7 +290,7 @@ class SecurityService:
             log.exception("nightly city self-update failed")
         if self.settings.security_auto_patch or (update_result and update_result.applied):
             try:
-                nightly_result = await self.patch({"force": True} if update_result and update_result.applied else {},
+                nightly_result = await self.patch({"force": True, "all_or_nothing": True} if update_result and update_result.applied else {},
                                  "city release auto-update" if update_result and update_result.applied else "nightly",
                                  initial_log=update_result.lines if update_result else None)
                 if nightly_result in ("failed", "rolled_back") and not (update_result and update_result.applied):
@@ -372,9 +410,11 @@ class SecurityService:
         run = patch.PatchRun(self.docker, self.records, trigger=trigger, force=bool(options.get("force")),
                              only=options.get("only") or None, drill_break=options.get("drill_break") or None,
                              require_report=self.settings.security_require_report,
-                             keep_canary=bool(options.get("keep_canary")), initial_log=initial_log,
+                             keep_canary=bool(options.get("keep_canary")),
+                             all_or_nothing=bool(options.get("all_or_nothing")), initial_log=initial_log,
                              settings=self.settings)
         result = await run.run()
+        self.last_run = run.run_id
         log.info("patch run %s: %s", run.run_id, result)
         await self._record_worker_rebuilds(run, result, task_id=task_id)
         if run.self_updating:
@@ -481,10 +521,15 @@ class SecurityService:
             return "no successful patch run to roll back"
         run = patch.PatchRun(self.docker, self.records, trigger=f"rollback of #{last['id']} asked by {who}")
         run.run_id = await self.records.patch_start(run.trigger)
-        clone, _ = await clean_clone(log=run.log)
-        compose = Compose(clone)
-        by_name = {img.name: img for img in cat.catalog(await compose.config())}
         result = "ok"
+        try:
+            clone, _ = await clean_clone(log=run.log)
+            compose = Compose(clone)
+            by_name = {img.name: img for img in cat.catalog(await compose.config())}
+        except Exception as exc:
+            run.log(f"error: {type(exc).__name__}: {exc}")
+            await run.flush("failed", force=True)      # never leave the run open: it would hold the others
+            raise
         await run._pause_claims()
         try:
             for item in last["images"]:
@@ -494,9 +539,10 @@ class SecurityService:
                 services = [s for s in img.services if s != cat.SELF]
                 run.items.append({"image": img.name, "services": services, "reasons": [f"rollback of #{last['id']}"],
                                   "result": "pending"})
-                await run.rollback_image(compose, img, services)
-                states = [await run.healthy(s, timeout=120) for s in services]
-                ok = all(s[0] for s in states)
+                ok = await run.rollback_image(compose, img, services)
+                if not services and not ok:      # worker images keep no previous build: say it, it is no failure
+                    run.items[-1].update(result="skipped", why="no previous build is kept for this image")
+                    continue
                 run.items[-1]["result"] = "rolled_back" if ok else "failed"
                 result = result if ok else "failed"
         finally:

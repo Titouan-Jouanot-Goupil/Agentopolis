@@ -29,7 +29,7 @@ def due(now: datetime, last: dict | None) -> bool:
 
 def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self_publish: dict | None,
           self_project: str, patch_runs: list[dict], backups: list[dict], tests: list[dict],
-          findings: dict, disk_pct: float | None) -> dict:
+          findings: dict, disk_pct: float | None, scans: list[dict] | None = None) -> dict:
     """{"date", "at", "ok", "lines", "problems"}: lines say what happened, problems what went wrong."""
     since = now - timedelta(hours=24)
     lines: list[str] = []
@@ -42,7 +42,7 @@ def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self
     if self_project:
         d = self_deploy or {}
         at = _when(d.get("at"))
-        if d.get("failed"):
+        if d.get("failed") and d.get("result") not in ("ok", "nothing"):
             problems.append(f"Self-deploy failed at {str(d['failed'])[:10]}; the city went back to the previous commit.")
         elif at and at >= since:
             lines.append(f"Self-deploy: {d.get('result')} ({str(d.get('deployed') or '')[:10]}).")
@@ -58,6 +58,10 @@ def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self
         result = r.get("result")
         text = f"Patch run #{r.get('id')}: {result}."
         (lines if result in ("ok", "nothing", None, "running") else problems).append(text)
+    if scans is not None:
+        good = next((_when(s.get("finished_at")) for s in scans if s.get("result") in ("ok", "partial")), None)
+        if good is None or good < now - timedelta(hours=48):
+            problems.append("No vulnerability scan has worked in the last 48 hours: see the Security page.")
     recent = [b for b in backups if (_when(b.get("at")) or since) >= since]
     if any(b.get("result") == "ok" for b in recent):
         lines.append("Backup made.")

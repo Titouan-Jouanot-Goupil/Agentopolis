@@ -69,6 +69,11 @@ def window_start(now: datetime, at: str) -> datetime:
     return now.replace(hour=hh, minute=mm, second=0, microsecond=0)
 
 
+def scheduled_at(kind: str, settings) -> str:
+    """The daily or weekly time of a kind; the layout check follows the code review."""
+    return getattr(settings, f"tester_{'review' if kind == 'layout' else kind}_utc")
+
+
 def due(kind: str, now: datetime, settings, last_start: datetime | None, sched: dict) -> bool:
     """Is a scheduled run of this kind due now? sched holds the window date of the
     last scheduled run of each daily or weekly kind."""
@@ -76,9 +81,7 @@ def due(kind: str, now: datetime, settings, last_start: datetime | None, sched: 
         return last_start is None or now - last_start >= timedelta(minutes=settings.tester_health_minutes)
     if kind == "website":
         return last_start is None or now - last_start >= timedelta(hours=settings.tester_website_hours)
-    at = {"passive": settings.tester_passive_utc, "attack": settings.tester_attack_utc,
-          "drills": settings.tester_drills_utc, "restore": settings.tester_restore_utc,
-          "review": settings.tester_review_utc, "layout": settings.tester_review_utc}[kind]
+    at = scheduled_at(kind, settings)
     if kind != "passive" and now.weekday() != WEEKDAYS.index(settings.tester_weekly_day):
         return False
     if kind == "passive" and not settings.public_url:
@@ -110,7 +113,12 @@ class TesterService:
         watch = asyncio.create_task(IncidentWatch(self.settings, self.records).run())
         try:
             while True:
-                if not await self.step():
+                try:
+                    ran = await self.step()
+                except Exception:  # noqa: BLE001 - one failing step must not stop the health checks
+                    log.exception("tester step failed")
+                    ran = False
+                if not ran:
                     await asyncio.sleep(10)
         finally:
             beat.cancel()
@@ -158,7 +166,7 @@ class TesterService:
             if kind in ("attack", "drills") and await city_busy(self.records):
                 continue                                   # a patch run: try again in a moment
             if kind in ("passive", "attack", "drills", "restore", "review", "layout"):
-                sched[kind] = window_start(now, getattr(self.settings, f"tester_{kind}_utc")).date().isoformat()
+                sched[kind] = window_start(now, scheduled_at(kind, self.settings)).date().isoformat()
                 sched.pop("at", None)
                 await self.records.state_set(SCHEDULE_KEY, sched)
             await self.run_test(kind, "schedule", {})

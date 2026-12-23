@@ -20,7 +20,8 @@ from city.tester.run import WEB, TestRun
 UA = "agentopolis-tester (website check)"
 MIN_HSTS = 15_552_000           # 180 days
 # Routes anyone may open: the login page (the base itself), the health check, assets.
-PUBLIC_ROUTES = {"/", "/health", "/health/city", "/login", "/logout", "/language/{code}"}   # /health/city: for outside monitors (#12)
+PUBLIC_ROUTES = {"/guest", "/guest/readme", "/guest/help",          # the public demo: fixed, fictional data
+                 "/", "/health", "/health/city", "/login", "/logout", "/language/{code}"}   # /health/city: for outside monitors (#12)
 OUTSIDE = ("/", "/health", "/login", "/static/htmx.min.js", "/api/planner/jobs", "/admin", "/.env", "/server-status")
 # What a refused request looks like: a redirect to the login page, or an error.
 REFUSED = (301, 302, 303, 307, 308, 400, 401, 403, 404, 405, 422)
@@ -93,12 +94,14 @@ def city_routes(base_path: str) -> list[tuple[str, str]]:
     """(method, path) of every route of the website, path parameters filled in."""
     from fastapi.routing import APIRoute, APIWebSocketRoute
 
-    from city.web.routes import api, city, health as health_routes, jobs, login, planner, projects, security
-    from city.web.routes import settings as settings_routes, status, workers
+    import importlib
+    import pkgutil
+
+    from city.web import routes
 
     out = []
-    for module in (health_routes, login, projects, jobs, workers, settings_routes, planner, status, security, api,
-                   city):
+    # Every module, found and not listed: a new page is checked from the day it ships.
+    for module in (importlib.import_module(m.name) for m in pkgutil.iter_modules(routes.__path__, "city.web.routes.")):
         for route in module.router.routes:
             if isinstance(route, APIWebSocketRoute):
                 continue
