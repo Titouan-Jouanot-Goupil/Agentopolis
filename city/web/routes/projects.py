@@ -201,7 +201,7 @@ async def project_action(request: Request, project_id: int, action: str) -> Resp
     elif action == "delete":
         if str(form.get("confirm", "")).strip() != project["name"]:
             return back(tr("Type the project name to delete it."))
-        if any(j["status"] == "claimed" for j in await records.job_list(project_id=project_id)):
+        if await records.project_busy(project_id):
             return back(tr("A job is running: pause the project and wait for it to finish."))
         await records.project_delete(project_id)
         await records.task_create("delete", {"name": project["name"]})

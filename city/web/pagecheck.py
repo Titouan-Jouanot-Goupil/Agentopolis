@@ -1,7 +1,7 @@
 """The website checks its own pages: every GET page, signed in, must not fail.
 
 Every PAGE_CHECK_MINUTES the website requests each of its GET pages in-process
-(httpx over ASGI, no network), with a session it creates for the first admin and
+(httpx over ASGI, no network), with a session it creates for an admin and
 deletes right after. Path parameters get sample values from the database (the
 newest job, project, run...). Answers of 500 and more, and exceptions, are
 failures; the result goes to city_state "page_check". The tester's health check
@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 
 import httpx
 
@@ -75,18 +75,23 @@ def page_paths(inner) -> list[str]:
     return sorted(out)
 
 
+async def an_admin(store):
+    """The oldest admin account; a member would only be sent to the chat."""
+    return next((a for a in await store.admin_list() if getattr(a, "role", "admin") == "admin"), None)
+
+
 async def check_pages(app, inner, now: datetime | None = None) -> dict:
     """Request every page once, signed in; returns {"at", "checked", "skipped", "failures"}."""
     now = now or inner.state.clock()
     store, records, sessions = inner.state.store, inner.state.records, inner.state.sessions
     base = inner.state.settings.base_path
-    admins = await store.admin_list()
+    person = await an_admin(store)
     result = {"at": now.isoformat(), "checked": 0, "skipped": [], "failures": []}
-    if not admins:
+    if person is None:
         result["skipped"].append("no admin to sign in as")
         return result
     values = await samples(records)
-    token = await sessions.create(admins[0].id, now)
+    token = await sessions.create(person.id, now)
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1",
@@ -99,7 +104,8 @@ async def check_pages(app, inner, now: datetime | None = None) -> dict:
                 result["checked"] += 1
                 try:
                     r = await client.get(base + url)
-                    if r.status_code >= 500:
+                    sent_away = r.status_code == 303 and r.headers.get("location") in (base + "/", base + "/chat")
+                    if r.status_code >= 500 or sent_away:         # signed out, or taken for a member
                         result["failures"].append({"path": url, "status": r.status_code})
                 except Exception as exc:          # noqa: BLE001 - a page that raises is a failure
                     result["failures"].append({"path": url, "status": 0, "error": f"{type(exc).__name__}: {exc}"[:300]})
@@ -114,10 +120,10 @@ async def snapshot(app, inner, now: datetime | None = None) -> dict:
     now = now or inner.state.clock()
     store, records, sessions = inner.state.store, inner.state.records, inner.state.sessions
     base = inner.state.settings.base_path
-    admins, values, pages = await store.admin_list(), await samples(records), []
-    if not admins:
+    person, values, pages = await an_admin(store), await samples(records), []
+    if person is None:
         return {"base": base, "pages": []}
-    token = await sessions.create(admins[0].id, now)
+    token = await sessions.create(person.id, now)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1",
                                      cookies={COOKIE_NAME: token}, timeout=30) as client:

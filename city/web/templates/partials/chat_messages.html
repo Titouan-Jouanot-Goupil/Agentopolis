@@ -1,3 +1,4 @@
+<div id="chat-messages" hx-get="{{ base_path }}/chat/live?seen={{ seen }}" hx-trigger="every 10s" hx-swap="outerHTML">
 {% if messages %}
 <ol class="plain chat-list">
   {% for m in messages %}
@@ -8,3 +9,5 @@
   {% endfor %}
 </ol>
 {% else %}<p class="muted">{{ _("No messages yet.") }}</p>{% endif %}
+{% if open %}<p class="muted small">{{ _("Questions waiting for an answer: {n} (at most {max}).", n=open, max=max_open) }}</p>{% endif %}
+</div>

@@ -20,8 +20,9 @@ router = APIRouter()
 
 async def _context(request: Request, session) -> dict:
     records = request.app.state.records
-    return {"messages": await records.chat_list(session.admin_id),
-            "open": await records.chat_open_count(session.admin_id),
+    messages, waiting = await records.chat_list(session.admin_id), await records.chat_open_count(session.admin_id)
+    return {"messages": messages, "open": waiting,
+            "seen": f"{messages[-1]['id'] if messages else 0}-{waiting}",
             "max_open": chat.MAX_OPEN, "max_len": chat.MAX_LEN,
             "error": request.query_params.get("error", "")[:200]}
 
@@ -35,7 +36,10 @@ async def chat_page(request: Request) -> Response:
 @router.get("/chat/live", response_class=HTMLResponse)
 async def chat_live(request: Request) -> Response:
     session = await signed_in(request)
-    return render(request, "partials/chat_messages.html", session, **await _context(request, session))
+    ctx = await _context(request, session)
+    if request.query_params.get("seen") == ctx["seen"]:
+        return Response(status_code=204)          # nothing new: the page, and a screen reader, stay as they are
+    return render(request, "partials/chat_messages.html", session, **ctx)
 
 
 @router.post("/chat")

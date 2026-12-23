@@ -49,7 +49,6 @@ MAX_ARG_PROMPT = 100_000
 USAGE_RE = re.compile(r"Remaining\s+(\d{1,3})%\s+(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 QUOTA_HIT_RE = re.compile(r"(weekly limit|quota (has been )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED)", re.I)
 QUOTA_RE = re.compile(r"(quota|rate limit|429|too many requests|limit reached)", re.I)
-SIGNED_IN_RE = re.compile(r"^Signed in as ", re.M)
 
 
 def home() -> Path:

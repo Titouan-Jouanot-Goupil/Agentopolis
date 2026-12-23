@@ -34,7 +34,7 @@
 </section>
 {% endif %}
 
-<div id="security-live"{% if v.tasks_open %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+<div>
 {% include "partials/security_live.html" %}
 
 <section class="panel" id="settings-changes">

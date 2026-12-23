@@ -18,6 +18,7 @@ router = APIRouter()
 
 MAX_NAME = 64
 MAX_PASSWORD = 1024
+MAX_WAITING = 20
 
 
 def client_ip(request: Request) -> str:
@@ -34,8 +35,10 @@ def _cookie_args(request: Request) -> dict:
 
 
 async def current_session(request: Request) -> Session | None:
+    """htmx's own GETs are the pages' refreshes: they do not keep a session alive."""
     state = request.app.state
-    return await state.sessions.load(request.cookies.get(COOKIE_NAME), state.clock())
+    refresh = request.method == "GET" and "hx-request" in request.headers
+    return await state.sessions.load(request.cookies.get(COOKIE_NAME), state.clock(), active=not refresh)
 
 
 def _login_page(request: Request, *, error: str | None = None, name: str = "", status: int = 200) -> Response:
@@ -59,7 +62,7 @@ async def index(request: Request) -> Response:
         return _login_page(request)
     from city.web.routes.city import home_context
 
-    return render(request, "home.html", session, **await home_context(request))
+    return render(request, "home.html", session, **await home_context(request, session))
 
 
 @router.get("/login")
@@ -76,6 +79,20 @@ async def login_post(request: Request) -> Response:
     if not state.csrf.valid(request.cookies.get(PRE_COOKIE_NAME), str(form.get(FORM_FIELD, ""))):
         return _login_page(request, error="Your form expired. Please try again.", name=name, status=403)
 
+    # A password check takes 64 MiB: a few at a time, in order, and the lock is checked in the
+    # same turn, so a burst of guesses neither fills the memory nor slips past the lock.
+    if state.logins_waiting >= MAX_WAITING:
+        return _login_page(request, error=tr("Too many sign-ins at once. Try again in a moment."), name=name, status=503)
+    state.logins_waiting += 1
+    try:
+        async with state.login_gate:
+            return await _check_login(request, name, password)
+    finally:
+        state.logins_waiting -= 1
+
+
+async def _check_login(request: Request, name: str, password: str) -> Response:
+    state = request.app.state
     now = state.clock()
     ip = client_ip(request)
     if await state.throttle.is_locked(name, ip, now):

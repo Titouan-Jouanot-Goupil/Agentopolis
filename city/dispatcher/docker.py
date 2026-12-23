@@ -168,11 +168,6 @@ class Docker:
         r = await self._req("DELETE", f"/images/{ref}", params={"noprune": "false"}, ok=(200, 404, 409))
         return r.status_code == 200
 
-    async def registry_digest(self, ref: str) -> str:
-        """The digest the registry serves for ref now, without pulling it."""
-        r = await self._req("GET", f"/distribution/{ref}/json", timeout=60)
-        return r.json()["Descriptor"]["digest"]
-
     async def pull(self, ref: str, timeout: float = 1800) -> None:
         name, _, tag = ref.rpartition(":") if ":" in ref.rsplit("/", 1)[-1] else (ref, "", "latest")
         async with self._client.stream("POST", "/images/create", params={"fromImage": name, "tag": tag},

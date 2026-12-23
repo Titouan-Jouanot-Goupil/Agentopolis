@@ -6,6 +6,7 @@ and the inner app is mounted at base_path. Anything else is a 404.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from contextlib import asynccontextmanager
@@ -96,6 +97,8 @@ def create_app(
     inner.state.throttle = Throttle(
         store, settings.login_max_failures, timedelta(minutes=settings.login_lock_minutes)
     )
+    inner.state.login_gate, inner.state.logins_waiting = asyncio.Semaphore(2), 0
+    inner.state.live_cache_seconds = 0.0      # the server shares one reading of the city between viewers (city/cli.py)
     inner.state.csrf = PreSessionCsrf(session_key)
     # Signs the preview links (city.web.routes.city): derived, never the session key itself.
     inner.state.preview_key = hashlib.sha256(b"city-preview\0" + session_key.encode()).digest()

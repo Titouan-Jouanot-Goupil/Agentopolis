@@ -10,6 +10,7 @@ at once.
 
 from __future__ import annotations
 
+import json
 import re
 
 from datetime import UTC, datetime, timedelta
@@ -181,7 +182,7 @@ async def push_subscribe(request: Request):
     session = await admin(request)
     form = await checked_form(request, session)
     try:
-        sub = __import__("json").loads(str(form.get("subscription", "")))
+        sub = json.loads(str(form.get("subscription", "")))
         endpoint = str(sub["endpoint"])
         keys = sub["keys"]
         p256dh, auth_key = str(keys["p256dh"]), str(keys["auth"])
@@ -189,7 +190,7 @@ async def push_subscribe(request: Request):
         raise HTTPException(400, "invalid push subscription")
     if not endpoint.startswith("https://") or len(endpoint) > 4096 or len(p256dh) > 256 or len(auth_key) > 256:
         raise HTTPException(400, "invalid push subscription")
-    await request.app.state.records.push_subscription_add(endpoint, p256dh, auth_key)
+    await request.app.state.records.push_subscription_add(endpoint, p256dh, auth_key, session.admin_id)
     return {"ok": True}
 
 

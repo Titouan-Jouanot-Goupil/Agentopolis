@@ -4,6 +4,12 @@ window.cityText = (text) => {
   return (block && JSON.parse(block.textContent)[text]) || text;
 };
 
+// A tab nobody looks at asks for nothing: its refreshes start again with the tab.
+document.addEventListener('htmx:beforeRequest', event => {
+  if (document.hidden && event.detail.requestConfig.verb === 'get'
+      && /every /.test(event.detail.elt.getAttribute('hx-trigger') || '')) event.preventDefault();
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/city/sw.js', { scope: '/city/' }).catch(() => {});
 }

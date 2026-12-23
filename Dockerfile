@@ -32,6 +32,9 @@ COPY pyproject.toml README.md LICENSE ./
 COPY city ./city
 RUN if [ -n "$PIP_UPLOADED_PRIOR_TO" ]; then export PIP_UPLOADED_PRIOR_TO; else unset PIP_UPLOADED_PRIOR_TO; fi \
  && pip install ".[test]"
+# One copy of the code: the tests, `docker compose exec` and the services all use the installed
+# one, so a file missing from the package fails the suite instead of the live site.
+RUN rm -rf city && ln -s "$(cd / && python -c 'import city, os; print(os.path.dirname(city.__file__))')" city
 COPY tests ./tests
 COPY --from=version /build.json /news.json /app/
 ENV CITY_BUILD_INFO=/app/build.json CITY_NEWS=/app/news.json

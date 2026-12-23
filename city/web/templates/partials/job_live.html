@@ -1,4 +1,4 @@
-<section id="live" class="job-live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}>
+<section id="live" class="job-live"{% if live %} hx-get="{{ base_path }}/jobs/{{ job.id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   <dl class="facts job-state">
     <dt>{% trans %}Status{% endtrans %}</dt><dd><span class="badge {{ job.status }}">{{ _(job.status | replace("_", " ")) }}</span>{% if job.pause_reason %} <span class="muted">{% trans pause_reason=job.pause_reason %}paused: {{ pause_reason }}{% endtrans %}</span>{% endif %}
       {% if job.status in ("ready", "retry") %}<span class="muted"> · {% trans %}waiting for a free worker{% endtrans %}{% if job.depends_on %} {% trans depends_on=job.depends_on | join(", ") %}and for jobs {{ depends_on }}{% endtrans %}{% endif %}</span>{% endif %}</dd>

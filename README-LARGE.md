@@ -581,7 +581,7 @@ docker compose exec security city-security releases      # checks now and prints
 
 **The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
 
-**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/city-<stamp>.dump`. Extract the files with `tar -xzf /srv/city/backups/city-<stamp>.files.tar.gz -C /srv/city/restore`, then copy each file back by hand, re-enter the hidden values, and re-create the secrets with `ops/make-secrets.sh`. Start the services with `docker compose up -d`.
+**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security tester planner`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/city-<stamp>.dump`. Extract the files with `tar -xzf /srv/city/backups/city-<stamp>.files.tar.gz -C /srv/city/restore`, then copy each file back by hand, re-enter the hidden values, and re-create the secrets with `ops/make-secrets.sh`. Start the services with `docker compose up -d`.
 
 ## The tester
 

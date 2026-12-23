@@ -71,7 +71,7 @@
       {% if not v.workers %}<span class="muted">{{ _("No worker yet: add one on the Workers page.") }}</span>{% endif %}
     </div>
   </div>
-  {% if v.map %}{% set m = v.map %}{% for d in map_designs if d.layout %}<div class="map-layout map-layout-{{ d.layout }}">{% include "partials/map_layouts/" ~ d.layout ~ ".html" %}</div>
+  {% if v.map %}{% set m = v.map %}{% for d in map_designs if d.layout and design in (none, d.slug) %}<div class="map-layout map-layout-{{ d.layout }}">{% include "partials/map_layouts/" ~ d.layout ~ ".html" %}</div>
   {% endfor %}{% endif %}
 </section>
 
@@ -97,7 +97,7 @@
 <p class="muted">{{ _("No worker yet.") }} <a href="{{ base_path }}/workers">{{ _("Add one on the Workers page") }}</a>{{ _(", or put a TOML file in") }} <code>/srv/city/workers/</code>.</p>
 {% endif %}
 
-<h2>{{ _("Services") }} {% if v.stale %}<span class="error small">· {{ _("the dispatcher is not reporting") }}{% if v.age %} ({{ _("last sample {time} ago", time=v.age) }}){% endif %}</span>{% endif %}</h2>
+{% if role != "member" %}<h2>{{ _("Services") }} {% if v.stale %}<span class="error small">· {{ _("the dispatcher is not reporting") }}{% if v.age %} ({{ _("last sample {time} ago", time=v.age) }}){% endif %}</span>{% endif %}</h2>
 {% for e in v.errors %}<p class="error small">{{ e }}</p>{% endfor %}
 <div class="cards">
   {% for s in v.services %}
@@ -115,6 +115,6 @@
   </article>
   {% endfor %}
 </div>
-{% if restarts %}<p class="muted small">{% for t in restarts %}{{ _("Restart of {service}: {status} (asked by {who}).", service=(t.options or {}).service, status=_(t.status), who=t.requested_by) }} {% endfor %}</p>{% endif %}
+{% endif %}{% if restarts %}<p class="muted small">{% for t in restarts %}{{ _("Restart of {service}: {status} (asked by {who}).", service=(t.options or {}).service, status=_(t.status), who=t.requested_by) }} {% endfor %}</p>{% endif %}
 {% endif %}
 </div>

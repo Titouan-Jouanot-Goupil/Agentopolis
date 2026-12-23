@@ -357,7 +357,7 @@ def test_banner_shows_deployments_and_open_security_tasks(city9):
     run = c.call(c.records.patch_running)
     b = c.get("/city/banner").text
     assert "Deploying city images" in b and "city-app" in b
-    assert f"/security/runs/{run['id']}" in b and 'role="status"' in b
+    assert f"/security/runs/{run['id']}" in b and 'class="activity"' in b
     c.call(c.records._exec,
            "UPDATE patch_runs SET result = 'ok', finished_at = now() WHERE id = %s",
            (run["id"],))

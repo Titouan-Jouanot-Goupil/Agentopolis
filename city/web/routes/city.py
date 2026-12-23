@@ -9,9 +9,11 @@ task in the shared queue, which the dispatcher takes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import mimetypes
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,28 +37,70 @@ PREVIEW_CSP = ("sandbox allow-scripts allow-forms allow-popups allow-modals allo
                "frame-ancestors 'self'; base-uri 'self'; form-action 'none'; object-src 'none'")
 
 
-async def home_context(request: Request) -> dict:
-    records = request.app.state.records
-    if records is None:
+async def _city_rows(records) -> dict:
+    """What the live map reads: the same rows for every viewer."""
+    return {"live": await records.live_get(), "workers": await records.workers_list(include_removed=False),
+            "claimed": await records.jobs_running_brief(), "counts": await records.job_counts(),
+            "ideas": await records.ideas_to_decide_count(), "claims": await records.claims_paused(),
+            "city": await records.city_paused(), "projects": await records.project_list(include_archived=False),
+            "open": await records.jobs_open(), "questions": await records.jobs_questions_brief(),
+            "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"]}
+
+
+async def city_rows(request: Request) -> dict:
+    """One reading for everybody who watches the map, renewed every live_cache_seconds."""
+    state = request.app.state
+    if not state.live_cache_seconds:
+        return await _city_rows(state.records)
+    if not hasattr(state, "live_lock"):
+        state.live_lock, state.live_rows = asyncio.Lock(), (0.0, {})
+    async with state.live_lock:
+        if time.monotonic() - state.live_rows[0] > state.live_cache_seconds:
+            state.live_rows = (time.monotonic(), await _city_rows(state.records))
+        return state.live_rows[1]
+
+
+def for_member(rows: dict) -> dict:
+    """A member sees that the city lives, not what it works on: no title, log line, error,
+    question, project name or service detail."""
+    names = {p["id"]: tr("Project {letter}", letter=maplayout.letter(i)) for i, p in enumerate(rows["projects"])}
+    return {**rows, "claimed": [{**j, "title": tr("a job"), "log_tail": ""} for j in rows["claimed"]],
+            "workers": [{**w, "last_error": ""} for w in rows["workers"]],
+            "projects": [{**p, "name": names[p["id"]]} for p in rows["projects"]],
+            "open": [{**j, "title": tr("a job")} for j in rows["open"]], "questions": [], "restarts": [],
+            "live": {**(rows["live"] or {}), "errors": []},
+            "city": {**rows["city"], "by": tr("an admin")} if rows["city"] else rows["city"]}
+
+
+async def live_context(request: Request, session) -> dict:
+    """The live block: refreshed every 2 seconds."""
+    if request.app.state.records is None:
         return {"v": None, "counts": {}, "projects": [], "questions": [], "city_paused": None,
-                "map_designs": map_designs()}
-    workers = await records.workers_list(include_removed=False)
-    claimed = await records.job_list(status="claimed", limit=100)
-    titles = {j["id"]: (j["title"], j.get("log_tail") or "") for j in claimed}
-    counts = await records.job_counts()
-    counts["ideas"] = await records.ideas_to_decide_count()
-    claims, city = await records.claims_paused(), await records.city_paused()
-    v = citymap.city_view(await records.live_get(), workers, titles, ready_jobs=counts.get("ready", 0)
-                          + counts.get("retry", 0), claims=claims, city=city)
-    projects = await records.project_list(include_archived=False)
-    v["map"] = maplayout.scene(v, projects, {j["id"]: j["project_id"] for j in claimed},
-                            await records.jobs_open())
-    return {"v": v, "counts": counts, "claims_paused": claims, "city_paused": city, "map_designs": map_designs(),
-            "projects": projects,
-            "questions": await records.job_list(status="waiting_input", limit=50),
-            "restarts": [t for t in await records.stasks_open() if t["kind"] == "restart"],
-            "full_stop": await full_stop_context(records, request),
-            "needs_you": await needs_you(records)}
+                "map_designs": map_designs(), "design": None}
+    rows = await city_rows(request)
+    member = getattr(session, "role", "admin") != "admin"
+    if member:
+        rows = for_member(rows)
+    counts = {**rows["counts"], "ideas": rows["ideas"]}
+    titles = {j["id"]: (j["title"], j["log_tail"] or "") for j in rows["claimed"]}
+    v = citymap.city_view(rows["live"], rows["workers"], titles, ready_jobs=counts.get("ready", 0)
+                          + counts.get("retry", 0), claims=rows["claims"], city=rows["city"])
+    # A refresh names the design on the screen: the other pictures are not drawn for nothing.
+    wanted = request.query_params.get("design")
+    all_designs = map_designs()
+    design = wanted if wanted in {d["slug"] for d in all_designs} else None
+    v["map"] = maplayout.scene(v, rows["projects"], {j["id"]: j["project_id"] for j in rows["claimed"]}, rows["open"])
+    return {"v": v, "counts": counts, "claims_paused": rows["claims"], "city_paused": rows["city"],
+            "map_designs": all_designs, "design": design, "projects": rows["projects"],
+            "questions": rows["questions"], "restarts": rows["restarts"]}
+
+
+async def home_context(request: Request, session) -> dict:
+    ctx = await live_context(request, session)
+    records = request.app.state.records
+    if records is None or getattr(session, "role", "admin") != "admin":
+        return ctx
+    return {**ctx, "full_stop": await full_stop_context(records, request), "needs_you": await needs_you(records)}
 
 
 async def full_stop_context(records, request: Request) -> dict:
@@ -104,7 +148,7 @@ async def city_full_stop(request: Request) -> Response:
 @router.get("/live", response_class=HTMLResponse)
 async def city_live(request: Request) -> Response:
     session = await signed_in(request)          # members see the live map too (it has no forms)
-    return render(request, "partials/city_live.html", session, **await home_context(request))
+    return render(request, "partials/city_live.html", session, **await live_context(request, session))
 
 
 @router.get("/banner", response_class=HTMLResponse)
@@ -135,7 +179,10 @@ async def banner(request: Request) -> Response:
             since = task.get("started_at") if task["status"] == "running" else task.get("created_at")
             activity.append({"text": tr("{capitalize} task {status} since {since}", capitalize=task['kind'].capitalize(), status=task['status'], since=fmt_ago(since)),
                              "href": "/security"})
-    return render(request, "partials/banner.html", session, items=items, activity=activity)
+    # A problem is spoken once by a screen reader, not at each refresh: the page sends back what it shows.
+    spoken = hashlib.sha256(re.sub(r"\d+", "", "|".join(items)).encode()).hexdigest()[:12] if items else ""
+    return render(request, "partials/banner.html", session, items=items, activity=activity, spoken=spoken,
+                  news=bool(items) and request.query_params.get("spoken") != spoken)
 
 
 @router.post("/pause")

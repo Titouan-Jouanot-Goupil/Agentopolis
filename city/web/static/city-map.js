@@ -41,6 +41,12 @@
     if (!button) return;
     try { localStorage.setItem(designKey, button.dataset.mapDesign); } catch (_) { /* storage may be disabled */ }
     applyDesign();
+    window.htmx?.ajax("GET", document.getElementById("city-live").getAttribute("hx-get"),
+      { target: "#city-live", swap: "outerHTML", source: "#city-live" });       // its picture, now
+  });
+  // A refresh asks for the design on the screen only.
+  document.addEventListener("htmx:configRequest", event => {
+    if (event.target.id === "city-live") event.detail.parameters.design = readDesign();
   });
   // The live block is replaced every 2 seconds. The view's turn, and the clock that keeps
   // long animations from starting again, are put back on each new copy of the map.

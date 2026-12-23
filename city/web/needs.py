@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 from city.web.i18n import tr
+from city.workers.login_steps import looks_signed_out
 
 
-LOGIN_RE = re.compile(r"not signed in|login|sign(ed)? out|expired|oauth|authentication", re.I)
 LIMIT_RE = re.compile(r"not signed in|log ?in|oauth|authentication|pro limit|quota|rate limit|usage limit|"
                       r"limit reached|limit exceeded", re.I)
 
@@ -49,22 +49,20 @@ async def credential_refusals(records, projects: list[dict] | None = None) -> di
 async def needs_you(records) -> list[dict]:
     items: list[dict] = []
     workers = await records.workers_list(include_removed=False)
-    ready = await records.job_list(status="ready", limit=1000)
-    ready += await records.job_list(status="retry", limit=1000)
-    failed_jobs = await records.job_list(status="failed", limit=1000)
+    ready = await records.job_list(status="ready", limit=1) or await records.job_list(status="retry", limit=1)
+    failed_jobs = await records.job_list(status="failed", limit=50)
 
     for worker in workers:
-        worker_jobs = [job for job in failed_jobs if job.get("worker_id") == worker.get("id")]
-        job_errors = []
-        for job in worker_jobs:
-            report = job.get("report") if isinstance(job.get("report"), dict) else {}
-            job_errors.extend((job.get("last_error"), report.get("error"), job.get("log_tail")))
-        blob = " ".join(_text(v) for v in (
-            worker.get("last_error"), worker.get("test_error"), worker.get("login_status"),
-            (worker.get("test_result") or {}).get("error") if isinstance(worker.get("test_result"), dict) else "",
-            *job_errors,
-        ))
-        if LOGIN_RE.search(blob):
+        # Only the adapters' own words, never a job's log (it can speak of logins for any reason), and
+        # nothing older than the last login or test that worked.
+        since = max((worker[f"{k}_at"] for k in ("login", "test")
+                     if worker.get(f"{k}_status") == "done" and worker.get(f"{k}_at")), default=None)
+        job_errors = [_text(e) for job in failed_jobs if job.get("worker_id") == worker.get("id")
+                      and not (since and job.get("finished_at") and job["finished_at"] < since)
+                      for e in (job.get("last_error"), (job.get("report") or {}).get("error"))]
+        test = worker.get("test_result") if isinstance(worker.get("test_result"), dict) else {}
+        test_error = worker.get("test_error") if worker.get("test_status") != "done" else None
+        if looks_signed_out(_text(worker.get("last_error")), _text(test_error), _text(test.get("error")), *job_errors):
             items.append({
                 "key": f"worker-login:{worker['slug']}",
                 "text": tr("Log in to {name} again on the Workers page, then test its login.", name=worker['name']),
@@ -133,13 +131,4 @@ async def needs_you(records) -> list[dict]:
                            steps=repair_steps(last.get("kind"))),
             })
 
-    await notify_needs_you(items)
     return items
-
-
-async def notify_needs_you(items: list[dict]) -> None:
-    """Single integration point for one notification per newly active item."""
-    if not items:
-        return
-    # TODO(#147): send newly active item keys through Web Push, and persist the sent keys.
-    return

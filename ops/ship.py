@@ -80,7 +80,7 @@ def busy(ps_json: str, containers: str) -> str | None:
 def wait_quiet(limit: int = 1800) -> bool:
     start = time.monotonic()
     while time.monotonic() - start < limit:
-        _, ps = sh(["docker", "compose", "ps", "--format", "json"], cwd=APP, timeout=60)
+        _, ps = sh(["docker", "compose", "ps", "--all", "--format", "json"], cwd=APP, timeout=60)
         _, names = sh(["docker", "ps", "--format", "{{.Names}}"], timeout=60)
         why = busy(ps, names)
         if not why:

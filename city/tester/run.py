@@ -27,10 +27,6 @@ PAUSED_KEY = "tests_paused"
 DRILLS_OFF_KEY = "drills_off"
 
 
-class Cancelled(Exception):
-    """Tests were paused on the Security page: the run stops and cleans up."""
-
-
 @dataclass
 class Finding:
     key: str

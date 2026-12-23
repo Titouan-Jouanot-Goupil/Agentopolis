@@ -1,4 +1,4 @@
-<div id="repo"{% if project.repo_state == "pending" %} hx-get="{{ base_path }}/projects/{{ project.id }}/repo" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
+<div id="repo"{% if project.repo_state == "pending" %} hx-get="{{ base_path }}/projects/{{ project.id }}/repo" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
   {% if project.repo_state == "pending" %}
   <p><span class="dot amber"></span> {{ _("Cloning") if project.repo_url else _("Creating the repository") }}…{% if task and task.status == "pending" %} ({% trans %}waiting for the dispatcher{% endtrans %}){% endif %}</p>
   {% if task and task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}

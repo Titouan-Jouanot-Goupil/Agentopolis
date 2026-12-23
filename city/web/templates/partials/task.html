@@ -1,6 +1,6 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>
 {% elif task %}
-<div class="task"{% if task.status in ("pending", "running") %} hx-get="{{ base_path }}/tasks/{{ task.id }}" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
+<div class="task"{% if task.status in ("pending", "running") %} hx-get="{{ base_path }}/tasks/{{ task.id }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
   {% if task.status in ("pending", "running") %}
   <p><span class="dot amber"></span> {{ _("Waiting for the dispatcher") if task.status == "pending" else _("Working") }}…</p>
   {% elif task.status == "failed" %}

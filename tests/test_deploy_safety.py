@@ -2,8 +2,11 @@
 all images or none, nothing left behind by a crash, no failure called a success."""
 
 import asyncio
+import contextlib
+import io
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -250,3 +253,40 @@ def test_a_failing_step_does_not_stop_the_tester(monkeypatch):
 def test_every_route_module_is_in_the_signed_out_check():
     paths = {p for _, p in website.city_routes("/city")}
     assert {"/accounts", "/chat", "/news", "/schedule", "/usage", "/for-admins"} <= paths
+
+
+def test_a_deploy_follows_its_own_run():
+    """ship.py deploys what `city-security patch --image X` says it deployed: never another run's result."""
+    from city.security import cli
+
+    at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+
+    class Records:
+        asked = 0
+
+        async def stask_create(self, kind, by, options):
+            self.asked += 1
+            return 7 if self.asked == 3 else None               # a nightly patch is running at first
+
+        async def stasks_recent(self, n):
+            return [{"id": 7, "status": "done", "error": None, "started_at": at}]
+
+        async def patch_runs(self, n):
+            return [{"id": 12, "log": "mine", "started_at": at + timedelta(seconds=1), "result": "ok"},
+                    {"id": 11, "log": "the nightly one", "started_at": at - timedelta(minutes=9), "result": "failed"}]
+
+        async def patch_run(self, run_id):
+            return next(r for r in await self.patch_runs(3) if r["id"] == run_id)
+    real = asyncio.sleep
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), mock.patch.object(cli.asyncio, "sleep", lambda s: real(0)):
+        assert asyncio.run(cli.follow_task(Records(), "patch", {"only": ["city-app"]})) == 0
+    assert "patch run #12: ok" in out.getvalue() and "the nightly one" not in out.getvalue()
+
+
+def test_the_suite_tests_the_installed_code():
+    """In the city's image, /app/city is the installed package: a file left out of it fails a test there."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "Dockerfile")
+    if text.exists():                                             # not in the image itself
+        assert "ln -s" in text.read_text() and "city.__file__" in text.read_text()

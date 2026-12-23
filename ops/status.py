@@ -297,7 +297,7 @@ def render_status(kind: str, state: str, message: str, rollback: str | None, inf
         f"- **Last heartbeat:** {at}. Older than 7 hours means the city or the VM is down.",
         f"- **Now:** {message} ({kind})",
         f"- **Rollback plan:** {rollback or 'none needed'}",
-        "- **Open Critical and High CVEs:** not tracked yet (security service, phase 7)",
+        "- **Open Critical and High CVEs:** on the website's Security page (scanned every night)",
         f"- **City version:** `{info['version']}`\n",
         "## Services\n", service_table(info),
         "## Last reports\n",

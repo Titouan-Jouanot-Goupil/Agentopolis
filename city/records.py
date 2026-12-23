@@ -408,6 +408,21 @@ class Records:
             " WHERE kind NOT IN ('review', 'chat') AND (status IN ('ready', 'retry', 'claimed', 'in_review')"
             "   OR (status = 'accepted' AND updated_at > now() - interval '24 hours')) ORDER BY id")
 
+    async def jobs_running_brief(self) -> list[dict]:
+        """The running jobs as the City map shows them: the end of their log, not all of it."""
+        return await self._all("SELECT id, title, project_id, right(log_tail, 2000) AS log_tail FROM jobs"
+                               " WHERE status = 'claimed' ORDER BY id DESC LIMIT 100")
+
+    async def jobs_questions_brief(self) -> list[dict]:
+        return await self._all("SELECT j.id, j.title, j.questions, p.name AS project_name FROM jobs j"
+                               " JOIN projects p ON p.id = j.project_id WHERE j.status = 'waiting_input'"
+                               " ORDER BY j.id DESC LIMIT 50")
+
+    async def project_busy(self, project_id: int) -> bool:
+        row = await self._one("SELECT EXISTS (SELECT 1 FROM jobs WHERE project_id = %s AND status = 'claimed') AS busy",
+                              (project_id,))
+        return bool(row and row["busy"])
+
     async def job_counts(self) -> dict[str, int]:
         rows = await self._all("SELECT status, count(*) AS n FROM jobs GROUP BY status")
         return {r["status"]: r["n"] for r in rows}
@@ -1054,11 +1069,12 @@ class Records:
     async def push_subscriptions(self) -> list[dict]:
         return await self._all("SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY id")
 
-    async def push_subscription_add(self, endpoint: str, p256dh: str, auth: str) -> None:
+    async def push_subscription_add(self, endpoint: str, p256dh: str, auth: str, admin_id: int | None = None) -> None:
         await self._exec(
-            "INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES (%s, %s, %s)"
-            " ON CONFLICT (endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth",
-            (endpoint, p256dh, auth),
+            "INSERT INTO push_subscriptions (endpoint, p256dh, auth, admin_id)"
+            " VALUES (%s, %s, %s, (SELECT id FROM admins WHERE id = %s))"
+            " ON CONFLICT (endpoint) DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,"
+            " admin_id = EXCLUDED.admin_id", (endpoint, p256dh, auth, admin_id),
         )
 
     async def push_subscription_delete(self, endpoint: str) -> None:
@@ -1351,11 +1367,6 @@ class Records:
         await self._exec(
             "UPDATE projects SET install_cmd = %s, build_cmd = %s, output_dir = %s, updated_at = now() WHERE id = %s",
             (install_cmd, build_cmd, output_dir, project_id))
-
-    async def worker_status_counts(self) -> list[dict]:
-        return await self._all("SELECT slug, name, status, status_since FROM workers WHERE status <> 'removed'")
-
-    # ---------- security: claims paused while patching ----------
 
     async def claims_pause(self, reason: str, by: str) -> None:
         """No job starts while this row exists; running jobs hand off (pause_reason patching)."""
