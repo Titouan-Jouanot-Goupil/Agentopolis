@@ -146,7 +146,7 @@ def metro(projects: list[dict], workers: list[dict], jobs: list[dict], now: date
         station = STATION_OF.get(j["status"])
         if station is None:
             continue
-        since = j.get("updated_at")
+        since = j.get("created_at") or j.get("updated_at")
         stuck = bool(since and now - since > STUCK) and station != "accepted"
         by_project.setdefault(j["project_id"], {}).setdefault(station, []).append({
             "id": j["id"], "title": j["title"], "stuck": stuck, "worker": code_of.get(j["id"]),
@@ -214,7 +214,9 @@ def sea_age(waited: timedelta) -> tuple[str, str]:
 def deepsea(projects: list[dict], workers: list[dict], jobs: list[dict], now: datetime) -> dict:
     """Seen from the side, under water. A reef per project, side by side; every open job hangs in the
     water above its reef at the depth of the time it has waited. A working worker's submarine stands
-    beside its job with its lamp on; the others rest on the sea floor, a sleeping one with the time it wakes."""
+    beside its job with its lamp on; the others rest on the sea floor, a sleeping one with the time it wakes.
+    The waiting time counts from created_at (the time the job was filed), so a retry, a handoff or a review
+    does not make an old job look new; updated_at is only the fallback when created_at is missing."""
     reefs_in = projects[:MAX_REEFS]
     width = (SEA_RIGHT - SEA_LEFT) / max(len(reefs_in), 1)
     slots = max(1, min(4, int(width // (JOB_W + 1))))
@@ -224,7 +226,7 @@ def deepsea(projects: list[dict], workers: list[dict], jobs: list[dict], now: da
         i = index.get(j["project_id"])
         if j["status"] not in SEA_WAITING or i is None:
             continue
-        since = j.get("updated_at")
+        since = j.get("created_at") or j.get("updated_at")
         waited = max(now - since, timedelta(0)) if since else timedelta(0)
         days = waited.total_seconds() / 86400
         short, words = sea_age(waited)
@@ -240,7 +242,7 @@ def deepsea(projects: list[dict], workers: list[dict], jobs: list[dict], now: da
         top = [DEEPEST_Y + JOB_H + 2] * slots
         for j in sorted(mine, key=lambda j: -j["y"])[:MAX_PER_REEF]:
             s = max(range(slots), key=lambda n: (min(j["y"], top[n] - JOB_H - 2), -n))
-            if min(j["y"], top[s] - JOB_H - 2) < SURFACE + JOB_H / 2:
+            if min(j["y"], top[s] - JOB_H - 2) < SURFACE:
                 continue                  # no room left below the surface: it stays in the list as a number
             j["y"] = round(min(j["y"], top[s] - JOB_H - 2), 1)
             top[s] = j["y"]

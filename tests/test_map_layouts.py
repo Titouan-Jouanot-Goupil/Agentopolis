@@ -236,3 +236,36 @@ def test_deepsea_motion_stops_dark_mode_and_a_phone():
     assert "html.animations-off" in css and "prefers-reduced-motion" in css and "prefers-color-scheme: dark" in css
     assert maplayout.SEA_W <= 440 and "max-width: 44rem" in css and "width: 100%" in css
     assert "deepsea-rise" in css and "deepsea-sway" in css
+
+
+def _sea(jobs, n=1, workers=None):
+    view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {}}, workers or WORKERS, {}, nowdt=NOW)
+    return maplayout.scene(view, projects(n), {}, jobs, NOW)["sea"]
+
+
+def test_deepsea_a_new_job_floats_at_the_surface():
+    job = {"id": 1, "title": "New", "status": "ready", "project_id": 100, "updated_at": NOW}
+    reef = _sea([job])["reefs"][0]
+    assert [j["y"] for j in reef["jobs"]] == [maplayout.SURFACE] and reef["more"] == 0
+
+
+def test_deepsea_a_job_just_claimed_has_its_submarine_beside_it():
+    job = {"id": 7, "title": "Now", "status": "claimed", "project_id": 100, "updated_at": NOW}
+    view = citymap.city_view({"age_s": 1, "services": {}, "jobs": {"7": {"worker": "busy"}}}, WORKERS, {7: ("Now", "")}, nowdt=NOW)
+    sea = maplayout.scene(view, projects(1), {7: 100}, [job], NOW)["sea"]
+    sub = next(s for s in sea["subs"] if s["slug"] == "busy")
+    assert sub["job"] == 7 and sub["floor"] is False and sub["y"] == maplayout.SURFACE
+
+
+def test_deepsea_stacking_never_pushes_a_job_above_the_water():
+    jobs = [{"id": i, "title": f"N{i}", "status": "ready", "project_id": 100, "updated_at": NOW} for i in range(1, 7)]
+    reef = _sea(jobs)["reefs"][0]
+    assert reef["jobs"] and all(j["y"] >= maplayout.SURFACE for j in reef["jobs"])
+    assert len(reef["jobs"]) + reef["more"] == 6 and reef["more"] > 0 and len(reef["all"]) == 6
+
+
+def test_deepsea_waiting_counts_from_the_filing_not_the_last_update():
+    job = {"id": 1, "title": "Old", "status": "retry", "project_id": 100, "updated_at": NOW,
+           "created_at": NOW - timedelta(days=8)}
+    j = _sea([job])["reefs"][0]["all"][0]
+    assert j["level"] == "week" and j["age"] == "8d"

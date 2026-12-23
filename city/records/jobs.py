@@ -131,7 +131,7 @@ class JobRecords(Base):
     async def jobs_open(self) -> list[dict]:
         """The jobs the Metro map draws: open ones, and those accepted in the last 24 hours."""
         return await self._all(
-            "SELECT id, title, status, project_id, updated_at FROM jobs"
+            "SELECT id, title, status, project_id, created_at, updated_at FROM jobs"
             " WHERE kind NOT IN ('review', 'chat') AND (status IN ('ready', 'retry', 'claimed', 'in_review')"
             "   OR (status = 'accepted' AND updated_at > now() - interval '24 hours')) ORDER BY id")
 
