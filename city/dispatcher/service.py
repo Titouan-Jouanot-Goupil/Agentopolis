@@ -75,6 +75,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from city import audits
+from city.chat import CAPABILITY
 from city.adapters.common import code_hash
 from city.config import DEFAULT_SETTINGS_PATH, Settings
 from city.dispatcher.docker import Docker, RunSpec
@@ -140,6 +141,7 @@ class Dispatcher(JobRuns, PlannerRuns, Upkeep, Watchers, WorkerCare, GitRuns):
         self._workspaces_pruned = float("-inf")
         self._workspaces_kept: set[int] = set()
         self._ideas_checked = 0.0
+        self.answers_lock = asyncio.Lock()
         self.review_task: asyncio.Task | None = None     # the automatic review running, if any
         self._review_checked = 0.0
         self._audit_checked = 0.0
@@ -472,7 +474,7 @@ class Dispatcher(JobRuns, PlannerRuns, Upkeep, Watchers, WorkerCare, GitRuns):
             if not await self.can_work(worker, now):
                 picker.close(index)
                 continue
-            if not await self.claim_for(picker, index, kinds, deferred):
+            if not await self.claim_for(picker, index, deferred):
                 break
             await self.refresh_worker_state(worker)
         if deferred:
@@ -501,8 +503,7 @@ class Dispatcher(JobRuns, PlannerRuns, Upkeep, Watchers, WorkerCare, GitRuns):
             await self.request_worker_rebuild(worker["image"])
         return False
 
-    async def claim_for(self, picker: Picker, index: int, kinds: list[str] | None,
-                        deferred: set[tuple[str, str]]) -> bool:
+    async def claim_for(self, picker: Picker, index: int, deferred: set[tuple[str, str]]) -> bool:
         """Fill the worker's free slots. False when the machine has no memory left for any job."""
         worker = picker.workers[index]
         free = worker["max_running"] - self.running_for(worker["id"])
@@ -512,10 +513,14 @@ class Dispatcher(JobRuns, PlannerRuns, Upkeep, Watchers, WorkerCare, GitRuns):
                 break
             if not self.memory_ok():
                 return False
-            offer = picker.offer(index, kinds)
+            offer = picker.offer(index)
             deferred.update((worker["slug"], c) for c in offer.deferred)
-            job = await self.records.job_claim(worker["id"], offer.capabilities, kinds=kinds,
-                                               busy=list(self.jobs)) if offer.capabilities else None
+            job = None
+            if offer.capabilities:
+                job = await self.records.job_claim(worker["id"], offer.capabilities, busy=list(self.jobs))
+            if not job and picker.questions_only(index):
+                job = await self.records.job_claim(worker["id"], [CAPABILITY], kinds=["chat"], busy=list(self.jobs),
+                                                   rivals=picker.rivals(index))
             if not job:
                 break
             log.info("job %s claimed by %s", job["id"], worker["slug"])

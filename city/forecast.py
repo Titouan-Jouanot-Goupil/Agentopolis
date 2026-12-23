@@ -103,7 +103,11 @@ async def for_job(records, job: dict, project: dict | None) -> dict | None:
     """The forecast of one waiting job, with the jobs it still waits for. None when it is not waiting."""
     if job.get("status") not in ("ready", "retry"):
         return None
-    out = forecast(job["capability"], kind=job.get("kind") or "work", **await load(records))
+    facts = await load(records)
+    if job.get("kind") == "chat":                     # the admins and the person asking chose who may answer
+        refused, skipped = await records.chat_choices((job.get("pre_review") or {}).get("asker") or 0)
+        facts["workers"] = [w for w in facts["workers"] if w["slug"] not in refused | skipped]
+    out = forecast(job["capability"], kind=job.get("kind") or "work", **facts)
     waits = []
     for dep in job.get("depends_on") or []:
         row = await records.job_get(dep)

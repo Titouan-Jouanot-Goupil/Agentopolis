@@ -14,5 +14,19 @@
     <textarea id="chat-message" name="message" rows="4" maxlength="{{ max_len }}" required></textarea>
     <button type="submit">{{ _("Send") }}</button>
   </form>
+  {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+  {% if workers %}
+  <details class="chat-workers"><summary>{% trans %}Who answers me{% endtrans %}</summary>
+    <form method="post" action="{{ base_path }}/chat/workers">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset><legend>{% trans %}Workers that may answer my questions{% endtrans %}</legend>
+        {% for w in workers %}<input type="hidden" name="shown" value="{{ w.slug }}"><label class="choice"><input type="checkbox" name="workers" value="{{ w.slug }}"{% if w.slug not in skipped %} checked{% endif %}> {{ w.name }}{% if w.status == "sleeping" %} <span class="muted small">({% trans at=w.available_at|dt %}asleep until {{ at }}{% endtrans %})</span>{% elif w.status not in ("idle", "working") %} <span class="muted small">({% trans %}not available now{% endtrans %})</span>{% endif %}</label>
+        {% endfor %}
+      </fieldset>
+      <p class="muted small">{% trans %}The first free one answers. If all the ones you tick are asleep, your question waits for them.{% endtrans %}</p>
+      <button type="submit">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </details>
+  {% endif %}
 </section>
 {% endblock %}

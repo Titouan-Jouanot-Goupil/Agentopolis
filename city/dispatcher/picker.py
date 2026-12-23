@@ -10,8 +10,9 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import NamedTuple
 
+from city.chat import CAPABILITY
+
 RUNNABLE = ("idle", "working")
-CHAT_CAPABILITY = "research"        # what a member's question asks for (city.records: chat jobs)
 
 
 def config(worker: dict) -> dict:
@@ -58,21 +59,29 @@ class Picker:
 
     def kinds(self, index: int) -> list[str] | None:
         """The job kinds this worker may take: None for all, [] for none. A worker kept for the
-        audit days still answers members' chat questions outside them, but only while no other
-        worker could (all asleep, busy or off)."""
+        audit days still answers members' questions outside them (rivals says which)."""
         worker = self.workers[index]
         if not audit_only(worker) or self.audit_open:
             return None
-        others = set().union(*(c for i, c in enumerate(self._open) if i != index))
-        if CHAT_CAPABILITY in others or CHAT_CAPABILITY not in (worker.get("capabilities") or []):
-            return []
-        return ["chat"]
+        return ["chat"] if CAPABILITY in self._allowed(worker) else []
 
-    def offer(self, index: int, kinds: list[str] | None = None) -> Offer:
+    def rivals(self, index: int) -> list[str]:
+        """The free workers a question is left to when the admins let one of them answer it: every
+        other one for a worker outside its audit days, the weaker ones for the rest."""
+        last = self.kinds(index) is not None
+        return [w["slug"] for i, w in enumerate(self.workers)
+                if CAPABILITY in self._open[i] and (i != index if last else i < index)]
+
+    def offer(self, index: int) -> Offer:
         """What the worker may claim: all its capabilities, less the ordinary ones a weaker free
         worker has too. save_for lists the ones it never leaves to another."""
+        if self.kinds(index) is not None:
+            return Offer([], [])
         worker = self.workers[index]
-        weaker = set().union(*self._open[:index]) if not kinds else set()
-        left = weaker - set(config(worker).get("save_for") or [])
+        left = set().union(*self._open[:index]) - set(config(worker).get("save_for") or [])
         allowed = self._allowed(worker)
         return Offer([c for c in allowed if c not in left], [c for c in allowed if c in left])
+
+    def questions_only(self, index: int) -> bool:
+        """It takes no research job now, but may take a question its rivals may not answer."""
+        return self.kinds(index) == ["chat"] or CAPABILITY in self.offer(index).deferred

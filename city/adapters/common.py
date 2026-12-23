@@ -192,6 +192,8 @@ def build_prompt(job: dict, *, commands: bool = True) -> str:
         parts += ["", "## Context", job["context"].strip()]
     if (job.get("done_criteria") or "").strip():
         parts += ["", "## Done when", job["done_criteria"].strip()]
+    if job.get("kind") == "chat":            # a person waits: the question, without a job's rules and report form
+        return "\n".join(parts + ["", "Reply with the answer only: no report, no heading, no commit."]) + "\n"
     parts += answers_section(job.get("answers"))
     if (job.get("planner_feedback") or "").strip():
         parts += ["", "## Feedback on the previous attempt", job["planner_feedback"].strip()]

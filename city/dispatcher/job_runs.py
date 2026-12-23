@@ -75,7 +75,7 @@ def task_file(run: Run, answers: list | dict) -> dict:
     """job.json: all the worker's adapter knows about its job."""
     job, project = run.job, run.project
     return {
-        "id": run.id, "project": project["name"], "title": job["title"], "goal": job["goal"],
+        "id": run.id, "kind": job.get("kind") or "work", "project": project["name"], "title": job["title"], "goal": job["goal"],
         "context": job["context"], "done_criteria": job["done_criteria"], "capability": job["capability"],
         "branch": run.branch, "base_commit": run.base, "attempt": job["attempts"],
         "handoff_count": job["handoff_count"], "planner_feedback": job.get("planner_feedback"),
@@ -145,6 +145,8 @@ class JobRuns:
             return
         end = await self.run_container(run)
         await self.file_result(run, end)
+        if job.get("kind") == "chat":
+            await self.deliver_answers()              # someone is waiting in front of the page
 
     async def prepare_run(self, job: dict, worker: dict) -> Run | None:
         """The workspace: fetch the remote, then a full clone on the job's own branch, from repo's
@@ -245,7 +247,7 @@ class JobRuns:
 
     async def collect(self, run: Run) -> dict | None:
         """The branch brought back into the main repository, and its diff kept for the website."""
-        if not run.base:
+        if not run.base or run.job.get("kind") == "chat":      # a question has no work to bring back
             return None
         ok, res, _ = await self.git("collect", {"job_id": run.id, "branch": run.branch, "base_commit": run.base},
                                     run.pdir, network=False)

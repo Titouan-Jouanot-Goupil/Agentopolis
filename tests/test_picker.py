@@ -51,15 +51,23 @@ def test_a_worker_that_is_off_asleep_or_full_is_not_waited_for():
     assert not awake(worker("w", [], asleep=True), NOW) and awake(worker("w", []), NOW)
 
 
-def test_an_audit_day_worker_takes_everything_on_its_day_and_only_chat_outside_it():
+def test_an_audit_day_worker_takes_everything_on_its_day_and_only_questions_outside_it():
     claude = worker("claude", ["code", "research"], rank=1, only_during="audit")
     helper = worker("helper", ["research"], rank=40)
     assert pick(claude, helper, audit_open=True).kinds(0) is None
-    assert pick(claude, helper).kinds(0) == []                                   # the helper can answer
-    assert pick(claude, worker("helper", ["research"], asleep=True)).kinds(0) == ["chat"]
-    assert pick(claude).kinds(0) == ["chat"]
+    outside = pick(claude, helper)
+    assert outside.kinds(0) == ["chat"] and outside.offer(0) == ([], []) and outside.questions_only(0)
+    assert outside.rivals(0) == ["helper"]                       # only what the helper may not answer
+    assert pick(claude, worker("helper", ["research"], asleep=True)).rivals(0) == []
     assert pick(worker("claude", ["code"], only_during="audit")).kinds(0) == []  # it cannot answer questions
-    assert pick(helper).kinds(0) is None
+    assert pick(helper).kinds(0) is None and not pick(helper).questions_only(0)
+
+
+def test_a_question_a_weaker_worker_may_not_answer_goes_to_a_stronger_one():
+    picker = pick(worker("strong", ["research", "hard"], rank=90), worker("weak", ["research"], rank=10))
+    assert picker.offer(1).capabilities == ["hard"] and picker.questions_only(1) and picker.rivals(1) == ["weak"]
+    picker.close(0)
+    assert picker.offer(1).capabilities == ["research", "hard"] and not picker.questions_only(1)
 
 
 def test_only_drills_start_while_the_tester_holds_the_queue():

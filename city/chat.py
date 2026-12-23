@@ -14,6 +14,7 @@ import re
 from city import chatguard
 
 CHAT_PROJECT = "member-chat"
+CAPABILITY = "research"           # what a question asks of a worker
 MAX_LEN = 4000
 MAX_OPEN = 3                      # questions waiting for an answer, per person
 HISTORY = 10                      # earlier messages given to the worker
@@ -32,6 +33,17 @@ async def ensure_project(records, settings) -> int:
     await records.task_create("init", {"branch": "main"}, pid)
     await records.project_set_status(pid, "active")
     return pid
+
+
+def answerers(workers: list[dict]) -> list[dict]:
+    """The workers that can answer questions (city/dispatcher/picker.py claims them with this capability)."""
+    return [w for w in workers if CAPABILITY in (w.get("capabilities") or []) and w["status"] != "removed"]
+
+
+def left_out(before: set[str], shown: set[str], ticked: set[str], known: set[str]) -> set[str]:
+    """The workers a form of tick boxes leaves out. One that was not on the form (added since the
+    page was opened) keeps its earlier choice; one the city no longer has is forgotten."""
+    return ((before - shown) | (shown - ticked)) & known
 
 
 def job_fields(question: str, history: list[dict]) -> dict:

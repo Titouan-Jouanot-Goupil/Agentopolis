@@ -23,7 +23,9 @@ class RankingRecords:
     async def workers_list(self, include_removed=True):
         return self.workers
 
-    async def job_claim(self, worker_id, capabilities, kinds=None, busy=None):
+    async def job_claim(self, worker_id, capabilities, kinds=None, busy=None, rivals=None):
+        if kinds:                       # members' questions: none here
+            return None
         worker = next(w for w in self.workers if w["id"] == worker_id)
         self.claim_calls.append((worker["slug"], list(capabilities)))
         for index, job in enumerate(self.jobs):

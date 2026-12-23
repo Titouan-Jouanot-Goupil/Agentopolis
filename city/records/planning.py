@@ -29,6 +29,25 @@ class PlanningRecords(Base):
     async def chat_set_job(self, message_id: int, job_id: int) -> None:
         await self._exec("UPDATE chat_messages SET job_id = %s WHERE id = %s", (job_id, message_id))
 
+    async def chat_choices(self, admin_id: int) -> tuple[set[str], set[str]]:
+        """The workers left out of this person's questions: (by the admins, by the person)."""
+        row = await self._one("SELECT chat_off, chat_skip FROM admins WHERE id = %s", (admin_id,))
+        return (set(row["chat_off"]), set(row["chat_skip"])) if row else (set(), set())
+
+    async def chat_refuse(self, admin_id: int, slugs: set[str]) -> bool:
+        """The admins' list for a member (never for an admin); questions already waiting follow it at once."""
+        return await self._chat_left_out("chat_off = %s WHERE id = %s AND role = 'member'", admin_id, slugs)
+
+    async def chat_skip(self, admin_id: int, slugs: set[str]) -> bool:
+        """The person's own list. It can only leave out more workers than the admins do."""
+        return await self._chat_left_out("chat_skip = %s WHERE id = %s", admin_id, slugs)
+
+    async def _chat_left_out(self, change: str, admin_id: int, slugs: set[str]) -> bool:
+        done = await self._exec(f"UPDATE admins SET {change}", (sorted(slugs), admin_id)) == 1
+        if done:
+            await self.notify("job")
+        return done
+
     async def chat_open_count(self, admin_id: int) -> int:
         """Questions of this person still waiting for an answer."""
         row = await self._one(

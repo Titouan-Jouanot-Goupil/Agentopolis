@@ -10,7 +10,7 @@ import secrets
 import time
 from datetime import UTC, datetime, timedelta
 
-from city import audits
+from city import audits, chat
 from city.dispatcher.docker import Mount, RunSpec
 from city.dispatcher.quota import parse_utc
 from city.dispatcher.helpers import parse_task_output
@@ -76,10 +76,15 @@ class PlannerRuns:
             await prereview.step(self.records, log)
         except Exception:                        # noqa: BLE001 - never stops the dispatcher
             log.exception("pre-review step failed")
+        await self.deliver_answers()
+
+    async def deliver_answers(self) -> None:
+        """The finished questions' answers go to the Chat page: at the end of each question's run, and
+        once a minute for what that missed. One at a time, or an answer could be sent twice."""
         try:
-            from city import chat
-            await chat.step(self.records, log)
-        except Exception:                        # noqa: BLE001
+            async with self.answers_lock:
+                await chat.step(self.records, log)
+        except Exception:                        # noqa: BLE001 - never stops the dispatcher
             log.exception("chat step failed")
 
     async def maybe_review(self) -> None:

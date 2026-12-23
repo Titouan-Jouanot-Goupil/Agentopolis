@@ -27,4 +27,20 @@ docker compose exec web city admin delete &lt;name&gt;</code></pre></div>
     </tbody>
   </table>
 </section>
+{% if members %}
+<section class="panel accounts" id="answers">
+  <h2>{% trans %}Who may answer each member{% endtrans %}</h2>
+  <p class="muted small">{% trans %}Tick the workers that may answer a member's questions. A new worker may answer until you untick it. Questions already waiting follow the change at once.{% endtrans %}{% if workers | selectattr("last") | list %} {% trans %}Claude uses your own Claude plan: it answers only when no other ticked worker is free.{% endtrans %}{% endif %}</p>
+  {% for m in members %}
+  <form method="post" action="{{ base_path }}/accounts/member-workers">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ m.name }}">
+    <fieldset><legend>{{ m.name }}</legend>
+      {% for w in workers %}<input type="hidden" name="shown" value="{{ w.slug }}"><label class="choice"><input type="checkbox" name="workers" value="{{ w.slug }}"{% if w.slug not in m.refused %} checked{% endif %}> {{ w.name }}{% if w.off %} <span class="muted small">({% trans %}switched off{% endtrans %})</span>{% endif %}</label>
+      {% else %}<p class="muted">{% trans %}No worker can answer questions yet.{% endtrans %}</p>{% endfor %}
+    </fieldset>
+    {% if workers %}<button type="submit">{% trans %}Save{% endtrans %}</button>{% endif %}
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
 {% endblock %}

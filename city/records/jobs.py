@@ -155,21 +155,28 @@ class JobRecords(Base):
         return {r["status"]: r["n"] for r in rows}
 
     async def job_claim(self, worker_id: int, capabilities: list[str], lease_minutes: int = LEASE_MINUTES,
-                        kinds: list[str] | None = None, busy: list[int] | None = None) -> dict | None:
+                        kinds: list[str] | None = None, busy: list[int] | None = None,
+                        rivals: list[str] | None = None) -> dict | None:
         """Claim the next ready job for this worker: highest priority, then oldest; its
         project active; its dependencies all accepted. SKIP LOCKED, so two claims at
         the same moment never get the same job. A job paused by a quota, a killed
         container or a restart keeps its attempt number, and comes back with
         resumed_from set to that reason. busy: jobs whose previous run has not ended yet
-        (cancelled, then tried again within seconds): never two containers in one workspace."""
+        (cancelled, then tried again within seconds): never two containers in one workspace.
+        A question never goes to a worker the admins, or the person asking, left out. rivals:
+        only questions that none of these workers (free, and before this one) may answer."""
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "WITH next AS ("
                 "  SELECT j.id, j.pause_reason AS was_paused FROM jobs j JOIN projects p ON p.id = j.project_id"
+                "  JOIN workers w ON w.id = %(w)s"
+                "  LEFT JOIN admins a ON j.kind = 'chat' AND a.id = (j.pre_review->>'asker')::bigint"
                 "  WHERE j.status IN ('ready', 'retry') AND p.status = 'active' AND p.repo_state = 'ready'"
                 "    AND j.capability = ANY(%(caps)s) AND NOT (j.id = ANY(%(busy)s::bigint[]))"
                 "    AND (%(kinds)s::text[] IS NULL OR (j.kind = ANY(%(kinds)s::text[])"
                 "         AND coalesce(j.pre_review->>'drill', '') <> 'true'))"   # never the weekly chat drill
+                "    AND NOT (w.slug = ANY(coalesce(a.chat_off || a.chat_skip, '{}')))"
+                "    AND (%(rivals)s::text[] IS NULL OR %(rivals)s::text[] <@ coalesce(a.chat_off || a.chat_skip, '{}'))"
                 "    AND NOT EXISTS (SELECT 1 FROM unnest(j.depends_on) AS d(id)"
                 "                    LEFT JOIN jobs dj ON dj.id = d.id WHERE dj.status IS DISTINCT FROM 'accepted')"
                 "  ORDER BY j.priority DESC, j.id LIMIT 1"
@@ -180,7 +187,7 @@ class JobRecords(Base):
                 "   pause_reason = NULL, last_error = NULL, started_at = now(), finished_at = NULL, updated_at = now()"
                 " FROM next WHERE jobs.id = next.id RETURNING jobs.id, next.was_paused",
                 {"caps": capabilities, "w": worker_id, "lease": lease_minutes, "kinds": kinds,
-                 "busy": busy or []},
+                 "busy": busy or [], "rivals": rivals},
             )
             row = await cur.fetchone()
             if not row:
