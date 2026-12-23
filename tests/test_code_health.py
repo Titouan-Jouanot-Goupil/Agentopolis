@@ -13,7 +13,7 @@ sys.path.insert(0, str(OPS))
 import code_health  # noqa: E402
 
 # Tangled before the rule existed: each may only shrink.
-KNOWN = {"_fill": 83, "start_jobs": 56, "_run": 53, "_run_job": 47, "worker_view": 46,
+KNOWN = {"_fill": 83, "_run": 53, "worker_view": 46,
          "build": 45, "__post_init__": 41}
 
 

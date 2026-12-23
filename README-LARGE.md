@@ -140,7 +140,7 @@ city/
   audits.py, autofix.py, chat.py, chatguard.py, forecast.py, fullstop.py, news.py, schedule.py   one feature each, described in its docstring
   auth/                 passwords.py, sessions.py, throttle.py, csrf.py
   web/                  app.py (mounted at base_path), pages.py, needs.py (the shared Needs you items), admin_notes.py (section extraction and formatting), citymap.py (the City page's view, charts, task graph), maplayout.py (the map designs that draw their own picture), help.py (the texts of the "?" help), i18n.py (languages), locales/ (one JSON file per language), routes/{login,health,city,projects,jobs,workers,settings,planner,status,usage,admin_notes,security,api}.py, templates/, static/
-  dispatcher/           service.py (the loop, the claims, one job's run), planner_runs.py (reviews, audits, issue runs, the release), git_runs.py (git
+  dispatcher/           service.py (the loop, the claims), picker.py (which worker may take which job), job_runs.py (one job's run, from its claim to its next status), planner_runs.py (reviews, audits, issue runs, the release), git_runs.py (git
                         containers, previews, restarts), worker_care.py (test, login, waking up), upkeep.py (what goes, daily ideas, credential
                         checks), watchers.py (settings, notes, live numbers), prereview.py, quota.py, cleanup.py, helpers.py, ideas.py (daily report-only project ideas), settings_watch.py (safe settings.toml change diffs), docker.py (Engine API client and hardened container specs), quota.py (when a sleeping worker wakes), stats.py (the Status page's numbers),
                         live.py (the City page's live sample, every 2 s), previews.py (preview builds and build checks),

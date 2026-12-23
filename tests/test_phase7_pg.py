@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from city.dispatcher import service
+from city.dispatcher import job_runs
 from city.dispatcher.service import Dispatcher
 from city.security.service import KINDS
 
@@ -123,7 +123,7 @@ def test_the_pool_survives_a_database_restart(pg_dsn):
 
 @pytest.mark.skipif(not HAS_GIT, reason="no git")
 def test_patching_pauses_claims_and_running_jobs_hand_off(pg_dsn, tmp_path, monkeypatch):
-    monkeypatch.setattr(service, "WATCH_SECONDS", 0.3)
+    monkeypatch.setattr(job_runs, "WATCH_SECONDS", 0.3)
     settings, fake, good = setup(tmp_path, {"alpha": "Alpha"})
 
     async def body():
@@ -144,12 +144,12 @@ def test_patching_pauses_claims_and_running_jobs_hand_off(pg_dsn, tmp_path, monk
                 await asyncio.sleep(0.2)
 
             # A patch run starts: claims pause, the running job finishes its step and hands off.
-            await records._exec("UPDATE jobs SET handoff_count = %s WHERE id = %s", (service.MAX_HANDOFFS, job_id))
+            await records._exec("UPDATE jobs SET handoff_count = %s WHERE id = %s", (job_runs.MAX_HANDOFFS, job_id))
             await records.claims_pause("patching", "patch run #1")
             await asyncio.wait_for(task, 60)
             job = await records.job_get(job_id)
             assert (job["status"], job["pause_reason"]) == ("ready", "patching"), job["last_error"]
-            assert job["handoff_count"] == service.MAX_HANDOFFS + 1      # counted, but never sent to review
+            assert job["handoff_count"] == job_runs.MAX_HANDOFFS + 1      # counted, but never sent to review
             assert job["last_error"] == "alpha handed it off: the city is patching its images"
             assert (logs / "STOP").read_text() == "the city is patching its images\n"
             events = {e["kind"]: e["payload"] for e in await records.events_for_job(job_id)}
