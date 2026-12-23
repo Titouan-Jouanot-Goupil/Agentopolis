@@ -84,3 +84,17 @@ def test_a_failed_build_is_said_and_tried_again(city):
         city()
     city.compose.code = 0
     assert "build" in city()
+
+
+def test_a_scan_unpacks_images_on_disk_and_clears_what_a_killed_scan_left(monkeypatch, tmp_path):
+    monkeypatch.setattr(trivy, "TRIVY", "/bin/sh")
+    monkeypatch.setattr(trivy, "CACHE", str(tmp_path / "cache"))
+    left = tmp_path / "cache" / "tmp" / "trivy-old"
+    left.mkdir(parents=True)
+    (left / "layer").write_text("x")
+    os.utime(left, (1, 1))
+    recent = tmp_path / "cache" / "tmp" / "trivy-now"
+    recent.mkdir()
+    code, out, _ = asyncio.run(trivy._run(["-c", 'printf "%s" "$TMPDIR"'], 30))
+    assert (code, out) == (0, str(tmp_path / "cache" / "tmp"))
+    assert not left.exists() and recent.exists()
