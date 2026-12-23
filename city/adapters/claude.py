@@ -21,38 +21,26 @@ import fcntl
 import json
 import os
 import pty
-import struct
-import termios
 import re
-import secrets
 import select
-import shlex
-import shutil
+import struct
 import tempfile
+import termios
 import time
 from pathlib import Path
 
+from city.adapters import cli_base as base
+from city.adapters.cli_base import CODE_FILE, home, model_args, prompt_args
 from city.adapters.common import (WORK, AdapterError, build_prompt, progress, quota_fields, run_streaming, strip_ansi,
                                  unreachable_fields)
 
 DEFAULT_MODEL = "claude default"
-CLAUDE = shlex.split(os.environ.get("CITY_CLAUDE_BIN") or shutil.which("claude") or "/usr/local/bin/claude")
-PAID_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK")
+CLAUDE = base.command("claude", "CITY_CLAUDE_BIN")
 PAID_SETTINGS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh")
-CODE_FILE = Path(os.environ.get("CITY_SIGNIN_CODE_FILE") or "/tmp/signin-code")
-MAX_ARG_PROMPT = 100_000
 TOKEN_RE = re.compile(r"sk-ant-oat[0-9A-Za-z_-]{20,}")
 URL_RE = re.compile(r"https://claude\.ai/oauth/authorize\?[A-Za-z0-9._~/?=&%+-]+")
 QUOTA_HIT_RE = re.compile(r"hit your (?:[\w-]+ )?limit|usage limit reached|out of extra usage", re.I)
 QUOTA_RE = re.compile(r"(rate limit|429|limit reached|overloaded)", re.I)
-
-
-def home() -> Path:
-    d = Path(os.environ.get("CITY_LOGIN_DIR") or "/login")
-    if not d.is_dir():
-        raise AdapterError(f"the worker's login folder {d} is missing")
-    return d
 
 
 def token_file() -> Path:
@@ -68,12 +56,10 @@ def read_token() -> str:
 
 
 def claude_env() -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in PAID_ENV}
     token = read_token()
     if not token:
         raise AdapterError("Claude is not signed in: press Log in on the Workers page")
-    env.update({"CLAUDE_CODE_OAUTH_TOKEN": token, "NO_COLOR": "1", "DISABLE_AUTOUPDATER": "1"})
-    return env
+    return base.clean_env("claude", CLAUDE_CODE_OAUTH_TOKEN=token, DISABLE_AUTOUPDATER="1")
 
 
 def refuse_paid_settings(work: Path = WORK) -> None:
@@ -86,23 +72,11 @@ def refuse_paid_settings(work: Path = WORK) -> None:
             continue
         data = data if isinstance(data, dict) else {}
         env = data.get("env") if isinstance(data.get("env"), dict) else {}
-        found = [k for k in PAID_SETTINGS if data.get(k)] + [k for k in env if k.startswith("ANTHROPIC_") or k in PAID_ENV]
+        found = [k for k in PAID_SETTINGS if data.get(k)] + [
+            k for k in env if k.startswith("ANTHROPIC_") or k in base.PAID_KEYS["claude"]]
         if found:
             raise AdapterError(f".claude/{name} of this project sets {', '.join(sorted(found))}: the city never runs"
                                " Claude with a key or another provider (another worker can take the job)")
-
-
-def model_args() -> list[str]:
-    model = os.environ.get("CITY_MODEL", "")
-    return ["--model", model] if model else []
-
-
-def prompt_args(prompt: str, scratch: str = "/tmp") -> list[str]:
-    if len(prompt.encode()) <= MAX_ARG_PROMPT:
-        return ["-p", prompt]
-    path = Path(scratch) / "city-prompt.md"
-    path.write_text(prompt, encoding="utf-8")
-    return ["--add-dir", scratch, "-p", f"Your full task is in the file {path}. Read it completely, then do it."]
 
 
 def base_cmd(prompt: str) -> list[str]:
@@ -112,29 +86,16 @@ def base_cmd(prompt: str) -> list[str]:
 
 
 def parse_result(lines: list[str]) -> dict:
-    for line in reversed(lines):
-        text = line.strip()
-        if text.startswith("{") and text.endswith("}"):
-            try:
-                data = json.loads(text)
-            except ValueError:
-                continue
-            if isinstance(data, dict) and data.get("type") == "result":
-                return data
-    return {}
+    return base.json_result(lines, lambda data: data.get("type") == "result")
 
 
 def finish(code: int, lines: list[str]) -> tuple[int, dict]:
     result = parse_result(lines)
-    extra: dict = {"model": os.environ.get("CITY_MODEL") or DEFAULT_MODEL}
-    answer = str(result.get("result") or "").strip()
-    if answer:
-        extra["summary"] = answer[-8000:]
     usage = result.get("usage") or {}
     tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                                   "cache_read_input_tokens"))
-    if tokens:
-        extra["tokens_used"] = tokens
+    answer = str(result.get("result") or "").strip()
+    extra = base.report_fields(DEFAULT_MODEL, answer, tokens or None)
     failed = code != 0 or result.get("is_error") is True
     quota = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code or 1) if failed or not result else {}
     if quota:
@@ -164,31 +125,16 @@ def handoff(job: dict, prompt: str, name: str, timeout: float) -> tuple[int, lis
     return code, lines, quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code)
 
 
-TEST_FILE = "city-check.txt"
-TEST_QUESTION = (f"Run the shell command `cat {TEST_FILE}` in the current folder, then reply with the exact"
-                 " text it printed and nothing else.")
-
-
 def test() -> dict:
     env = claude_env()
-    scratch = tempfile.mkdtemp(prefix="city-test-")
-    code_word = f"city-{secrets.token_hex(4)}"
-    Path(scratch, TEST_FILE).write_text(code_word + "\n")
-    started = time.monotonic()
-    code, lines = run_streaming(base_cmd(TEST_QUESTION), env, 300, cwd=scratch, echo=lambda *a, **k: None)
-    code, extra = finish(code, lines)
-    answer = " ".join(str(extra.get("summary") or "").split())[:200]
-    out: dict = {"model": extra["model"], "answer": answer, "answer_seconds": round(time.monotonic() - started),
-                 "login": "Claude subscription", "question": "read a random code from a file with a shell command"}
-    if extra.get("quota"):
-        return {**out, "ok": False, "quota": True, "resets_at": extra.get("resets_at"),
-                "error": "the subscription's usage limit is reached"}
-    if code != 0:
-        return {**out, "ok": False, "error": extra.get("error") or f"claude exited with code {code}"}
-    out["ok"] = code_word in answer
-    if not out["ok"]:
-        out["error"] = f"Claude answered {answer!r} instead of the code in {TEST_FILE}: commands do not work"
-    return out
+
+    def attempt(question, scratch):
+        code, lines = base.quiet_run(base_cmd(question), env, scratch)
+        code, extra = finish(code, lines)
+        return code, lines, extra
+
+    return base.shell_test("claude", "Claude subscription", attempt,
+                           limit="the subscription's usage limit is reached")
 
 
 def find_token(screen: str) -> str:
@@ -215,14 +161,10 @@ def login(wait_seconds: float = 840) -> dict:
     """`claude setup-token` under a pseudo-terminal: print the claude.ai link, type the pasted
     code, save the token it prints to the login volume (never shown)."""
     if read_token():
-        print("Already signed in. To use another account, press Log out first.", flush=True)
-        return {"ok": True, "logged_in": True, "already": True}
-    try:
-        CODE_FILE.unlink()
-    except OSError:
-        pass
-    env = {k: v for k, v in os.environ.items() if k not in PAID_ENV}
-    env.update({"TERM": "xterm", "HOME": tempfile.mkdtemp(prefix="city-claude-home-")})
+        return base.already_signed_in()
+    base.forget_code(CODE_FILE)
+    env = base.clean_env("claude", TERM="xterm", HOME=tempfile.mkdtemp(prefix="city-claude-home-"))
+    del env["NO_COLOR"]
     pid, fd = pty.fork()
     if pid == 0:                                             # the child: Claude Code's sign-in screen
         os.execvpe(CLAUDE[0], [*CLAUDE, "setup-token"], env)
@@ -247,15 +189,12 @@ def login(wait_seconds: float = 840) -> dict:
                 print(m.group(0), flush=True)
                 shown_url = True
             token = find_token(clean)
-        if shown_url and not sent and CODE_FILE.exists():
-            code = CODE_FILE.read_text(errors="replace").strip()
-            CODE_FILE.unlink(missing_ok=True)
-            if code:
-                os.write(fd, code.encode())
-                time.sleep(1.5)              # a separate Enter: sent in the same burst, it is taken as part of the paste
-                os.write(fd, b"\r")
-                sent = True
-                print("Code received, checking it...", flush=True)
+        if shown_url and not sent and (code := base.pasted_code(CODE_FILE)):
+            os.write(fd, code.encode())
+            time.sleep(1.5)              # a separate Enter: sent in the same burst, it is taken as part of the paste
+            os.write(fd, b"\r")
+            sent = True
+            print("Code received, checking it...", flush=True)
     try:
         os.kill(pid, 9)
         os.waitpid(pid, 0)

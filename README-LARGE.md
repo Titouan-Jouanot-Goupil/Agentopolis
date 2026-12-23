@@ -149,7 +149,7 @@ city/
                         capabilities.py (pure job-history recommendation rules)
   projects/             urls.py (git URL allowlist, project names), gittask.py (runs inside git containers),
                         credentials.py (saved git credentials, the credential helper, pinned SSH host keys)
-  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login | version), common.py, handoff.py, aider.py, codex.py,
+  adapters/             runs inside worker containers, standard library only: __main__.py (run | test | login | version), common.py, cli_base.py (what the signed-in CLIs share), handoff.py, aider.py, codex.py,
                         antigravity.py, claude.py, copilot.py, grok.py, kiro.py, drill.py (the tester's drill jobs: no model)
   planner/              runs in the planner image, standard library only: __main__.py (start | session | health | idle | review),
                         review.py (automatic reviews), projects-notes.md
@@ -835,7 +835,7 @@ Aider reports its cost in USD; the city records the same number of euros, which 
 
 The adapter (`python -m city.adapters`, the entry point of every worker image) has four modes. **run** (a job) reads `/logs/job.json`, sets the job's branch, runs the CLI, appends every line to `/logs/progress.log`, commits what the CLI left uncommitted, and always writes `/logs/report.json` and `REPORT.md`: outcome (`changes`, `no_changes`, `error`, `timeout`, `quota` with `resets_at`, `unreachable`, `handoff`), exit code, duration, commits, files with line counts, the CLI's summary, and its cost when it reports one. **test** and **login** print one `CITY-RESULT {json}` or `CITY-ERROR` line for the dispatcher. **version** prints the hash of the image's adapter code: the dispatcher gives no job to a worker whose image has other code than the city, and queues one forced `patch` task per image and code hash (saved in `city_state` so it never loops while a patch run is active or after a failure; failures appear on the Workers page).
 
-Every adapter refuses to start when a key that would bill an API is set (`PAID_KEYS` in `city/adapters/__main__.py`), and claude also refuses a repository whose `.claude` settings name a key or another provider. A quota stop is read from the CLI's own message only: a successful job that writes about limits is a success.
+Every adapter refuses to start when a key that would bill an API is set (`PAID_KEYS` in `city/adapters/cli_base.py`), and claude also refuses a repository whose `.claude` settings name a key or another provider. A quota stop is read from the CLI's own message only: a successful job that writes about limits is a success.
 
 - **aider:** checks that the model is pulled on Ollama first, runs Aider with no repository map (short prompts for a small model), auto-commits, no shell commands, and gives Aider the tracked files the job's text names. With the city's shared dependencies mounted, Aider runs the project's build command after its edits.
 - **codex:** writes the city's `config.toml` in the login volume on every start (`forced_login_method = "chatgpt"`, credentials in a file, no update check, no analytics, no saved transcripts), checks `codex login status` says "Logged in using ChatGPT" (an API-key login is refused), then runs `codex exec --ephemeral` with the job's prompt on stdin. Its last message becomes the report's summary.

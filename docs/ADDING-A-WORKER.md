@@ -32,11 +32,14 @@ afterwards: it holds a copy of the admin's login.
 
 ## 3. Code (one commit)
 
-- `city/adapters/<name>.py`: `run`, `handoff`, `test`, `login`; drop paid variables from
-  the CLI's environment; HOME (or the CLI's config home) = `$CITY_LOGIN_DIR`; turn off
-  self-update and telemetry; a login check before each run; quota from the CLI's words
-  and from its usage command (reset time); `tokens_used` when the CLI reports it.
-- `city/adapters/__main__.py`: `PAID_KEYS[<name>]` and `adapters()`.
+- `city/adapters/<name>.py`: `run`, `handoff`, `test`, `login`, on top of `city/adapters/cli_base.py`,
+  which holds what every signed-in CLI shares: `clean_env` (drops the paid variables), `home`
+  (`$CITY_LOGIN_DIR`), `model_args`, `prompt_args`, `ask` and `ask_usage` (short questions to the
+  CLI), `json_result`, `report_fields`, `with_usage` (reset time), `shell_test` (the whole test task)
+  and the sign-in helpers. Write only what this CLI does differently: its command line, its login
+  check, its quota words, how to read its answer and its tokens. Turn off self-update and telemetry.
+- `city/adapters/cli_base.py`: its line in `PAID_KEYS` (the variables that could bill: refused at the
+  start, never passed on). `city/adapters/__main__.py`: `adapters()`.
 - `city/workers/files.py`: `ADAPTERS`, `ADAPTER_SPECS` (image, network egress, login True)
   and the network check.
 - Sign-in box: a regex in `city/web/routes/workers.py` (`signin_prompt`) and the wording in
