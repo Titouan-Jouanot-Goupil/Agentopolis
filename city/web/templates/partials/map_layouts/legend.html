@@ -2,7 +2,7 @@
 <div class="map-legend">
   <p class="map-legend-planner"><b aria-hidden="true">★</b> <a href="{{ base_path }}/planner">{{ _("Planner") }}</a> <span>{{ _(m.planner.word if m.planner else "unknown") }}{% if m.planner and m.planner.transmitting %} · {{ _("transmitting") }}{% endif %}</span></p>
   <ul aria-label="{{ _("Projects") }}">
-    {% for p in m.projects %}<li><b>{{ p.code }}</b> <a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span>{{ _("waiting jobs: {n}", n=p.waiting) }}</span>{% if work_words %}{% if p.review %} · <span>{{ _("in review (a crane on the roof): {n}", n=p.review) }}</span>{% endif %}{% if p.done %} · <span>{{ _("accepted today (lit windows): {n}", n=p.done|length) }}</span>{% endif %}{% endif %}</li>{% endfor %}
+    {% for p in m.projects %}<li><b>{{ p.code }}</b> <a href="{{ base_path }}/projects/{{ p.id }}">{{ p.name }}</a> <span>{{ _("waiting jobs: {n}", n=p.waiting) }}</span>{% if work_words %}{% if p.review %} · <span>{{ _("in review (a crane on the roof): {n}", n=p.review) }}</span>{% endif %}{% if p.done %} · <span>{{ _("accepted today (lit windows, and a truck for each new one): {n}", n=p.done|length) }}</span>{% endif %}{% endif %}</li>{% endfor %}
     {% if not m.projects %}<li>{{ _("No projects yet") }}</li>{% endif %}
   </ul>
   <ul aria-label="{{ _("Workers") }}">

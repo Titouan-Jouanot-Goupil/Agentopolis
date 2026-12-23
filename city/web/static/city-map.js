@@ -33,6 +33,11 @@
   let doneKnown = false;
   const trucksSync = () => {
     const now = Date.now();
+    if (!document.querySelector(".iso-building[data-project]")) {   // another design: only learn the ids on return
+      doneKnown = false;
+      seenDone.clear();
+      trucks.length = 0;
+    }
     document.querySelectorAll(".iso-building[data-project]").forEach(b => {
       const ids = (b.dataset.done || "").split(",").filter(Boolean);
       const before = seenDone.get(b.dataset.project);

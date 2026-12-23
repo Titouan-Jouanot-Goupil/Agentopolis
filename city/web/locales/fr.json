@@ -1389,7 +1389,7 @@
   "in review: {n}": "en revue : {n}",
   "accepted today: {n}": "acceptées aujourd’hui : {n}",
   "in review (a crane on the roof): {n}": "en revue (une grue sur le toit) : {n}",
-  "accepted today (lit windows): {n}": "acceptées aujourd’hui (fenêtres allumées) : {n}",
+  "accepted today (lit windows, and a truck for each new one): {n}": "acceptées aujourd’hui (fenêtres allumées, et un camion pour chaque nouvelle) : {n}",
   "waiting: {why}": "en attente : {why}",
   "waits for pip": "attend pip",
   "watch": "à surveiller",

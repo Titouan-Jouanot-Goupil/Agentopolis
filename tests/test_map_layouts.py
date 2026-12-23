@@ -1,5 +1,6 @@
 """The City map's designs with their own markup: Orbit, Isometric and Metro."""
 
+import json
 import math
 import re
 import time
@@ -196,7 +197,7 @@ def test_a_crane_per_building_in_review_and_a_lit_window_per_job_accepted_today(
     assert (b["review"], b["windows"]) == (0, 0)
     page = render("isometric", m)
     assert page.count('class="iso-mast"') == 1 and "⚙2" in page
-    assert "in review (a crane on the roof): 2" in page and "accepted today (lit windows): 2" in page
+    assert "in review (a crane on the roof): 2" in page and "accepted today (lit windows, and a truck for each new one): 2" in page
     assert "style=" not in page
 
 
@@ -217,3 +218,22 @@ def test_the_truck_is_a_script_matter_and_is_hidden_when_animations_are_off():
     assert 'id="iso-truck-template"' in page and 'data-done="10"' in page and "data-gate-dx" in page
     assert 'html.animations-off .city-scene[data-design="isometric"] .iso-truck { display: none; }' in css
     assert "doneKnown" in js and "animations-off" in js
+
+
+def test_lit_windows_fit_the_narrow_east_and_west_faces():
+    css = (DESIGNS_DIR / "isometric/design.css").read_text()
+    assert ('.iso-block > .iso-east > .iso-lights, .city-scene[data-design="isometric"] .iso-block > .iso-west > .iso-lights'
+            ' { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(0, 1fr)); }') in css
+    assert "inset: 1px" in css and "gap: 1px" in css and "min-width" not in css.split(".iso-lights")[1]
+
+
+def test_the_truck_forgets_the_ids_while_another_design_is_shown_and_uses_the_street():
+    js = (HERE / "static/city-map.js").read_text()
+    assert "doneKnown = false;" in js and "seenDone.clear();" in js and "trucks.length = 0;" in js
+    assert js.index("doneKnown = false;") < js.index('querySelectorAll(".iso-building[data-project]").forEach')
+    assert "translate(calc(var(--cell) * .5), 0)" in (DESIGNS_DIR / "isometric/design.css").read_text()
+
+
+def test_the_list_names_the_truck_in_french_too():
+    fr = json.loads((HERE / "locales/fr.json").read_text())["strings"]
+    assert "accepted today (lit windows, and a truck for each new one): {n}" in fr
