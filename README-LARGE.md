@@ -84,7 +84,7 @@ city/
                         review.py (automatic reviews), projects-notes.md
   mcp/                  the city MCP server (stdio JSON-RPC, standard library only), run by Claude Code in the planner
   security/             the security service: service.py (the loop, the nightly), scan.py, trivy.py, patch.py (patch runs), images.py (the image catalog),
-                        compose.py, smoke.py, backup.py, diskclean.py, selfdeploy.py, selfupdate.py, summary.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
+                        compose.py, smoke.py, backup.py, restore.py (what a backup holds and puts back, shared by `ops/restore.py` and the tester), diskclean.py, selfdeploy.py, selfupdate.py, summary.py, releases.py, report.py (requests to the status reporter), cli.py (`city-security`)
   tester/               the tester: service.py (the loop and the schedule), run.py (test runs, findings, reports), health.py, website.py,
                         scanners.py (testssl.sh, ZAP, Nuclei in short-lived containers), attack.py and attack.yaml (the throwaway copy),
                         probe.py (the attack scan's own tests), secrets_probe.py and secrets_probe.js (the path-only probe for Python and Node positions), secret_drill.py (worker, preview and planner review-run checks), drills.py (the crash drills), restore.py, review.py, incidents.py (incident reports), cli.py (`city-tester`)
@@ -108,6 +108,7 @@ ops/
   make-secrets.sh       as city: secrets, settings.toml, folders, example worker files, Docker socket group
   workers/*.toml        example worker files: local-model (enabled), codex-free (disabled until you log in)
   status.py             the status reporter
+  restore.py            as city: check a backup, restore the city from it (database, settings, worker files, planner notes)
   ship.py               tests, merges and deploys what is committed in /srv/city/app, one image after the other
   code_health.py        the code in numbers (AUDIT.md): noodle index, silent failures, cost of change
   wake.py               the host timer's half of a full stop
@@ -588,6 +589,7 @@ The full page: [docs/TESTING.md](docs/TESTING.md).
 - The dispatcher logs `Permission denied` on `/var/run/docker.sock`: run `./ops/make-secrets.sh`, then `systemctl --user restart docker` (the socket group, see "Start the city").
 - A worker shows `error` with "image ... is not built": `docker compose --profile workers build`. It becomes idle by itself once the image exists.
 - A worker shows `error` with "image ... has other adapter code than the city": its image was built before the last update of the city. Worker images carry their own copy of `city/adapters`. Before a worker gets its first job on an image, the dispatcher runs `python -m city.adapters version` in it once (no network, 128 MB) and compares the hash of its adapter code with its own. When they differ, the dispatcher queues one forced `patch` task for that image (once per code hash, without looping on failure; failures show on the Workers page). If the automatic rebuild failed, check its patch run or rebuild by hand with `docker compose build && docker compose --profile workers build`. The worker becomes idle by itself once the rebuilt image matches.
+- The disk died, or the city must go back to a backup: on a new VM with the host setup done and the images built, run `python3 ops/restore.py --check latest` (it changes nothing: it lists the files it would put back, the hidden values and what the backup lacks), then `python3 ops/restore.py latest`. It stops the services that write, runs `ops/make-secrets.sh`, restores the database, puts back `settings.toml`, the worker files and the planner's notes, and runs `docker compose up -d`. It refuses a city that already holds data unless you add `--replace-city`; then it first copies that city's files, as they are, and a database dump to `/srv/city/backups/before-restore-<stamp>/`. It ends with the list of what only you can do again: the values the backup hides, the workers' logins, the planner's login and the git credentials. See docs/SECURITY.md, "Restoring a backup".
 - A job fails with "model ... is not pulled": `docker compose exec ollama ollama pull <model>`.
 - The Workers page says "Cannot write the file": the workers folder is not group-writable. Run `./ops/make-secrets.sh` (folder 770, files 660).
 - Codex Log in fails or shows no code: allow device code sign-in in the ChatGPT account's security settings, then press Log in again. Test says "not signed in with ChatGPT": press Log in.

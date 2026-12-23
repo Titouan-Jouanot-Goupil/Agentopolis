@@ -12,6 +12,7 @@ CITY_TEST_DSN=postgresql://... .venv/bin/python -m pytest tests/test_pg.py
 - `test_web.py`: base path and redirect, nothing served outside `/city`, cookie flags, CSRF, the 5-failure lock, idle expiry, logout, security headers.
 - `test_pg.py`: migrations and the PostgreSQL store, in a throwaway schema.
 - `test_urls.py`, `test_worker_files.py`: the git URL allowlist; worker files, cost classes (missing or unknown means paid) and the Paid locks.
+- `test_restore.py`: the restore: what a backup holds, files that are refused (links, unexpected names), what is saved before a replace, the admin's to-do list without any value, `ops/restore.py` with a fake Docker (check, empty city, refused city, replaced city) and the tester's file step.
 - `test_backup_files.py`: the files archive contents, secret masking, symlink exclusion and archive rotation.
 - `test_docker_spec.py`: every container spec is hardened (user, read-only, capabilities, memory, mounts, no socket); the Docker client.
 - `test_gittask.py`, `test_adapter.py`: the git operations and the adapter with real git and a fake Aider; a hook or `core.fsmonitor` planted in a workspace never runs.

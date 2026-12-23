@@ -52,4 +52,12 @@ docker compose exec security city-security releases      # checks now and prints
 
 **The VM** patches itself: `unattended-upgrades` (from `install-host.sh`) applies Debian security updates and reboots at 06:30 local time when needed. The Security page shows a pending reboot.
 
-**Restoring a backup:** stop the services that write (`docker compose stop web dispatcher security tester planner`), then run `docker compose exec -T db pg_restore -U city -d city --clean --if-exists < /srv/city/backups/city-<stamp>.dump`. Extract the files with `tar -xzf /srv/city/backups/city-<stamp>.files.tar.gz -C /srv/city/restore`, then copy each file back by hand, re-enter the hidden values, and re-create the secrets with `ops/make-secrets.sh`. Start the services with `docker compose up -d`.
+**Restoring a backup:** on an empty `/srv/city` (a new VM after the host setup, the images built), as the `city` user:
+
+```bash
+python3 ops/restore.py --check latest     # changes nothing: what it would put back, what the backup lacks
+python3 ops/restore.py latest             # restore, then docker compose up -d (--no-start to stop before that)
+python3 ops/restore.py --replace-city 20261210-030000   # over a city that holds data
+```
+
+`BACKUP` is a dump in `/srv/city/backups`: its path, its stamp or `latest`. The script stops the services that write, runs `ops/make-secrets.sh`, runs `pg_restore` into the database, puts back `settings.toml`, `workers/*.toml` and the planner's notes (`projects/CLAUDE.md`, and `app/TESTS_METIERS.md` when the code folder exists) from the files archive, and starts the city. A city that holds data (an admin-made `settings.toml` or worker file, the planner's notes, rows in the database) is refused unless `--replace-city` is given; then its files, unmasked, and a dump of its database go to `/srv/city/backups/before-restore-<stamp>/` first. The backup hides every secret-like setting as `(hidden)`, and holds no login: the script ends with what only you can do again (type the hidden values, log in each worker and the planner, save the git credentials, put back `secrets/city_push_key`). It prints file and key names, never a value. The code is in `city/security/restore.py`; the weekly restore test (docs/TESTER.md) runs the same file step on an empty throwaway root.

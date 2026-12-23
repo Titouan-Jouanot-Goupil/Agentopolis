@@ -20,6 +20,7 @@ KEEP_WEEKLY = 2
 KEEP_MONTHLY = 1
 PREFIX = "city-"
 SUFFIX = ".dump"
+DUMP_MAGIC = b"PGDMP"
 FILES = (
     ("settings.toml", "settings.toml"),
     ("projects/CLAUDE.md", "planner-notes/CLAUDE.md"),
@@ -111,7 +112,7 @@ async def backup(docker, records, project: str = "city", daily: int = KEEP_DAILY
         size = tmp.stat().st_size
         with tmp.open("rb") as f:
             magic = f.read(5)
-        if code != 0 or magic != b"PGDMP":
+        if code != 0 or magic != DUMP_MAGIC:
             raise RuntimeError(f"pg_dump exit {code}: {err.strip()[-500:] or 'not a dump'}")
         path = BACKUPS / name
         tmp.rename(path)

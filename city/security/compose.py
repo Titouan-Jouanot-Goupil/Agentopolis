@@ -87,8 +87,9 @@ class Compose:
             cmd += ["--env-file", str(self.env_file)]
         return cmd
 
-    async def __call__(self, *args: str, timeout: float = 600, log=None, env: dict | None = None) -> tuple[int, str]:
-        return await run(self.base() + list(args), cwd=self.dir, timeout=timeout, log=log, env=env)
+    async def __call__(self, *args: str, timeout: float = 600, log=None, env: dict | None = None,
+                       stdin: bytes | None = None) -> tuple[int, str]:
+        return await run(self.base() + list(args), cwd=self.dir, timeout=timeout, log=log, env=env, stdin=stdin)
 
     async def config(self) -> dict:
         from city.security.images import profile_args
