@@ -27,59 +27,92 @@ def due(now: datetime, last: dict | None) -> bool:
         (last or {}).get("date") != now.date().isoformat()
 
 
+Said = tuple[list[str], list[str]]        # (what happened, what went wrong)
+
+
+def _nightly(now: datetime, nightly: dict) -> Said:
+    if nightly.get("date") == now.date().isoformat() and nightly.get("finished"):
+        return [f"Nightly run finished at {str(nightly['finished'])[11:16]} UTC."], []
+    return [], ["The nightly run did not finish today (a reboot or a crash during it?)."]
+
+
+def _self_deploy(since: datetime, d: dict) -> Said:
+    at = _when(d.get("at"))
+    if d.get("failed") and d.get("result") not in ("ok", "nothing"):
+        return [], [f"Self-deploy failed at {str(d['failed'])[:10]}; the city went back to the previous commit."]
+    if at and at >= since:
+        return [f"Self-deploy: {d.get('result')} ({str(d.get('deployed') or '')[:10]})."], []
+    return ["Self-deploy: nothing new to deploy."], []
+
+
+def _self_publish(since: datetime, p: dict) -> Said:
+    if p.get("error"):
+        return [], [f"Publish to GitHub failed: {str(p['error'])[:160]}"]
+    if p.get("commit") and _recent(p.get("at"), since):
+        return [f"Pull request for release {str(p['commit'])[:10]} ready to merge: {p.get('link') or 'see GitHub'}."], []
+    return [], []
+
+
+def _patch_runs(since: datetime, runs: list[dict]) -> Said:
+    lines, problems = [], []
+    for r in runs:
+        if _recent(r.get("started_at"), since):
+            fine = r.get("result") in ("ok", "nothing", None, "running")
+            (lines if fine else problems).append(f"Patch run #{r.get('id')}: {r.get('result')}.")
+    return lines, problems
+
+
+def _scans(now: datetime, scans: list[dict] | None) -> Said:
+    if scans is None:
+        return [], []
+    good = next((_when(s.get("finished_at")) for s in scans if s.get("result") in ("ok", "partial")), None)
+    if good is None or good < now - timedelta(hours=48):
+        return [], ["No vulnerability scan has worked in the last 48 hours: see the Security page."]
+    return [], []
+
+
+def _backups(since: datetime, backups: list[dict]) -> Said:
+    if any(b.get("result") == "ok" and _recent(b.get("at"), since) for b in backups):
+        return ["Backup made."], []
+    return [], ["No good backup in the last 24 hours."]
+
+
+def _tests(since: datetime, tests: list[dict]) -> Said:
+    done = [t for t in tests if _recent(t.get("started_at"), since) and t.get("finished_at")]
+    failed = sorted({t.get("kind") for t in done if t.get("result") == "failed"
+                     and not (t.get("summary") or {}).get("interrupted")})
+    kinds = sorted({t.get("kind") for t in done})
+    return ([f"Tests run: {', '.join(kinds)}."] if kinds else [],
+            ["Failed tests: " + ", ".join(failed) + "."] if failed else [])
+
+
+def _findings(findings: dict) -> Said:
+    serious = [f"{findings[k]} {k}" for k in ("critical", "high") if findings.get(k)]
+    return [], ["Open findings: " + ", ".join(serious) + "."] if serious else []
+
+
+def _disk(pct: float | None) -> Said:
+    text = [] if pct is None else [f"Disk {pct:.0f}% full."]
+    return ([], text) if (pct or 0) >= 85 else (text, [])
+
+
+def _recent(value, since: datetime) -> bool:
+    """A row without a date counts: better one line too many than a problem left out."""
+    return (_when(value) or since) >= since
+
+
 def build(now: datetime, *, nightly: dict | None, self_deploy: dict | None, self_publish: dict | None,
           self_project: str, patch_runs: list[dict], backups: list[dict], tests: list[dict],
           findings: dict, disk_pct: float | None, scans: list[dict] | None = None) -> dict:
     """{"date", "at", "ok", "lines", "problems"}: lines say what happened, problems what went wrong."""
     since = now - timedelta(hours=24)
-    lines: list[str] = []
-    problems: list[str] = []
-    n = nightly or {}
-    if n.get("date") == now.date().isoformat() and n.get("finished"):
-        lines.append(f"Nightly run finished at {str(n['finished'])[11:16]} UTC.")
-    else:
-        problems.append("The nightly run did not finish today (a reboot or a crash during it?).")
+    said = [_nightly(now, nightly or {})]
     if self_project:
-        d = self_deploy or {}
-        at = _when(d.get("at"))
-        if d.get("failed") and d.get("result") not in ("ok", "nothing"):
-            problems.append(f"Self-deploy failed at {str(d['failed'])[:10]}; the city went back to the previous commit.")
-        elif at and at >= since:
-            lines.append(f"Self-deploy: {d.get('result')} ({str(d.get('deployed') or '')[:10]}).")
-        else:
-            lines.append("Self-deploy: nothing new to deploy.")
-        p = self_publish or {}
-        if p.get("error"):
-            problems.append(f"Publish to GitHub failed: {str(p['error'])[:160]}")
-        elif p.get("commit") and (_when(p.get("at")) or since) >= since:
-            lines.append(f"Pull request for release {str(p['commit'])[:10]} ready to merge: {p.get('link') or 'see GitHub'}.")
-    runs = [r for r in patch_runs if (_when(r.get("started_at")) or since) >= since]
-    for r in runs:
-        result = r.get("result")
-        text = f"Patch run #{r.get('id')}: {result}."
-        (lines if result in ("ok", "nothing", None, "running") else problems).append(text)
-    if scans is not None:
-        good = next((_when(s.get("finished_at")) for s in scans if s.get("result") in ("ok", "partial")), None)
-        if good is None or good < now - timedelta(hours=48):
-            problems.append("No vulnerability scan has worked in the last 48 hours: see the Security page.")
-    recent = [b for b in backups if (_when(b.get("at")) or since) >= since]
-    if any(b.get("result") == "ok" for b in recent):
-        lines.append("Backup made.")
-    else:
-        problems.append("No good backup in the last 24 hours.")
-    done = [t for t in tests if (_when(t.get("started_at")) or since) >= since and t.get("finished_at")]
-    failed = sorted({t.get("kind") for t in done if t.get("result") == "failed"
-                     and not (t.get("summary") or {}).get("interrupted")})
-    counted = {t.get("kind") for t in done}
-    if failed:
-        problems.append("Failed tests: " + ", ".join(failed) + ".")
-    if counted:
-        lines.append(f"Tests run: {', '.join(sorted(counted))}.")
-    open_findings = {k: v for k, v in (findings or {}).items() if v and k in ("critical", "high")}
-    if open_findings:
-        problems.append("Open findings: " + ", ".join(f"{v} {k}" for k, v in sorted(open_findings.items())) + ".")
-    if disk_pct is not None:
-        (problems if disk_pct >= 85 else lines).append(f"Disk {disk_pct:.0f}% full.")
+        said += [_self_deploy(since, self_deploy or {}), _self_publish(since, self_publish or {})]
+    said += [_patch_runs(since, patch_runs), _scans(now, scans), _backups(since, backups), _tests(since, tests),
+             _findings(findings or {}), _disk(disk_pct)]
+    lines = [line for good, _ in said for line in good]
+    problems = [problem for _, bad in said for problem in bad]
     return {"date": now.date().isoformat(), "at": now.isoformat(), "ok": not problems,
             "lines": lines, "problems": problems}
 

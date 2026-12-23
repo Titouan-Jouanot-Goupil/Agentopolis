@@ -12,8 +12,8 @@ if not (OPS / "code_health.py").is_file():          # the city-app image has no 
 sys.path.insert(0, str(OPS))
 import code_health  # noqa: E402
 
-# Tangled before the rule existed: each may only shrink.
-KNOWN = {"_run": 53, "worker_view": 46, "build": 45}
+# Functions over the limit that may only shrink: none since 0.9.93.
+KNOWN: dict[str, int] = {}
 
 
 @pytest.fixture(scope="module")

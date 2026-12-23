@@ -82,6 +82,10 @@ NETWORK_BLIP_RE = re.compile(r"temporary failure in name resolution|temporary fa
 BLIP_WAIT = 30
 
 
+ROLLBACK_NOTE = ("Each image's previous build stays tagged <image>:previous; a failed service returns to it"
+                 " automatically, and the Security page can roll the whole run back.")
+
+
 class PatchRun:
     def __init__(self, docker, records, *, trigger: str, force: bool = False, only: list[str] | None = None,
                  drill_break: str | None = None, require_report: bool = True, keep_canary: bool = False, all_or_nothing: bool = False,
@@ -190,82 +194,92 @@ class PatchRun:
         return result
 
     async def _run(self) -> str:
+        """Plan, prepare every candidate, announce, then replace the images one by one."""
         clone, sha = await clean_clone(log=self.log)
         self.sha = sha
         self.log(f"building from a clean clone of the repo at {sha[:10]}")
         compose = Compose(clone)
         catalog = cat.catalog(await compose.config())
         self.probe.start()
-
-        plan = []
-        for img in catalog:
-            if self.only and img.name not in self.only and img.build_service not in self.only \
-                    and not (set(img.services) & self.only):
-                continue
-            reasons, critical = await self.assess(img)
-            item = {"image": img.name, "services": img.services, "reasons": reasons, "result": "pending"}
-            if self.drill_break and self.drill_break in (img.name, *img.services):
-                reasons.append("drill: the candidate is broken on purpose")
-                item["drill"] = True
-            if not reasons:
-                continue
-            item["critical"] = critical
-            self.items.append(item)
-            plan.append((img, item))
-        await self.flush(force=True)
+        plan = await self.plan(catalog)
         if not plan:
             self.log("nothing to patch: every image is on its current base with no fixable finding")
             return "nothing"
 
         # Pre-build free-space check: if below the minimum, clean up first; if still below, refuse.
         await self.check_disk_before_build()
-
         ready = []
         for img, item in plan:
-            ok = await self.prepare(compose, img, item)
-            await self.flush()
-            if ok:
+            if await self.prepare(compose, img, item):
                 ready.append((img, item))
+            await self.flush()
         failed = [i for _, i in plan if i["result"] in ("failed", "rolled_back")]
-        refused = [i for _, i in plan if i["result"] == "refused"]
         if failed:
-            stays = not ready or self.all_or_nothing
-            await self.incident(f"Patch run #{self.run_id}: "
-                                + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
-                                "Nothing was replaced: the running images stay." if stays else
-                                "These keep their running image; the others are rolled out.")
-        if failed and self.all_or_nothing:
+            await self.say_failed(failed, ready)
+            if self.all_or_nothing:
+                return "rolled_back"
+        if not ready:
+            return "rolled_back" if failed else \
+                ("refused" if any(i["result"] == "refused" for _, i in plan) else "nothing")
+        if not await self.announce(ready):
+            return "failed"
+        return await self.roll_out(compose, catalog, ready, failed)
+
+    async def plan(self, catalog: list[cat.CityImage]) -> list[tuple[cat.CityImage, dict]]:
+        """The images with a reason to be rebuilt, among the ones asked for."""
+        plan = []
+        for img in catalog:
+            if self.only and not ({img.name, img.build_service, *img.services} & self.only):
+                continue
+            reasons, critical = await self.assess(img)
+            item = {"image": img.name, "services": img.services, "reasons": reasons, "result": "pending"}
+            if self.drill_break and self.drill_break in (img.name, *img.services):
+                reasons.append("drill: the candidate is broken on purpose")
+                item["drill"] = True
+            if reasons:
+                item["critical"] = critical
+                self.items.append(item)
+                plan.append((img, item))
+        await self.flush(force=True)
+        return plan
+
+    async def say_failed(self, failed: list[dict], ready: list[tuple[cat.CityImage, dict]]) -> None:
+        stays = not ready or self.all_or_nothing
+        await self.incident(f"Patch run #{self.run_id}: "
+                            + ", ".join(f"{i['image']} ({i.get('why', '')})" for i in failed),
+                            "Nothing was replaced: the running images stay." if stays else
+                            "These keep their running image; the others are rolled out.")
+        if self.all_or_nothing:
             for _, item in ready:
                 item["result"], item["why"] = "skipped", "another image of this deploy failed"
-            return "rolled_back"
-        if not ready:
-            return "rolled_back" if failed else ("refused" if refused else "nothing")
 
-        critical = any(i.get("critical") for _, i in ready)
+    async def announce(self, ready: list[tuple[cat.CityImage, dict]]) -> bool:
+        """The pre-flight report, pushed before anything is replaced. False: the run is postponed."""
         message = (f"Patch run #{self.run_id} will replace: "
                    + "; ".join(f"{i['image']} ({', '.join(i['reasons'])}) -> {', '.join(i['services']) or 'no service'}"
                                for _, i in ready)
                    + ". Expected downtime: a few seconds per service while it restarts"
                    + (", about 30 s for the database" if any("db" in i["services"] for _, i in ready) else "")
                    + "; job claims pause and running jobs hand off.")
-        rollback = "Each image's previous build stays tagged <image>:previous; a failed service returns to it" \
-                   " automatically, and the Security page can roll the whole run back."
-        pushed, why = await report.wait_pushed(report.request("patch-pre", message, rollback))
+        pushed, why = await report.wait_pushed(report.request("patch-pre", message, ROLLBACK_NOTE))
         if pushed:
             self.log("pre-flight report pushed")
         elif "no status reporter" in why or not self.require_report:
             self.log(f"pre-flight report not pushed ({why}): going on")
-        elif critical:
+        elif any(i.get("critical") for _, i in ready):
             self.log(f"pre-flight report not pushed ({why}): going on anyway, the run carries a Critical fix")
         else:
             self.log(f"postponed: the pre-flight report was not pushed ({why})")
             for _, item in ready:
                 item["result"] = "postponed"
-            return "failed"
+            return False
+        return True
 
-        app_in_ready = any(img.name == "city-app" for img, _ in ready)
-        rebuild_workers = await self.adapters_changed(compose.dir, sha) if app_in_ready else False
-
+    async def roll_out(self, compose: Compose, catalog: list[cat.CityImage],
+                       ready: list[tuple[cat.CityImage, dict]], failed: list[dict]) -> str:
+        """Replace the images while no job starts; the first one that fails stops the run."""
+        rebuild_workers = any(img.name == "city-app" for img, _ in ready) \
+            and await self.adapters_changed(compose.dir, self.sha)
         await self._pause_claims()
         result = "ok"
         reported = [i for _, i in ready]
@@ -281,20 +295,19 @@ class PatchRun:
             if result == "ok" and rebuild_workers:
                 extra_items, extra_result = await self._rebuild_workers(compose, catalog, ready)
                 reported.extend(extra_items)
-                if extra_result:
-                    result = extra_result
+                result = extra_result or result
         finally:
             await self._resume_claims()
         promoted = result == "ok"
         if promoted and failed:
             result = "rolled_back"               # not "ok": what failed must be seen, and never published
             reported.extend(failed)
-        skipped = [i for _, i in ready if i["result"] in ("pending", "tested")]
-        for item in skipped:
-            item["result"] = "skipped"
+        for _, item in ready:
+            if item["result"] in ("pending", "tested"):
+                item["result"] = "skipped"
         done = ", ".join(f"{i['image']}: {i['result']}" for i in reported)
         # The result report: a failed service already sent its incident report.
-        report.request("patch-post", f"Patch run #{self.run_id} ended {result}: {done}.", rollback)
+        report.request("patch-post", f"Patch run #{self.run_id} ended {result}: {done}.", ROLLBACK_NOTE)
         self_item = next((i for img, i in ready if img.name == "city-security" and i["result"] == "ready_self"), None)
         if self_item and promoted:
             self._self_update = (compose, self_item)      # started by run(), after the cleanup and the last flush
