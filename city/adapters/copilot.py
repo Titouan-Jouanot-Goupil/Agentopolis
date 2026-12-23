@@ -81,7 +81,9 @@ def require_login() -> str:
 
 def base_cmd(prompt: str, usage_file: Path) -> list[str]:
     # The job container is the sandbox: read-only, no capabilities, only the job's folders.
-    return [*COPILOT, *base.files_args(), *prompt_args(prompt), "--allow-all-tools", "--no-color", "--usage-output-file", str(usage_file),
+    # A person's question (it comes with a files folder) may need a web page: without the flag Copilot refuses it.
+    web = ["--allow-all-urls"] if base.files_args() else []
+    return [*COPILOT, *base.files_args(), *web, *prompt_args(prompt), "--allow-all-tools", "--no-color", "--usage-output-file", str(usage_file),
             *model_args()]
 
 
