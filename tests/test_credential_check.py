@@ -3,11 +3,24 @@
 import asyncio
 from datetime import UTC, datetime
 
+import pytest
+
 from city.dispatcher import service
 from city.web.needs import CREDENTIAL_CHECKS_KEY, needs_you
 
 PROJECT = {"id": 4, "name": "shop", "status": "active", "allow_pull_requests": True, "credential": "key1",
            "repo_url": "https://example.com/a/b.git", "default_branch": "main"}
+
+
+@pytest.fixture(autouse=True, params=[0, 12], ids=["just after midnight", "noon"])
+def hour(request, monkeypatch):
+    """At both sides of the nightly check's hour: these tests passed or failed with the time of day."""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 30, request.param, 30, tzinfo=tz)
+    monkeypatch.setattr(service, "datetime", Clock)
+    return request.param
 
 
 class Records:
@@ -78,11 +91,15 @@ def run_check(records, answer):
     return svc
 
 
-def test_network_error_keeps_the_earlier_verdict_and_no_new_one(monkeypatch):
+def test_network_error_keeps_the_earlier_verdict_and_no_new_one(hour):
     rec = Records({"4": entry(date="2000-01-01")})
     svc = run_check(rec, (False, "git pushcheck took longer than 300 s", ""))
     saved = rec.state[CREDENTIAL_CHECKS_KEY]["4"]
-    assert svc.calls == 1 and saved["verdict"] == "refused" and saved["error"]
+    assert saved["verdict"] == "refused"
+    if hour < service.CREDENTIAL_CHECK_HOUR:
+        assert svc.calls == 0                    # tonight's check has not come yet
+    else:
+        assert svc.calls == 1 and saved["error"]
     rec2 = Records({})
     run_check(rec2, (True, {"verdict": "unreachable", "kind": "ssh", "message": "Could not resolve hostname"}, ""))
     assert rec2.state[CREDENTIAL_CHECKS_KEY]["4"]["verdict"] is None      # never a bad credential
@@ -90,7 +107,7 @@ def test_network_error_keeps_the_earlier_verdict_and_no_new_one(monkeypatch):
 
 
 def test_runs_when_credential_changed_not_otherwise():
-    today = datetime.now(UTC).date().isoformat()
+    today = service.datetime.now(UTC).date().isoformat()
     ok = (True, {"verdict": "ok", "kind": "ssh", "message": ""}, "")
     assert run_check(Records({"4": entry(date=today)}), ok).calls == 0
     rec = Records({"4": entry(date=today, credential="old")})
