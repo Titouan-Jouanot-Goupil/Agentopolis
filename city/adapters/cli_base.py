@@ -87,6 +87,12 @@ def prompt_args(prompt: str, scratch: str = "/tmp") -> list[str]:
     return ["-p", text] if text is prompt else ["--add-dir", scratch, "-p", text]
 
 
+def files_args() -> list[str]:
+    """A question's files are outside the working directory: some CLIs must be told they may go there."""
+    folder = os.environ.get("CITY_FILES_DIR", "")
+    return ["--add-dir", folder] if folder else []
+
+
 def ask(cmd: list[str], env: dict, timeout: float = 60) -> tuple[int, str]:
     """A short question to the CLI itself (its status, its usage): exit code and text."""
     try:

@@ -88,7 +88,7 @@ def test_a_member_question_becomes_a_chat_job_and_its_answer_comes_back(city):  
         await city.records.job_finish(job_id, "in_review", report={"summary": "It checks the city's health."})
     city.call(answer)
     assert job_id not in {j["id"] for j in city.call(city.records.jobs_awaiting_review)}
-    city.call(chat.step, city.records, logging.getLogger("t"))
+    city.call(chat.step, city.records, logging.getLogger("t"), city.tmp)
     page = city.get("/city/chat").text
     assert "It checks the city&#39;s health." in page or "It checks the city's health." in page
     assert city.call(city.records.job_get, job_id)["status"] == "accepted"

@@ -81,7 +81,7 @@ def refuse_paid_settings(work: Path = WORK) -> None:
 
 def base_cmd(prompt: str) -> list[str]:
     # The job container is the sandbox: read-only, no capabilities, only the job's folders.
-    return [*CLAUDE, *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
+    return [*CLAUDE, *base.files_args(), *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
             *model_args()]
 
 

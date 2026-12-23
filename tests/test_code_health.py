@@ -22,7 +22,7 @@ def health():
 
 
 def test_the_share_of_tangled_code_does_not_grow(health):
-    assert health["noodle"] <= 18.0
+    assert health["noodle"] <= 14.5
 
 
 def test_no_new_function_is_a_maze(health):
@@ -31,11 +31,11 @@ def test_no_new_function_is_a_maze(health):
 
 
 def test_failures_are_heard(health):
-    assert len(health["silent"]) <= 10, health["silent"]
+    assert len(health["silent"]) <= 9, health["silent"]
 
 
 def test_no_file_grows_past_reading(health):
-    assert {f: v["lines"] for f, v in health["files"].items() if v["lines"] > 1100} == {}
+    assert {f: v["lines"] for f, v in health["files"].items() if v["lines"] > 950} == {}
 
 
 def test_what_the_script_counts():

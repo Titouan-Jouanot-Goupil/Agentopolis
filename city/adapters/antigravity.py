@@ -59,7 +59,7 @@ def require_login(env: dict) -> None:
 
 
 def base_cmd(prompt: str, timeout: float) -> list[str]:
-    return [*AGY, *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
+    return [*AGY, *base.files_args(), *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
             "--print-timeout", f"{max(60, int(timeout))}s", *model_args()]
 
 

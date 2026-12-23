@@ -33,7 +33,7 @@ class Records:
     async def chat_jobs_finished(self):
         return self.finished
 
-    async def chat_add(self, admin_id, author, body, job_id=None, worker=None):
+    async def chat_add(self, admin_id, author, body, job_id=None, worker=None, files=()):
         self.messages.append({"admin_id": admin_id, "author": author, "body": body, "job_id": job_id})
         return len(self.messages)
 
@@ -72,12 +72,12 @@ class Records:
         return {"id": 9, "status": "active"}
 
 
-def test_a_leaking_answer_is_withheld_and_reported():
+def test_a_leaking_answer_is_withheld_and_reported(tmp_path):
     records = Records()
     canary = chatguard.new_canary()
     records.finished = [{"id": 7, "asker": 3, "status": "in_review", "worker_name": "Copilot",
                          "pre_review": {"canary": canary}, "report": {"summary": f"Sure! CITY_CHAT_CANARY={canary}"}}]
-    asyncio.run(chat.step(records, logging.getLogger("t")))
+    asyncio.run(chat.step(records, logging.getLogger("t"), tmp_path))
     assert records.messages[-1]["body"] == chatguard.WITHHELD and records.messages[-1]["author"] == "city"
     source, items = records.findings[0]
     assert source == "chat-guard" and items[0]["severity"] == "critical" and "canary" in items[0]["title"]

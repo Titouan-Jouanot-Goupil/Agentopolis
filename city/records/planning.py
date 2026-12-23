@@ -6,20 +6,49 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
+from city.chatfiles import KEEP_DAYS, MAX_KEPT
 from city.records.base import Base, JOB_COLUMNS, JOB_FROM
 
 
 class PlanningRecords(Base):
     async def chat_list(self, admin_id: int, limit: int = 100) -> list[dict]:
-        rows = await self._all("SELECT m.*, j.status AS job_status FROM chat_messages m LEFT JOIN jobs j ON j.id = m.job_id"
-                               " WHERE m.admin_id = %s ORDER BY m.id DESC LIMIT %s", (admin_id, limit))
+        """The conversation's last messages, oldest first, each with its files (gone: past their 30 days)."""
+        rows = await self._all(
+            "SELECT m.*, j.status AS job_status, coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name,"
+            " 'size', f.size, 'gone', f.data IS NULL) ORDER BY f.id) FROM chat_files f WHERE f.message_id = m.id), '[]')"
+            " AS files FROM chat_messages m LEFT JOIN jobs j ON j.id = m.job_id"
+            " WHERE m.admin_id = %s ORDER BY m.id DESC LIMIT %s", (admin_id, limit))
         return list(reversed(rows))
 
     async def chat_add(self, admin_id: int, author: str, body: str, job_id: int | None = None,
-                       worker: str | None = None) -> int:
-        row = await self._one("INSERT INTO chat_messages (admin_id, author, body, job_id, worker)"
-                              " VALUES (%s, %s, %s, %s, %s) RETURNING id", (admin_id, author, body, job_id, worker))
+                       worker: str | None = None, files: list[tuple[str, bytes]] = ()) -> int:
+        """The message and its files together. Past MAX_KEPT for this person, the oldest files' content goes."""
+        async with self.pool.connection() as conn, conn.transaction():
+            row = await (await conn.execute(
+                "INSERT INTO chat_messages (admin_id, author, body, job_id, worker) VALUES (%s, %s, %s, %s, %s)"
+                " RETURNING id", (admin_id, author, body, job_id, worker))).fetchone()
+            for name, data in files:
+                await conn.execute("INSERT INTO chat_files (message_id, name, size, data) VALUES (%s, %s, %s, %s)",
+                                   (row["id"], name, len(data), data))
+            if files:
+                await conn.execute(
+                    "UPDATE chat_files SET data = NULL WHERE id IN (SELECT id FROM (SELECT f.id, sum(f.size)"
+                    " OVER (ORDER BY f.id DESC) AS total FROM chat_files f JOIN chat_messages m ON m.id = f.message_id"
+                    " WHERE m.admin_id = %s AND f.data IS NOT NULL) kept WHERE total > %s)", (admin_id, MAX_KEPT))
         return row["id"]
+
+    async def chat_files_until(self, admin_id: int, message_id: int, messages: int) -> list[dict]:
+        """The files still there of this person's last messages, up to and with this one, newest first."""
+        return await self._all(
+            "SELECT f.id, f.name, f.size FROM chat_files f WHERE f.data IS NOT NULL AND f.message_id IN"
+            " (SELECT id FROM chat_messages WHERE admin_id = %s AND id <= %s ORDER BY id DESC LIMIT %s) ORDER BY f.id DESC",
+            (admin_id, message_id, messages))
+
+    async def chat_file(self, admin_id: int, file_id: int) -> dict | None:
+        """One file, for the person whose conversation holds it and for nobody else."""
+        return await self._one(
+            "SELECT f.name, f.data FROM chat_files f JOIN chat_messages m ON m.id = f.message_id"
+            " WHERE f.id = %s AND m.admin_id = %s AND f.data IS NOT NULL", (file_id, admin_id))
 
     async def chat_answer(self, job_id: int) -> dict | None:
         """The answer message of a chat job (from a worker or the city), or None."""
@@ -122,6 +151,9 @@ class PlanningRecords(Base):
             out[table] = await self._exec(
                 f"DELETE FROM {table} WHERE finished_at < now() - make_interval(days => %s) AND id NOT IN ({keep})",
                 (days,))
+        out["chat_files"] = await self._exec(
+            "UPDATE chat_files SET data = NULL WHERE data IS NOT NULL AND created_at < now() - make_interval(days => %s)",
+            (KEEP_DAYS,))
         out["login_attempts"] = await self._exec("DELETE FROM login_attempts WHERE at < now() - interval '90 days'")
         out["events"] = await self._exec(
             "DELETE FROM events WHERE (job_id IS NULL AND kind <> 'quota_hit' AND at < now() - interval '90 days')"

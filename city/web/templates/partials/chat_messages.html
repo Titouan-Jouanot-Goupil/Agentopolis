@@ -5,6 +5,9 @@
   <li class="chat-msg {{ m.author }}">
     <div class="chat-meta muted small">{% if m.author == "you" %}{{ _("You") }}{% elif m.author == "worker" %}{{ m.worker or _("A worker") }}{% else %}{{ _("The city") }}{% endif %} · {{ m.created_at|dt }}{% if m.author == "you" and m.job_status == "claimed" %} · <em>{{ _("a worker is answering") }}</em>{% elif m.author == "you" and m.job_status in ("ready", "retry") %} · <em>{{ _("waiting for an answer") }}</em>{% endif %}</div>
     <div class="chat-body">{{ m.body }}</div>
+    {% if m.files %}<ul class="plain chat-files" aria-label="{% trans %}Files{% endtrans %}">
+      {% for f in m.files %}<li>{% if f.gone %}<span class="muted">{{ f.name }} ({% trans %}no longer kept{% endtrans %})</span>{% else %}<a href="{{ base_path }}/chat/files/{{ f.id }}" download="{{ f.name }}">{{ f.name }}</a> <span class="muted small">{{ f.size | filesizeformat }}</span>{% endif %}</li>{% endfor %}
+    </ul>{% endif %}
   </li>
   {% endfor %}
 </ol>

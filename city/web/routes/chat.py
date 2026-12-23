@@ -6,12 +6,13 @@ change the city: the only writes are the person's own messages and their chat jo
 
 from __future__ import annotations
 
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
+from starlette.datastructures import UploadFile
 
-from city import chat, chatguard
+from city import chat, chatfiles, chatguard
 from city.web.i18n import tr
 from city.web.pages import checked_form, go, render, signed_in
 
@@ -24,7 +25,8 @@ async def _context(request: Request, session) -> dict:
     answering = sum(m["author"] == "you" and m["job_status"] == "claimed" for m in messages)
     return {"messages": messages, "open": waiting,
             "seen": f"{messages[-1]['id'] if messages else 0}-{waiting}-{answering}",
-            "max_open": chat.MAX_OPEN, "max_len": chat.MAX_LEN,
+            "max_open": chat.MAX_OPEN, "max_len": chat.MAX_LEN, "max_files": chatfiles.MAX_FILES,
+            "max_mb": chatfiles.MAX_SENT // 2**20,
             "error": request.query_params.get("error", "")[:200]}
 
 
@@ -68,6 +70,31 @@ async def chat_live(request: Request) -> Response:
     return render(request, "partials/chat_messages.html", session, **ctx)
 
 
+@router.get("/chat/files/{file_id}")
+async def chat_file(request: Request, file_id: int) -> Response:
+    """One file of the person's own conversation, always as a download: never shown as a page of the site."""
+    session = await signed_in(request)
+    row = await request.app.state.records.chat_file(session.admin_id, file_id)
+    if row is None:
+        return Response("not found", status_code=404, media_type="text/plain")
+    kind = chatfiles.TYPES.get("." + row["name"].rpartition(".")[2].lower(), "application/octet-stream")
+    plain = row["name"].encode("ascii", "replace").decode().replace("?", "_")
+    return Response(bytes(row["data"]), headers={
+        "content-type": kind, "cache-control": "no-store", "x-content-type-options": "nosniff",
+        "content-disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(row['name'], safe='')}"})
+
+
+async def _sent_files(form) -> tuple[list[tuple[str, bytes]], str | None]:
+    """(the question's files, what is wrong with them)."""
+    sent = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
+    if len(sent) > chatfiles.MAX_FILES:
+        return [], tr("At most {n} files.", n=chatfiles.MAX_FILES)
+    if sum(f.size or 0 for f in sent) > chatfiles.MAX_SENT:
+        return [], tr("These files are too big: {n} MB in all at most.", n=chatfiles.MAX_SENT // 2**20)
+    files = [(chatfiles.clean_name(f.filename), await f.read()) for f in sent]
+    return [(name, data) for name, data in files if data], None
+
+
 @router.post("/chat")
 async def chat_ask(request: Request) -> Response:
     session = await signed_in(request)
@@ -85,13 +112,18 @@ async def chat_ask(request: Request) -> Response:
         return go(request, "/chat?error=" + quote_plus(tr("No worker may answer your questions for now: ask an admin.")))
     if workers and {w["slug"] for w in workers} <= skipped:
         return go(request, "/chat?error=" + quote_plus(tr("Tick at least one worker below, so that someone can answer.")))
+    files, wrong = await _sent_files(form)
+    if wrong:
+        return go(request, "/chat?error=" + quote_plus(wrong))
     history = await records.chat_list(session.admin_id, chat.HISTORY)
     project_id = await chat.ensure_project(records, settings)
-    message_id = await records.chat_add(session.admin_id, "you", text)
-    fields = chat.job_fields(text, history)
+    message_id = await records.chat_add(session.admin_id, "you", text, files=files)
+    at_hand = chatfiles.given(await records.chat_files_until(session.admin_id, message_id, chat.HISTORY + 1))
+    fields = chat.job_fields(text, history, [f["as"] for f in at_hand])
     job_id = await records.job_create(project_id, fields["title"], fields["goal"], fields["context"],
                                       fields["done_criteria"], capability=chat.CAPABILITY, priority=20, kind="chat",
                                       pre_review={"canary": chatguard.new_canary(),      # planted in its container
-                                                  "asker": session.admin_id})            # whose list of workers applies
+                                                  "asker": session.admin_id,             # whose list of workers applies
+                                                  "message": message_id})                # whose files it gets
     await records.chat_set_job(message_id, job_id)
     return go(request, "/chat#latest")

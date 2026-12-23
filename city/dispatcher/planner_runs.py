@@ -83,7 +83,7 @@ class PlannerRuns:
         once a minute for what that missed. One at a time, or an answer could be sent twice."""
         try:
             async with self.answers_lock:
-                await chat.step(self.records, log)
+                await chat.step(self.records, log, self.projects_root)
         except Exception:                        # noqa: BLE001 - never stops the dispatcher
             log.exception("chat step failed")
 

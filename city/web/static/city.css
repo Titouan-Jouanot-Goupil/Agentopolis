@@ -730,7 +730,8 @@ body.app button.help::after { content: ""; display: none; position: absolute; le
 .chat-msg.you { align-self: flex-end; background: var(--color-surface-tint); }
 .chat-msg.worker, .chat-msg.city { align-self: flex-start; }
 .chat-body { white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-form textarea { width: 100%; }
+.chat-form textarea, .chat-form input[type="file"] { width: 100%; }
+.chat-files { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .5rem 0 0; padding: 0; overflow-wrap: anywhere; }
 
 /* ---- Layout check screenshots ---- */
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3); }

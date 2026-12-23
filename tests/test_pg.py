@@ -63,7 +63,7 @@ def test_migrations_and_store():
                          "015_worker_quota_reset.sql", "016_issue_comments.sql",
                          "017_push_subscriptions.sql", "018_idea_topics.sql", "019_full_stop.sql", "020_pre_review.sql", "021_members.sql",
                          "022_layout_check.sql", "023_audit_runs.sql", "024_history.sql",
-                         "025_member_workers.sql"]
+                         "025_member_workers.sql", "026_chat_files.sql"]
         assert second == []
         now = datetime.now(UTC)
         await store.ping()

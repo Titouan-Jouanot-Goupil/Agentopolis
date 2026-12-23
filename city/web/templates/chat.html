@@ -8,10 +8,13 @@
     {% include "partials/chat_messages.html" %}
   </div>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  <form method="post" action="{{ base_path }}/chat" class="stack chat-form" id="latest">
+  <form method="post" action="{{ base_path }}/chat" enctype="multipart/form-data" class="stack chat-form" id="latest">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="chat-message">{{ _("Your question") }}</label>
     <textarea id="chat-message" name="message" rows="4" maxlength="{{ max_len }}" required></textarea>
+    <label for="chat-files">{% trans %}Files (optional){% endtrans %}</label>
+    <input id="chat-files" type="file" name="files" multiple aria-describedby="chat-files-help">
+    <p class="muted small" id="chat-files-help">{% trans n=max_files, mb=max_mb %}At most {{ n }} files, {{ mb }} MB in all. The worker that answers reads them, and can send you files back. Files are kept 30 days.{% endtrans %}</p>
     <button type="submit">{{ _("Send") }}</button>
   </form>
   {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}

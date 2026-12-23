@@ -81,7 +81,7 @@ def require_login() -> str:
 
 def base_cmd(prompt: str, usage_file: Path) -> list[str]:
     # The job container is the sandbox: read-only, no capabilities, only the job's folders.
-    return [*COPILOT, *prompt_args(prompt), "--allow-all-tools", "--no-color", "--usage-output-file", str(usage_file),
+    return [*COPILOT, *base.files_args(), *prompt_args(prompt), "--allow-all-tools", "--no-color", "--usage-output-file", str(usage_file),
             *model_args()]
 
 

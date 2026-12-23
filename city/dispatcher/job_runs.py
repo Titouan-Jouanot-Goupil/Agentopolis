@@ -17,6 +17,7 @@ import httpx
 import psycopg
 from psycopg_pool import PoolTimeout
 
+from city import chat, chatfiles
 from city.chatguard import CANARY_ENV
 from city.dispatcher import deps
 from city.dispatcher.docker import DockerError, Mount, RunSpec
@@ -56,6 +57,7 @@ class Run:
     work_dir: Path
     node_modules: Path | None
     minutes: int
+    files: tuple[Path, Path] | None = None       # a question's: (what the worker gets, what it sends back)
 
     @property
     def id(self) -> int:
@@ -172,9 +174,10 @@ class JobRuns:
             if res.get("dependencies_merged"):
                 await self.records.event(job_id, worker["id"], "dependencies merged",
                                          {"branches": res["dependencies_merged"]})
-        work_dir = pdir / "work" / str(job_id)
+        work_dir, logs_dir = pdir / "work" / str(job_id), pdir / "logs" / str(job_id)
         run = Run(job=job, worker=worker, project=project, pdir=pdir, branch=branch, base=base,
-                  logs_dir=pdir / "logs" / str(job_id), work_dir=work_dir,
+                  logs_dir=logs_dir, work_dir=work_dir,
+                  files=await self.question_files(job, logs_dir) if job.get("kind") == "chat" else None,
                   node_modules=await self.job_deps(job_id, project, work_dir, worker),
                   minutes=int(worker["config"].get("limits", {}).get("job_minutes", 60)))
         answers = await self.records.job_answers_for(job.get("depends_on") or [])
@@ -186,6 +189,18 @@ class JobRuns:
         remove_file_safely(run.logs_dir, "STOP")
         return run
 
+    async def question_files(self, job: dict, logs_dir: Path) -> tuple[Path, Path]:
+        """The conversation's files, laid out for the worker, and the folder for the ones it sends."""
+        about = job.get("pre_review") or {}
+        rows = await self.records.chat_files_until(about["asker"], about["message"], chat.HISTORY + 1) \
+            if about.get("message") else []
+        files = []
+        for row in chatfiles.given(rows):
+            found = await self.records.chat_file(about["asker"], row["id"])
+            if found:
+                files.append((row["as"], bytes(found["data"])))
+        return chatfiles.lay_out(logs_dir, files)
+
     def job_spec(self, run: Run) -> RunSpec:
         """The job container: the workspace, the logs, and the shared install when there is one."""
         job, worker = run.job, run.worker
@@ -194,6 +209,10 @@ class JobRuns:
         if job.get("kind") == "chat" and (job.get("pre_review") or {}).get("canary"):
             env[CANARY_ENV] = job["pre_review"]["canary"]     # a leak of it in the answer = a prompt injection worked
         mounts, extra = [Mount(str(run.work_dir), "/work"), Mount(str(run.logs_dir), "/logs")], {}
+        if run.files is not None:
+            mounts += [Mount(str(run.files[0]), f"{chatfiles.MOUNT}/in", read_only=True),
+                       Mount(str(run.files[1]), f"{chatfiles.MOUNT}/out")]
+            env["CITY_FILES_DIR"] = chatfiles.MOUNT
         if run.node_modules is not None:
             # The shared install, read-only: the worker can build without downloading anything.
             more, extra = deps.mounts_for(run.node_modules, "/work")
