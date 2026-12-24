@@ -199,8 +199,10 @@ class Dispatcher(JobRuns, PlannerRuns, Upkeep, Watchers, WorkerCare, GitRuns):
             log.info("%d worker tasks (test, login) were interrupted", n)
         if await self.records.previews_interrupted():
             log.info("preview builds were interrupted")
-        if await self.records.reviews_interrupted():
-            log.info("an automatic review was interrupted")
+        for run in await self.records.reviews_interrupted():
+            log.info("automatic run %s (%s) was interrupted", run["id"], run["kind"])
+            if run["kind"] == "audit":           # a deploy in the middle of an audit must not cost its day
+                await self.audit_ended(run["id"])
         await self.records.stasks_interrupted(("restart",), "the dispatcher")
         if not self.settings.allow_paid_workers and await self.records.paid_lock():
             # Turning the setting off closes the first lock for good: PAID must be typed again.

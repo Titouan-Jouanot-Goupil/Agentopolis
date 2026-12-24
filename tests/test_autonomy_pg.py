@@ -48,7 +48,7 @@ def test_records_for_reviews_builds_and_pushes(pg_dsn):
             assert await records.reviews_since(datetime.now(UTC) - timedelta(hours=1)) == 0   # a limit is no run
             assert (await records.review_last(("done", "failed"))) is None
             r2 = await records.review_start([a])
-            assert await records.reviews_interrupted() == 1
+            assert [r["id"] for r in await records.reviews_interrupted()] == [r2]
             assert (await records.review_last(("done", "failed")))["id"] == r2
             assert await records.reviews_prune(keep=1) == 1
 
@@ -398,6 +398,36 @@ def test_a_push_task_is_refused_or_runs_with_the_projects_credential(pg_dsn, tmp
             assert (op, network, credential) == ("push", True, "deploy")
             assert spec["url"] == "git@gitlab.com:o/r.git" and spec["source"] == "main" and spec["title"] == "T"
             assert spec["expect_head"] is None                           # no build settings: no build first
+        finally:
+            await pool.close()
+
+    asyncio.run(body())
+
+
+def test_an_audit_cut_off_by_a_restart_is_tried_again_the_same_day(pg_dsn, tmp_path):
+    from city import audits
+
+    settings = Settings(projects_dir=str(tmp_path / "projects"), workers_dir=str(tmp_path / "workers"))
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        try:
+            now = datetime.now(UTC)
+            await records.state_set(audits.LAST_KEY, {"date": now.date().isoformat(), "tries": 1})
+            rid = await records.review_start([], "audit")
+            await Dispatcher(settings, records, AutoDocker(tmp_path / "aider")).recover()       # the city deployed itself
+            assert (await records.review_get(rid))["status"] == "failed"
+            state = await records.state_get(audits.LAST_KEY)
+            on = {"enabled": True}
+            again = datetime.fromisoformat(state["again_at"])
+            assert now + timedelta(minutes=29) < again < now + timedelta(minutes=32) and state["tries"] == 1
+            assert not audits.try_again(on, state, now)
+            if again.date() == now.date():                   # the last half hour of the day has no second try
+                assert audits.try_again(on, state, again)
+            await records.state_set(audits.LAST_KEY, {"date": now.date().isoformat(), "tries": 1})
+            await records.review_start([])
+            await Dispatcher(settings, records, AutoDocker(tmp_path / "aider")).recover()
+            assert "again_at" not in await records.state_get(audits.LAST_KEY)                   # only an audit plans one
         finally:
             await pool.close()
 

@@ -2,7 +2,9 @@
 """Ship a city change the safe way (run by the planner, in its container).
 
     python3 ops/ship.py city-app [city-security ...]   test, sync the project, deploy these images
-    python3 ops/ship.py --no-deploy                    test and sync only (tonight's self-deploy ships it)
+    python3 ops/ship.py --no-deploy                    test and sync only. The nightly self-deploy ships what
+                                                       /srv/city/app lacks: for tonight, put it back to the
+                                                       live commit after this (git reset --keep <live commit>)
 
 Steps, stopping at the first failure:
 1. /srv/city/app must be clean (everything committed).

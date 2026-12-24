@@ -127,10 +127,11 @@ class PlanningRecords(Base):
             (since,))
         return int(row["n"])
 
-    async def reviews_interrupted(self) -> int:
-        return await self._exec(
+    async def reviews_interrupted(self) -> list[dict]:
+        """Close the runs a restart cut off; returns them (id, kind)."""
+        return await self._all(
             "UPDATE planner_reviews SET status = 'failed', error = 'interrupted by a dispatcher restart',"
-            " finished_at = now() WHERE status = 'running'")
+            " finished_at = now() WHERE status = 'running' RETURNING id, kind")
 
     async def reviews_prune(self, keep: int = 500) -> int:
         return await self._exec(
