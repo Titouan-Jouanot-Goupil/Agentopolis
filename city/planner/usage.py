@@ -41,7 +41,7 @@ def aggregate_lines(lines: Iterable[str], today: date | None = None) -> dict[str
                 continue
             message_id = record.get("message", {}).get("id")
             if isinstance(message_id, str) and message_id:
-                request_id = record.get("requestId")
+                request_id = record.get("requestId") or record.get("request_id")     # a session, an automatic run
                 key = (str(request_id or ""), message_id)
                 if key in seen:
                     continue
@@ -56,19 +56,19 @@ def aggregate_lines(lines: Iterable[str], today: date | None = None) -> dict[str
     return dict(sorted(totals.items()))
 
 
-def aggregate_files(projects_dir: Path, today: date | None = None) -> dict[str, dict[str, int]]:
+def aggregate_files(folders: Iterable[Path], today: date | None = None) -> dict[str, dict[str, int]]:
     """Read transcript lines and retain only their numeric usage fields and dates."""
     def lines():
-        try:
-            files = projects_dir.rglob("*.jsonl")
-            for path in files:
-                try:
-                    with path.open(encoding="utf-8") as source:
-                        yield from source
-                except (OSError, UnicodeError):
-                    continue
-        except OSError:
-            return
+        for folder in folders:
+            try:
+                for path in folder.rglob("*.jsonl"):
+                    try:
+                        with path.open(encoding="utf-8") as source:
+                            yield from source
+                    except (OSError, UnicodeError):
+                        continue
+            except OSError:
+                continue
     return aggregate_lines(lines(), today)
 
 
@@ -89,5 +89,6 @@ def write_aggregate(path: Path, data: dict[str, dict[str, int]]) -> None:
             pass
 
 
-def update(projects_dir: Path, output: Path, today: date | None = None) -> None:
-    write_aggregate(output, aggregate_files(projects_dir, today))
+def update(folders: Iterable[Path], output: Path, today: date | None = None) -> None:
+    """folders: the sessions' transcripts, and the automatic runs' (~/reviews), which are kept apart."""
+    write_aggregate(output, aggregate_files(folders, today))

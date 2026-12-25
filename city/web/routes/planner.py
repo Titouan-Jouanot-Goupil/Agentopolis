@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from city.auth.sessions import COOKIE_NAME
 from city import audits
 from city.web.pages import admin, checked_form, go, render
+from city.web.i18n import tr
 
 router = APIRouter()
 log = logging.getLogger("city.web.planner")
@@ -100,7 +101,7 @@ async def save_audit(request: Request) -> Response:
         from urllib.parse import urlencode
         return go(request, "/planner?" + urlencode([("audit_error", e) for e in errors]) + "#audits")
     await request.app.state.records.state_set(audits.STATE_KEY, settings)
-    note = "Audits saved." if settings["enabled"] else "Audits are off."
+    note = tr("Audits saved.") if settings["enabled"] else tr("Audits are off.")
     return go(request, "/planner?audit_note=" + note.replace(" ", "+") + "#audits")
 
 
@@ -176,6 +177,8 @@ async def tty_ws(ws: WebSocket) -> None:
     from websockets.exceptions import ConnectionClosed
 
     session = await _session(ws) if same_origin(ws) else None
+    if session is not None and getattr(session, "role", "admin") != "admin":
+        session = None                           # a member never reaches the planner's terminal
     why = refusal(ws, session is not None)
     if why:
         log.warning("planner terminal refused: %s", why)

@@ -1,22 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Job {{ job.id }} · Agentopolis{% endblock %}
+{% block title %}{% trans id=job.id %}Job {{ id }}{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 {% from "partials/help.html" import help %}
-<p class="crumbs"><a href="{{ base_path }}/projects/{{ job.project_id }}">{{ job.project_name }}</a> / job {{ job.id }}</p>
+<p class="crumbs"><a href="{{ base_path }}/projects/{{ job.project_id }}">{{ job.project_name }}</a> / {% trans id=job.id %}job {{ id }}{% endtrans %}</p>
 <h1>{{ job.title }} {{ help("job") }}</h1>
-{% if request.query_params.get("error") %}<p class="error" role="alert">{{ request.query_params.get("error") }}</p>{% endif %}
+{% if request.query_params.get("error") %}<p class="error" role="alert">{{ _(request.query_params.get("error")) }}</p>{% endif %}
 
 {% if job.questions and job.status == "waiting_input" %}
 <section class="panel questions">
-  <h2>Questions for you {{ help("questions") }}</h2>
-  <p class="muted">Workers must not invent facts about you or your work: your answers become this job's report, and the jobs that depend on it get them in their prompt. Write "I don't know" where you have no answer.</p>
+  <h2>{% trans %}Questions for you{% endtrans %} {{ help("questions") }}</h2>
+  <p class="muted">{% trans %}Workers must not invent facts about you or your work: your answers become this job's report, and the jobs that depend on it get them in their prompt. Write "I don't know" where you have no answer.{% endtrans %}</p>
   <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/answer">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% for q in job.questions %}
     <label for="a{{ loop.index0 }}">{{ loop.index }}. {{ q }}</label>
     <textarea id="a{{ loop.index0 }}" name="answer_{{ loop.index0 }}" rows="3" maxlength="10000" required></textarea>
     {% endfor %}
-    <button type="submit">Send the answers</button>
+    <button type="submit">{% trans %}Send the answers{% endtrans %}</button>
   </form>
 </section>
 {% endif %}
@@ -29,62 +29,62 @@
 
 {% if job.kind != "idea" and diff %}
 <section class="panel">
-  <h2>Diff <span class="muted">({{ job.branch }}{% if diff.head %} at {{ diff.head[:10] }}{% endif %}, as the city collected it {{ diff.updated_at | ago }}{% if diff.truncated %}; cut at 400,000 characters{% endif %})</span></h2>
+  <h2>{% trans %}Diff{% endtrans %} <span class="muted">({{ job.branch }}{% if diff.head %} {% trans head=diff.head[:10] %}at {{ head }}{% endtrans %}{% endif %}, {% trans updated_at=diff.updated_at | ago %}as the city collected it {{ updated_at }}{% endtrans %}{% if diff.truncated %}; {% trans %}cut at 400,000 characters{% endtrans %}{% endif %})</span></h2>
   {% if diff_lines %}
-  <details{% if diff_lines | length < 400 %} open{% endif %}><summary>{{ diff_lines | length }} lines</summary>
+  <details{% if diff_lines | length < 400 %} open{% endif %}><summary>{% trans n=diff_lines | length %}{{ n }} lines{% endtrans %}</summary>
   <pre class="diff">{% for cls, line in diff_lines %}<span{% if cls %} class="{{ cls }}"{% endif %}>{{ line }}</span>{% endfor %}</pre>
   </details>
-  {% else %}<p class="muted">No change against the base commit.</p>{% endif %}
+  {% else %}<p class="muted">{% trans %}No change against the base commit.{% endtrans %}</p>{% endif %}
 </section>
 {% endif %}
 
 <div class="cols job-layout">
   <section class="panel job-goal">
-    <h2>Goal</h2>
+    <h2>{% trans %}Goal{% endtrans %}</h2>
     <div class="text">{{ job.goal }}</div>
-    {% if job.context %}<h3>Context</h3><div class="text">{{ job.context }}</div>{% endif %}
-    {% if job.done_criteria %}<h3>Done when</h3><div class="text">{{ job.done_criteria }}</div>{% endif %}
-    {% if job.planner_feedback %}<h3>Feedback</h3><div class="text">{{ job.planner_feedback }}</div>{% endif %}
+    {% if job.context %}<h3>{% trans %}Context{% endtrans %}</h3><div class="text">{{ job.context }}</div>{% endif %}
+    {% if job.done_criteria %}<h3>{% trans %}Done when{% endtrans %}</h3><div class="text">{{ job.done_criteria }}</div>{% endif %}
+    {% if job.planner_feedback %}<h3>{% trans %}Feedback{% endtrans %}</h3><div class="text">{{ job.planner_feedback }}</div>{% endif %}
   </section>
   <section class="panel job-actions">
-    <h2>Actions</h2>
+    <h2>{% trans %}Actions{% endtrans %}</h2>
     <div class="job-action-list">
     {% if job.status == "in_review" and job.kind == "idea" %}
-    <a class="button" href="{{ base_path }}/jobs/{{ job.id }}/turn-into-job">Turn into a job</a>
+    <a class="button" href="{{ base_path }}/jobs/{{ job.id }}/turn-into-job">{% trans %}Turn into a job{% endtrans %}</a>
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/dismiss">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="secondary">Dismiss</button>
+      <button type="submit" class="secondary">{% trans %}Dismiss{% endtrans %}</button>
     </form>
     {% elif job.status == "in_review" %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/accept">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit">Accept</button>
+      <button type="submit">{% trans %}Accept{% endtrans %}</button>
     </form>
-    <p class="muted small">It meets its done criteria. Jobs that depend on it can start. Merging the branch{% if job.branch %} <code>{{ job.branch }}</code>{% endif %} into the project is the planner's step, in <code>repo/</code>.</p>
+    <p class="muted small">{% trans %}It meets its done criteria. Jobs that depend on it can start. Merging the branch{% endtrans %}{% if job.branch %} <code>{{ job.branch }}</code>{% endif %} {% trans %}into the project is the planner's step, in <code>repo/</code>{% endtrans %}.</p>
     {% endif %}
     {% if job.kind != "idea" and job.status in ("in_review", "failed", "cancelled") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/retry">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="fb">Retry with feedback <span class="muted">(optional)</span></label>
+      <label for="fb">{% trans %}Retry with feedback{% endtrans %} <span class="muted">({% trans %}optional{% endtrans %})</span></label>
       <textarea id="fb" name="feedback" rows="3" maxlength="10000"></textarea>
-      <button type="submit">Retry</button>
+      <button type="submit">{% trans %}Retry{% endtrans %}</button>
     </form>
     {% endif %}
     {% if job.kind != "idea" and job.status in ("ready", "retry", "waiting_input", "claimed", "in_review", "failed") %}
     <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="secondary">{{ "Stop and cancel" if job.status == "claimed" else "Cancel" }}</button>
-      {% if job.status in ("in_review", "failed") %}<span class="muted small">Drops it: nothing waits for it any more{% if job.branch %}, and its branch is not merged{% endif %}. It stays listed as cancelled; Retry brings it back.</span>{% endif %}
+      <button type="submit" class="secondary">{{ _("Stop and cancel") if job.status == "claimed" else _("Cancel") }}</button>
+      {% if job.status in ("in_review", "failed") %}<span class="muted small">{% trans %}Drops it: nothing waits for it any more{% endtrans %}{% if job.branch %}, {% trans %}and its branch is not merged{% endtrans %}{% endif %}. {% trans %}It stays listed as cancelled; Retry brings it back.{% endtrans %}</span>{% endif %}
     </form>
     {% endif %}
     </div>
   </section>
 </div>
 <section class="panel job-events">
-  <h2>Events</h2>
+  <h2>{% trans %}Events{% endtrans %}</h2>
   <ul class="plain events">
     {% for e in events %}
-    <li><span class="muted">{{ e.at | dt }}</span> {{ e.kind }}{% if e.worker_name %} · {{ e.worker_name }}{% endif %}{% if e.payload %} <span class="muted">{{ e.payload | tojson }}</span>{% endif %}</li>
+    <li><span class="muted">{{ e.at | dt }}</span> {{ _(e.kind | replace("_", " ")) }}{% if e.worker_name %} · {{ e.worker_name }}{% endif %}{% if e.payload %} <span class="muted">{{ e.payload | tojson }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>

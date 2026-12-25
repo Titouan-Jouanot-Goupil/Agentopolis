@@ -19,6 +19,7 @@ from city.config import EDITABLE, SETTING_HELP, ConfigError, apply_overrides
 from city.projects import credentials
 from city.projects.credentials import CredentialError
 from city.web.pages import admin, checked_form, go, render
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -69,7 +70,7 @@ async def settings_action(request: Request, action: str) -> Response:
             await records.settings_override_delete(key)
             updated = apply_overrides(request.app.state.base_settings, await records.settings_overrides())
             request.app.state.settings = updated
-            return back(f"{key} reset to its settings.toml value.", "note", "#editable-settings")
+            return back(tr("{key} reset to its settings.toml value.", key=key), "note", "#editable-settings")
         raw = str(form.get("value", ""))
         base_settings = request.app.state.base_settings
         current = getattr(base_settings, key)
@@ -87,7 +88,7 @@ async def settings_action(request: Request, action: str) -> Response:
             return back(str(exc), anchor="#editable-settings")
         await records.settings_override_set(key, getattr(updated, key))
         request.app.state.settings = apply_overrides(base_settings, await records.settings_overrides())
-        return back(f"{key} saved and applied.", "note", "#editable-settings")
+        return back(tr("{key} saved and applied.", key=key), "note", "#editable-settings")
     if action in ("git-key", "git-token", "git-delete"):
         try:
             if action == "git-key":
@@ -99,26 +100,25 @@ async def settings_action(request: Request, action: str) -> Response:
                 c = credentials.save_token(root, str(form.get("name", "")), str(form.get("host", "")),
                                            str(form.get("username", "")), str(form.get("token", "")),
                                            settings.git_hosts, by=session.admin_name)
-                return back(f"Token {c['name']} saved for {c['host']}. It is not shown again.", "note", "#git")
+                return back(tr("Token {name} saved for {host}. It is not shown again.", name=c['name'], host=c['host']), "note", "#git")
             name = credentials.check_name(str(form.get("name", "")))
             used = (await records.credential_users()).get(name)
             if used:
-                return back(f"{name} is used by {', '.join(used)}: pick another credential there first.",
+                return back(tr("{name} is used by {used}: pick another credential there first.", name=name, used=', '.join(used)),
                             anchor="#git")
             credentials.delete(root, name)
-            return back(f"{name} deleted. Remove it on the git host too (its deploy keys or tokens).", "note", "#git")
+            return back(tr("{name} deleted. Remove it on the git host too (its deploy keys or tokens).", name=name), "note", "#git")
         except CredentialError as exc:
             return back(str(exc), anchor="#git")
 
     if action == "paid-unlock":
         if not settings.allow_paid_workers:
-            return back("allow_paid_workers is false in /srv/city/settings.toml: Paid workers stay locked.")
+            return back(tr("allow_paid_workers is false in /srv/city/settings.toml: Paid workers stay locked."))
         if str(form.get("confirm", "")).strip() != CONFIRM_WORD:
-            return back(f"Not unlocked: type {CONFIRM_WORD} in capitals to confirm.")
+            return back(tr("Not unlocked: type {CONFIRM_WORD} in capitals to confirm.", CONFIRM_WORD=CONFIRM_WORD))
         await records.paid_confirm(session.admin_name)
-        return back("Paid workers unlocked. Each one still needs i_accept_charges = true and a monthly cap"
-                    " in its own file.", "note")
+        return back(tr("Paid workers unlocked. Each one still needs i_accept_charges = true and a monthly cap in its own file."), "note")
     if action == "paid-lock":
         await records.paid_lock()
-        return back("Paid workers locked again.", "note")
+        return back(tr("Paid workers locked again."), "note")
     return Response("Not found", status_code=404)

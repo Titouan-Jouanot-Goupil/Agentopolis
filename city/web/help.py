@@ -15,6 +15,11 @@ HELP: dict[str, tuple[str, str]] = {
         "for memory, red on an error, grey when disabled or locked. Service cards open the service's log "
         "and its Restart button. Pause the city stops new jobs and preview builds; running jobs finish.",
     ),
+    "news": (
+        "What's new",
+        "Each version of the city and what it changed, newest first. Open an entry for the details. "
+        "The dot in the menu means a version came out since you last opened this page in this browser.",
+    ),
     "projects": (
         "Projects",
         "A project is one git repository the city works on, kept in /srv/city/projects/<name>. "
@@ -47,7 +52,9 @@ HELP: dict[str, tuple[str, str]] = {
         "A job is one task for one worker. ready: waiting for a worker. claimed: a container runs it. "
         "in review: a report is in. Then accepted, retry (sent back with feedback), split (replaced by "
         "smaller jobs), failed (no report) or cancelled. waiting input: it holds questions for you. "
-        "A job starts once the jobs it depends on are accepted. Jobs are never deleted.",
+        "A job starts once the jobs it depends on are accepted. Jobs are never deleted. "
+        "The search box matches a title or an exact job number; the project menu narrows the list; "
+        "both combine with the status tabs.",
     ),
     "job": (
         "A job",

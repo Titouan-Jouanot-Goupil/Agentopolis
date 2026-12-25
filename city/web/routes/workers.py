@@ -16,13 +16,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from city.adapters.common import strip_ansi
-from city.web.pages import admin, checked_form, go, render
+from city.web.pages import admin, checked_form, go, render, signed_in
 from city.workers.capabilities import recommendation
-from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, SLUG_RE,
+from city.workers.files import (ADAPTER_SPECS, CAPABILITIES, CODEX_SANDBOXES, COST_CLASSES, NETWORKS, RESETS, SLUG_RE,
                                 WORKER_REBUILD_KEY, file_status, image_repo_name, load_worker_text, read_worker_text,
                                 remove_worker_file, render_worker_file, save_worker_file, set_capabilities, set_enabled,
                                 worker_path)
 from city.workers.login_steps import looks_signed_out, steps_for
+from city.web.i18n import tr
 
 router = APIRouter()
 
@@ -39,7 +40,7 @@ RECOMMENDATION_LABELS = {
 PREFILL_FIELDS = frozenset({"slug", "name", "adapter", "capabilities", "max_running", "enabled", "cost_class",
                             "save_for", "rank", "cost_note", "i_accept_charges", "monthly_cap_eur",
                             "model_name", "model_endpoint",
-                            "model_edit_format", "network", "job_minutes", "codex_sandbox"})
+                            "model_edit_format", "network", "job_minutes", "codex_sandbox", "only_during", "reset"})
 
 RESERVED = {"new", "cards", "preview"}        # /workers/<these> are pages, not workers
 
@@ -48,7 +49,7 @@ DEFAULTS = {
     "max_running": 1,
     "enabled": False, "cost_class": "free", "cost_note": "", "i_accept_charges": False, "monthly_cap_eur": None,
     "model_name": "ollama_chat/qwen2.5-coder:3b", "model_endpoint": "http://ollama:11434", "model_edit_format": "whole",
-    "network": "", "job_minutes": 45, "codex_sandbox": "container",
+    "network": "", "job_minutes": 45, "codex_sandbox": "container", "only_during": "", "reset": "backoff",
 }
 
 
@@ -104,6 +105,9 @@ def new_worker_values(params) -> dict:
         v["cost_class"] = DEFAULTS["cost_class"]
     if v["network"] not in NETWORKS + ("",):
         v["network"] = DEFAULTS["network"]
+    v["only_during"] = "audit" if v["only_during"] == "audit" else ""
+    if v["reset"] not in RESETS:
+        v["reset"] = DEFAULTS["reset"]
     for key in ("rank", "max_running", "job_minutes"):
         try:
             v[key] = int(v[key])
@@ -141,6 +145,8 @@ def values_from_form(form) -> tuple[dict, list[str]]:
     for key in ("model_name", "model_endpoint", "model_edit_format"):
         v[key] = str(form.get(key, "")).strip()[:200]
     v["network"] = str(form.get("network", ""))
+    v["only_during"] = "audit" if form.get("only_during") == "audit" else ""
+    v["reset"] = str(form.get("reset", "backoff"))          # the file's own check refuses an unknown one
     v["codex_sandbox"] = str(form.get("codex_sandbox", "container"))
     for key, low, high, label in (("rank", 1, 100, "Rank"), ("max_running", 0, 8, "Jobs at once"),
                                   ("job_minutes", 1, 1440, "Time limit")):
@@ -150,7 +156,7 @@ def values_from_form(form) -> tuple[dict, list[str]]:
             if not low <= v[key] <= high:
                 raise ValueError
         except ValueError:
-            problems.append(f"{label}: a whole number from {low} to {high}")
+            problems.append(tr("{label}: a whole number from {low} to {high}", label=label, low=low, high=high))
             v[key] = DEFAULTS[key]
     cap = str(form.get("monthly_cap_eur", "")).strip().replace(",", ".")
     if v["cost_class"] == "paid" and cap:
@@ -159,27 +165,27 @@ def values_from_form(form) -> tuple[dict, list[str]]:
             if not 0 < v["monthly_cap_eur"] <= 10_000:
                 raise ValueError
         except ValueError:
-            problems.append("Monthly cap: a number of euros above 0")
+            problems.append(tr("Monthly cap: a number of euros above 0"))
             v["monthly_cap_eur"] = None
     if not SLUG_RE.match(v["slug"]):
-        problems.append("File name: 1 to 40 lowercase letters, digits or '-', starting with a letter or digit")
+        problems.append(tr("File name: 1 to 40 lowercase letters, digits or '-', starting with a letter or digit"))
     elif v["slug"] in RESERVED:
-        problems.append(f"File name: {v['slug']} is a page of the website, pick another")
+        problems.append(tr("File name: {slug} is a page of the website, pick another", slug=v['slug']))
     if not v["name"]:
-        problems.append("Name: required")
+        problems.append(tr("Name: required"))
     if v["adapter"] not in ADAPTER_SPECS:
-        problems.append("Adapter: pick one of the built adapters")
+        problems.append(tr("Adapter: pick one of the built adapters"))
     if v["cost_class"] not in COST_CLASSES:
-        problems.append("Cost class: required")
+        problems.append(tr("Cost class: required"))
     if v["network"] not in NETWORKS and v["network"] != "":       # "" = the adapter's default
-        problems.append("Network: pick one")
+        problems.append(tr("Network: pick one"))
     if v["adapter"] != "aider":
         for key in ("model_endpoint", "model_edit_format"):
             v[key] = ""
     if v["adapter"] != "codex":
         v["codex_sandbox"] = ""
     elif v["codex_sandbox"] not in CODEX_SANDBOXES:
-        problems.append("Codex sandbox: pick one")
+        problems.append(tr("Codex sandbox: pick one"))
     return v, problems
 
 
@@ -191,9 +197,9 @@ async def check_values(request: Request, form) -> dict:
     problems += [e for e in wf.errors if not e.startswith("file name")]
     if v["cost_class"] == "paid":
         if not v["i_accept_charges"]:
-            problems.append("Paid: tick that you accept charges (second lock)")
+            problems.append(tr("Paid: tick that you accept charges (second lock)"))
         if v["monthly_cap_eur"] is None:
-            problems.append("Paid: set a monthly cap in euros (third lock)")
+            problems.append(tr("Paid: set a monthly cap in euros (third lock)"))
     paid = await paid_state(request)
     status, reason = file_status(wf, paid["allowed"], bool(paid["confirmation"]))
     # "state", not "status": render() has its own status parameter (the HTTP code).
@@ -231,7 +237,11 @@ async def _rebuild_states(records, workers_rows: list[dict]) -> dict[str, dict]:
 
 @router.get("/workers", response_class=HTMLResponse)
 async def workers(request: Request) -> Response:
-    session = await admin(request)
+    session = await signed_in(request)
+    if getattr(session, "role", "admin") != "admin":            # members: names, states and wake-ups only
+        return render(request, "workers_member.html", session,
+                      workers=[w for w in await _records(request).workers_list()
+                               if w.get("adapter") != "drill" and w["status"] != "removed"])
     tab = request.query_params.get("tab")
     proposals = [p for p in load_proposals()
                  if not p["paid"] or request.app.state.settings.allow_paid_workers] if tab == "proposals" else []
@@ -323,7 +333,7 @@ async def worker_capabilities_save(request: Request, slug: str) -> Response:
 
     action = str(form.get("action", ""))
     if action == "apply":
-        return await capability_page(request, session, note="Recommendations applied. Save to write these changes.",
+        return await capability_page(request, session, note=tr("Recommendations applied. Save to write these changes."),
                                      apply_slug=slug)
     if action != "save":
         return Response("Unknown action.", status_code=400)
@@ -334,24 +344,24 @@ async def worker_capabilities_save(request: Request, slug: str) -> Response:
     selected = {slug: chosen}
     if invalid:
         return await capability_page(request, session, status=400,
-                                     error="Unknown capability: " + ", ".join(invalid), selected=selected)
+                                     error=tr("Unknown capability: ") + ", ".join(invalid), selected=selected)
     if not chosen:
         return await capability_page(request, session, status=400,
-                                     error="A worker must have at least one capability.", selected=selected)
+                                     error=tr("A worker must have at least one capability."), selected=selected)
 
     text = read_worker_text(_dir(request), slug)
     if text is None:
         return await capability_page(request, session, status=404,
-                                     error="The worker file is missing or cannot be read.", selected=selected)
+                                     error=tr("The worker file is missing or cannot be read."), selected=selected)
     try:
         updated = set_capabilities(text, chosen)
         worker_file = load_worker_text(slug, updated)
         if worker_file.errors:
             return await capability_page(request, session, status=400,
-                                         error="Not saved: " + "; ".join(worker_file.errors), selected=selected)
+                                         error=tr("Not saved: ") + "; ".join(worker_file.errors), selected=selected)
         save_worker_file(_dir(request), slug, updated)
     except (OSError, ValueError) as exc:
-        return await capability_page(request, session, status=500, error=f"Cannot save capabilities: {exc}",
+        return await capability_page(request, session, status=500, error=tr("Cannot save capabilities: {exc}", exc=exc),
                                      selected=selected)
     await _records(request).notify("workers")
     return go(request, "/workers/capabilities?note=Capabilities%20saved.")
@@ -391,9 +401,9 @@ async def worker_create(request: Request) -> Response:
     try:
         save_worker_file(_dir(request), v["slug"], checked["text"], create=True)
     except FileExistsError:
-        return again([f"A worker file named {v['slug']}.toml already exists: pick another file name."], 409)
+        return again([tr("A worker file named {slug}.toml already exists: pick another file name.", slug=v['slug'])], 409)
     except OSError as exc:
-        return again([f"Cannot write the file: {exc.strerror}. Check that {_dir(request)} is writable."], 500)
+        return again([tr("Cannot write the file: {strerror}. Check that {request} is writable.", strerror=exc.strerror, request=_dir(request))], 500)
     await _records(request).notify("workers")
     return go(request, f"/workers/{v['slug']}?note={quote('Saved. The dispatcher reads it within seconds.')}")
 
@@ -416,7 +426,7 @@ SIGNIN_EXPIRES_RE = re.compile(r"expires in (\d{1,3} minutes?)")
 # Antigravity: a Google sign-in link; the admin pastes the authorization code back.
 GOOGLE_URL_RE = re.compile(r"https://accounts\.google\.com/o/oauth2/auth\?[A-Za-z0-9._~/?=&%+-]*")
 # A pasted authorization code (4/0Ab...), or the whole antigravity.google callback URL.
-SIGNIN_PASTE_RE = re.compile(r"^[A-Za-z0-9._~/?=&%:+-]{8,2000}$")
+SIGNIN_PASTE_RE = re.compile(r"^[A-Za-z0-9._~/?=&%:+#-]{8,2000}$")   # Claude's codes contain "#"
 
 
 def signin_prompt(output: str | None) -> dict | None:
@@ -616,13 +626,12 @@ async def worker_edit_save(request: Request, slug: str) -> Response:
     current = read_worker_text(_dir(request), slug)
     problems = []
     if current is None:
-        problems.append("The file was removed meanwhile. Add the worker again.")
+        problems.append(tr("The file was removed meanwhile. Add the worker again."))
     elif sha(current) != str(form.get("sha", "")):
-        problems.append("The file changed since you opened it. Your text is below; reload the page to see the new"
-                        " file and redo your change.")
+        problems.append(tr("The file changed since you opened it. Your text is below; reload the page to see the new file and redo your change."))
     else:
         wf = load_worker_text(slug, text)
-        problems += [f"Not saved: {e}" for e in wf.errors]
+        problems += [tr("Not saved: {e}", e=e) for e in wf.errors]
     if problems:
         return render(request, "worker_edit.html", session, status=400, slug=slug, text=text, sha=sha(current),
                       problems=problems)
@@ -650,56 +659,56 @@ async def worker_action(request: Request, slug: str, action: str) -> Response:
     if action in ("enable", "disable"):
         text = read_worker_text(_dir(request), slug)
         if text is None:
-            return back("The worker file is gone.")
+            return back(tr("The worker file is gone."))
         try:
             save_worker_file(_dir(request), slug, set_enabled(text, action == "enable"))
         except (ValueError, OSError) as exc:
-            return back(f"Not changed: {exc}")
+            return back(tr("Not changed: {exc}", exc=exc))
         await records.notify("workers")
-        message = ("Enabled: it takes jobs as soon as the dispatcher reloads its file." if action == "enable" else
-                   "Disabled: it takes no new job. A job it is running now finishes first.")
+        message = (tr("Enabled: it takes jobs as soon as the dispatcher reloads its file.") if action == "enable" else
+                   tr("Disabled: it takes no new job. A job it is running now finishes first."))
         return back(message, "note")
 
     if action == "remove":
         row = await records.worker_by_slug(slug)
         if not remove_worker_file(_dir(request), slug):
-            return back("The worker file was already gone.", where="/workers")
+            return back(tr("The worker file was already gone."), where="/workers")
         await records.notify("workers")
         if row and (row["config"] or {}).get("login") and form.get("forget_login") == "yes":
             await records.wtask_create(row["id"], "logout", session.admin_name)
-        return back(f"Removed {slug}.toml. Its history stays in the database.", "note", "/workers")
+        return back(tr("Removed {slug}.toml. Its history stays in the database.", slug=slug), "note", "/workers")
 
     row = await records.worker_by_slug(slug)
     if row is None or row["status"] == "removed":
-        return back("The dispatcher has not read this file yet: try again in a few seconds.")
+        return back(tr("The dispatcher has not read this file yet: try again in a few seconds."))
     if action in ("test", "login", "logout"):
         if action != "logout" and row["status"] == "locked":
-            return back("This worker is locked: " + (row["last_error"] or "Paid"))
+            return back(tr("This worker is locked: ") + (row["last_error"] or tr("Paid")))
         if action != "test" and not (row["config"] or {}).get("login"):
-            return back("This worker needs no login.")
+            return back(tr("This worker needs no login."))
         await records.wtask_create(row["id"], action, session.admin_name)
         return go(request, here)
     if action == "signin-code":
         try:
             task_id = int(str(form.get("task", "")))
         except ValueError:
-            return back("Unknown task.")
+            return back(tr("Unknown task."))
         task = await records.wtask_get(task_id)
         if task is None or task["worker_id"] != row["id"] or task["kind"] != "login" or task["status"] != "running":
-            return back("That sign-in is no longer running: press Log in again.")
+            return back(tr("That sign-in is no longer running: press Log in again."))
         code = str(form.get("code", "")).strip()
         if not SIGNIN_PASTE_RE.match(code):
-            return back("Paste the authorization code (or the whole address of the page Google sent you to).")
+            return back(tr("Paste the authorization code (or the whole address of the page Google sent you to)."))
         await records.state_set(f"signin_code:{task_id}", {"code": code})
-        return back("Code sent: the sign-in finishes in a few seconds.", "note")
+        return back(tr("Code sent: the sign-in finishes in a few seconds."), "note")
     if action == "cancel":
         try:
             task_id = int(str(form.get("task", "")))
         except ValueError:
-            return back("Unknown task.")
+            return back(tr("Unknown task."))
         task = await records.wtask_get(task_id)
         if task is None or task["worker_id"] != row["id"]:
-            return back("Unknown task.")
+            return back(tr("Unknown task."))
         await records.wtask_cancel(task_id)
         return go(request, here)
     return Response("Not found", status_code=404)

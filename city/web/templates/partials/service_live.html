@@ -1,15 +1,15 @@
 <section id="service-live" hx-get="{{ base_path }}/services/{{ s.name }}/live" hx-trigger="every 3s" hx-swap="outerHTML">
   <dl class="facts">
-    <dt>State</dt><dd><span class="dot {{ s.color }}"></span> {{ s.word }}{% if s.down_for %} · for {{ s.down_for }}{% endif %}</dd>
+    <dt>{% trans %}State{% endtrans %}</dt><dd><span class="dot {{ s.color }}"></span> {{ s.word }}{% if s.down_for %} · {% trans down_for=s.down_for %}for {{ down_for }}{% endtrans %}{% endif %}</dd>
     {% if s.word in ("up", "starting", "unhealthy") %}
-    <dt>Traffic</dt><dd>{% if s.transmitting %}<strong>transmitting</strong> · {% endif %}received {{ s.rx }} · sent {{ s.tx }}</dd>
-    <dt>CPU</dt><dd>{{ s.cpu if s.cpu is not none else "…" }} % of the VM</dd>
-    {% if s.mem %}<dt>Memory</dt><dd>{{ s.mem | size }}{% if s.mem_limit %} of its {{ s.mem_limit | size }} cap{% endif %}</dd>{% endif %}
-    {% if s.started_at %}<dt>Started</dt><dd>{{ s.started_at | dt }} ({{ s.started_at | ago }})</dd>{% endif %}
-    {% if s.health_at %}<dt>Last health check</dt><dd>{{ s.health_at | ago }}</dd>{% endif %}
+    <dt>{% trans %}Traffic{% endtrans %}</dt><dd>{% if s.transmitting %}{% trans %}<strong>transmitting</strong>{% endtrans %} · {% endif %}{% trans rx=s.rx, tx=s.tx %}received {{ rx }} · sent {{ tx }}{% endtrans %}</dd>
+    <dt>CPU</dt><dd>{% trans cpu=s.cpu if s.cpu is not none else "…" %}{{ cpu }} % of the VM{% endtrans %}</dd>
+    {% if s.mem %}<dt>{% trans %}Memory{% endtrans %}</dt><dd>{{ s.mem | size }}{% if s.mem_limit %} {% trans mem_limit=s.mem_limit | size %}of its {{ mem_limit }} cap{% endtrans %}{% endif %}</dd>{% endif %}
+    {% if s.started_at %}<dt>{% trans %}Started{% endtrans %}</dt><dd>{{ s.started_at | dt }} ({{ s.started_at | ago }})</dd>{% endif %}
+    {% if s.health_at %}<dt>{% trans %}Last health check{% endtrans %}</dt><dd>{{ s.health_at | ago }}</dd>{% endif %}
     {% endif %}
-    <dt>Restarts</dt><dd>{{ s.restarts }} <span class="muted">(since its container was created)</span></dd>
+    <dt>{% trans %}Restarts{% endtrans %}</dt><dd>{{ s.restarts }} <span class="muted">({% trans %}since its container was created{% endtrans %})</span></dd>
   </dl>
-  <h2>Live log <span class="muted">(last lines, every 10 s)</span></h2>
-  {% if logs %}<pre class="log">{{ logs | join("\n") | plain }}</pre>{% else %}<p class="muted">No log lines yet.</p>{% endif %}
+  <h2>{% trans %}Live log{% endtrans %} <span class="muted">({% trans %}last lines, every 10 s{% endtrans %})</span></h2>
+  {% if logs %}<pre class="log">{{ logs | join("\n") | plain }}</pre>{% else %}<p class="muted">{% trans %}No log lines yet.{% endtrans %}</p>{% endif %}
 </section>

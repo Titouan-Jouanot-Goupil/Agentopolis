@@ -24,11 +24,11 @@ from city.security.compose import APP, run as run_cmd
 from city.tester.run import WORKDIR, TestRun
 
 # Routes anyone may open, and POST routes that check their token another way.
-PUBLIC = {"health.py:health", "health.py:city_health", "login.py:index", "login.py:login_get", "login.py:login_post", "login.py:logout",
+PUBLIC = {"language.py:choose_language", "health.py:health", "health.py:city_health", "login.py:index", "login.py:login_get", "login.py:login_post", "login.py:logout",
           "guest.py:guest", "guest.py:guest_readme", "guest.py:guest_help"}  # fixed fictional demo (#26)
 # preview_token_ok: a preview's files, by a link signed for a signed-in admin
 # (sandboxed pages load them without the session cookie).
-AUTH_CALLS = {"admin", "current_session", "_session", "preview_token_ok"}
+AUTH_CALLS = {"admin", "signed_in", "current_session", "_session", "preview_token_ok"}   # signed_in: the chat page only
 AUTH_DEPENDENCIES = {"planner_only"}
 CSRF_CALLS = {"checked_form", "session_token_valid"}
 NO_CSRF_NEEDED = {"login.py:login_post"}         # PreSessionCsrf checks it

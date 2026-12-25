@@ -111,6 +111,37 @@ def test_publish_refuses_bad_or_foreign_commits(tmp_path, monkeypatch):
         gittask.op_publish({**spec, "commit": side})
 
 
+def test_publish_pushes_a_release_branch_never_the_default_branch(tmp_path, monkeypatch):
+    """Self-publish opens a pull request: the deployed commit goes to agentopolis/release-<id>."""
+    import subprocess as sp
+
+    from city.projects import gittask
+
+    root = tmp_path / "projects"
+    repo = root / "city-self" / "repo"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    head = commit(repo, "a")
+    monkeypatch.setattr(gittask, "PROJECTS_ROOT", str(root))
+    monkeypatch.setattr(gittask, "TMP", tmp_path)
+    monkeypatch.setattr(gittask, "load_credential", lambda: None)
+    pushed = []
+    real_run = sp.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if "push" in cmd:
+            pushed.append(cmd)
+            return sp.CompletedProcess(cmd, 0, "", "")
+        return real_run(cmd, *args, **kwargs)
+    monkeypatch.setattr(gittask.subprocess, "run", fake_run)
+    out = gittask.op_publish({"project_dir": str(root / "city-self"), "url": "https://github.com/owner/repo.git",
+                              "allowed_hosts": ["github.com"], "default_branch": "main", "commit": head})
+    assert pushed and pushed[0][-1] == f"{head}:refs/heads/agentopolis/release-{head[:10]}"
+    assert not any(part.endswith(":refs/heads/main") for part in pushed[0])
+    assert out["branch"] == f"agentopolis/release-{head[:10]}"
+    assert out["create_link"].endswith(f"main...agentopolis/release-{head[:10]}?expand=1")
+
+
 def test_open_pull_request_still_refuses_the_default_branch(tmp_path, monkeypatch):
     from city.projects import gittask
 
@@ -131,3 +162,16 @@ def test_publish_setting_is_validated():
         Settings(city_publish_after_hours=0)
     with pytest.raises(ConfigError):
         Settings(city_self_project="../etc")
+
+
+def test_git_failure_is_not_reported_as_uncommitted(repos, monkeypatch):
+    project, app, _ = repos
+
+    async def failing(cmd, *, cwd=None, timeout=600, **_):
+        return 128, "fatal: detected dubious ownership in repository"
+
+    monkeypatch.setattr(selfdeploy, "run", failing)
+    r = ff(project, app)
+    assert not r.applied and "git cannot read" in r.notice and "uncommitted" not in r.notice
+    assert selfdeploy.GIT[:3] == ["git", "-c", "safe.directory=*"]
+

@@ -1,36 +1,36 @@
 {# One test or login task. Needs t (a worker_tasks row) and label; signin (link and code) for a running login. #}
 {% if t %}
-<div class="row tight">{% if t.status in ("pending", "running") %}<span class="dot sleeping"></span> <strong>{{ label }}: {{ "waiting for the dispatcher" if t.status == "pending" else "running" }}</strong>
-  <form method="post" action="{{ base_path }}/workers/{{ slug }}/cancel" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}"><button type="submit" class="link">Cancel</button></form>
-{% elif t.status == "done" %}<span class="dot working"></span> <strong>{{ label }}: {{ "passed" if t.kind == "test" else "done" }}</strong> <span class="muted">{{ t.finished_at | ago }}</span>
-{% else %}<span class="dot error"></span> <strong>{{ label }}: {{ t.status }}</strong> <span class="muted">{{ t.finished_at | ago }}</span>{% endif %}</div>
+<div class="row tight">{% if t.status in ("pending", "running") %}<span class="dot sleeping"></span> <strong>{{ label }}: {{ _("waiting for the dispatcher") if t.status == "pending" else _("running") }}</strong>
+  <form method="post" action="{{ base_path }}/workers/{{ slug }}/cancel" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}"><button type="submit" class="link">{% trans %}Cancel{% endtrans %}</button></form>
+{% elif t.status == "done" %}<span class="dot working"></span> <strong>{{ label }}: {{ _("passed") if t.kind == "test" else _("done") }}</strong> <span class="muted">{{ t.finished_at | ago }}</span>
+{% else %}<span class="dot error"></span> <strong>{{ label }}: {{ _(t.status) }}</strong> <span class="muted">{{ t.finished_at | ago }}</span>{% endif %}</div>
 {% if t.error %}<p class="error small">{{ t.error }}</p>{% endif %}
-{% if t.kind == "test" and t.result and t.result.answer is defined %}<p class="small">Asked “{{ t.result.get("question") or "What is 17 + 25?" }}”, the model {{ t.result.model or "" }} answered <code>{{ t.result.answer }}</code>{% if t.result.answer_seconds is defined %} in {{ t.result.answer_seconds }} s{% endif %}.</p>{% endif %}
-{% if t.kind == "logout" and t.status == "done" %}<p class="small">{{ "The saved login was deleted." if t.result and t.result.removed else "There was no saved login." }}</p>{% endif %}
+{% if t.kind == "test" and t.result and t.result.answer is defined %}<p class="small">{% trans result=t.result.get("question") or "What is 17 + 25?", model=t.result.model or "", answer=t.result.answer %}Asked “{{ result }}”, the model {{ model }} answered <code>{{ answer }}</code>{% endtrans %}{% if t.result.answer_seconds is defined %} {% trans answer_seconds=t.result.answer_seconds %}in {{ answer_seconds }} s{% endtrans %}{% endif %}.</p>{% endif %}
+{% if t.kind == "logout" and t.status == "done" %}<p class="small">{{ _("The saved login was deleted.") if t.result and t.result.removed else _("There was no saved login.") }}</p>{% endif %}
 {% if signin and t.kind == "login" and t.status == "running" %}
 {# Kept as is by htmx while the page polls, so a selection or an opened Output stays. #}
 <div id="signin-{{ t.id }}" hx-preserve="true">
 <div class="signin" data-signin-provider="{{ signin.kind }}">
 {% if signin.kind == "link" %}
-  <p><strong>1.</strong> In a browser where you are signed in to the account for the city, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the sign-in link</a> and approve.</p>
-  <p class="small muted">If the page only shows an install command, the sign-in cannot finish from here: see "Log in (Grok)" in README-LARGE.md for copying the login from your own computer.</p>
+  <p>{% trans %}<strong>1.</strong> In a browser where you are signed in to the account for the city, open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the sign-in link{% endtrans %}</a> {% trans %}and approve.{% endtrans %}</p>
+  <p class="small muted">{% trans %}If the page only shows an install command, the sign-in cannot finish from here: see "Log in (Grok)" in docs/WORKERS.md for copying the login from your own computer.{% endtrans %}</p>
 {% elif signin.kind in ("google", "claude") %}
-  {% if signin.kind == "claude" %}<p><strong>1.</strong> Open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the Claude sign-in page</a> and sign in with your own Claude account (your subscription; never an API key).</p>
-  {% else %}<p><strong>1.</strong> Open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">the Google sign-in page</a> and sign in with the free Google account made for the city.</p>{% endif %}
+  {% if signin.kind == "claude" %}<p>{% trans %}<strong>1.</strong> Open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the Claude sign-in page{% endtrans %}</a> {% trans %}and sign in with your own Claude account (your subscription; never an API key).{% endtrans %}</p>
+  {% else %}<p>{% trans %}<strong>1.</strong> Open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{% trans %}the Google sign-in page{% endtrans %}</a> {% trans %}and sign in with the free Google account made for the city.{% endtrans %}</p>{% endif %}
   <form method="post" action="{{ base_path }}/workers/{{ slug }}/signin-code">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="task" value="{{ t.id }}">
-    <label for="signin-code-{{ t.id }}"><strong>2.</strong> Paste the code the sign-in page shows (for Google, or the whole address it sends you to)</label>
+    <label for="signin-code-{{ t.id }}">{% trans %}<strong>2.</strong> Paste the code the sign-in page shows (for Google, or the whole address it sends you to){% endtrans %}</label>
     <input id="signin-code-{{ t.id }}" name="code" required maxlength="2000" autocomplete="off" spellcheck="false">
-    <button type="submit">Send the code</button>
+    <button type="submit">{% trans %}Send the code{% endtrans %}</button>
   </form>
-  <p class="small muted">The code works only for this sign-in, for a few minutes. This page says “Log in: done” by itself once you are through.</p>
+  <p class="small muted">{% trans %}The code works only for this sign-in, for a few minutes. This page says “Log in: done” by itself once you are through.{% endtrans %}</p>
 {% else %}
-  <p><strong>1.</strong> On any device, open <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> and sign in with {{ {"github": "the GitHub account for the city", "aws": "the free AWS Builder ID for the city"}.get(signin.kind, "the free ChatGPT account made for the city") }}.</p>
-  <p><strong>2.</strong> Enter this code: <code class="signin-code">{{ signin.code }}</code>{% if signin.expires %} <span class="muted">(expires in {{ signin.expires }})</span>{% endif %}</p>
-  <p class="small muted">{% if signin.kind not in ("github", "aws") %}Device code sign-in must be allowed in that account's security settings. {% endif %} This page says “Log in: done” by itself once you are through.</p>
+  <p>{% trans %}<strong>1.</strong> On any device, open{% endtrans %} <a href="{{ signin.url }}" target="_blank" rel="noopener noreferrer">{{ signin.url }}</a> {% trans kind={"github": _("the GitHub account for the city"), "aws": _("the free AWS Builder ID for the city")}.get(signin.kind, _("the free ChatGPT account made for the city")) %}and sign in with {{ kind }}{% endtrans %}.</p>
+  <p>{% trans %}<strong>2.</strong> Enter this code:{% endtrans %} <code class="signin-code">{{ signin.code }}</code>{% if signin.expires %} <span class="muted">({% trans expires=signin.expires %}expires in {{ expires }}{% endtrans %})</span>{% endif %}</p>
+  <p class="small muted">{% if signin.kind not in ("github", "aws") %}{% trans %}Device code sign-in must be allowed in that account's security settings.{% endtrans %} {% endif %} {% trans %}This page says “Log in: done” by itself once you are through.{% endtrans %}</p>
 {% endif %}
 </div>
-{% if t.output %}<details><summary class="small muted">Full output</summary><pre class="log short">{{ t.output | plain }}</pre></details>{% endif %}
+{% if t.output %}<details><summary class="small muted">{% trans %}Full output{% endtrans %}</summary><pre class="log short">{{ t.output | plain }}</pre></details>{% endif %}
 </div>
 {% elif t.output %}<pre class="log short">{{ t.output | plain }}</pre>{% endif %}
 {% endif %}

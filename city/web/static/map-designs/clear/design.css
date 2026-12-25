@@ -1,0 +1,28 @@
+/* Clear: high contrast; status is told by outline style and a text badge, never by colour alone. */
+.city-scene[data-design="clear"] { --map-ink: #000; --map-ground: #fff; --map-building: #fff; --map-building-edge: #000; --map-window: #fff; border: 3px solid #000; background: #fff; color: #000; }
+.city-scene[data-design="clear"] .project-building { border: 4px solid #000; background: #fff; box-shadow: none; }
+.city-scene[data-design="clear"] .project-windows i { background: #fff; border: 2px solid #000; }
+.city-scene[data-design="clear"] .project-queue { width: 2.6rem; height: 2.6rem; border: 3px solid #000; background: #fff; color: #000; font-size: 1.5rem; font-weight: 900; box-shadow: none; }
+.city-scene[data-design="clear"] .city-centre, .city-scene[data-design="clear"] .project-district { border-bottom: 3px solid #000; }
+.city-scene[data-design="clear"] .robot-head, .city-scene[data-design="clear"] .robot-body { fill: #fff; stroke: #000; stroke-width: 3; }
+.city-scene[data-design="clear"] .robot-arm, .city-scene[data-design="clear"] .robot-leg, .city-scene[data-design="clear"] .robot-arm-rest, .city-scene[data-design="clear"] .robot-antenna { stroke: #000; stroke-width: 3; }
+.city-scene[data-design="clear"] .robot-antenna-tip { fill: #000; }
+.city-scene[data-design="clear"] .worker-marker .robot-svg { filter: none; opacity: 1; }
+.city-scene[data-design="clear"] .worker-marker { padding: .3rem; border: 4px solid #000; border-radius: .4rem; background: #fff; }
+.city-scene[data-design="clear"] .worker-marker.worker-resting { border-style: dashed; }
+.city-scene[data-design="clear"] .worker-marker.worker-is-working { border-style: solid; border-width: 7px; }
+.city-scene[data-design="clear"] .worker-marker.worker-sleeping, .city-scene[data-design="clear"] .worker-marker.worker-error { border-style: dotted; }
+.city-scene[data-design="clear"] .worker-marker.transmitting { border-style: double; border-width: 8px; }
+.city-scene[data-design="clear"] .worker-marker strong { font-size: .85rem; }
+.city-scene[data-design="clear"] .worker-marker small { font-size: .75rem; }
+.city-scene[data-design="clear"] .worker-marker::after { content: attr(title); margin-top: .2rem; padding: 0 .25rem; border: 2px solid #000; background: #000; color: #fff; font-size: .72rem; font-weight: 800; box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-scene[data-design="clear"] .worker-marker.transmitting::after { content: "TRANSMITTING - " attr(title); }
+.city-scene[data-design="clear"] .worker-marker.worker-error::after { content: "ERROR! " attr(title); }
+.city-scene[data-design="clear"] .worker-marker.transmitting .worker-creature::after { border-color: #000; }
+.city-scene[data-design="clear"] .planner-tower { border: 5px dashed #000; background: #fff; color: #000; box-shadow: none; }
+.city-scene[data-design="clear"] .planner-tower::before { border-color: #000; background: none; }
+.city-scene[data-design="clear"] .planner-tower .tower-window { background: #fff; border: 2px solid #000; }
+.city-scene[data-design="clear"] .planner-tower.active-run { border-style: solid; border-width: 8px; box-shadow: none; }
+.city-scene[data-design="clear"] .planner-tower.active-run .tower-window { background: #000; filter: none; }
+.city-scene[data-design="clear"] .planner-tower.red { border-style: dotted; }
+.city-scene[data-design="clear"] .planner-tower::after { content: attr(aria-label); margin-top: auto; padding: .1rem .3rem; border: 2px solid #000; background: #000; color: #fff; font-size: .7rem; font-weight: 800; box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

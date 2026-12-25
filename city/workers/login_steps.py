@@ -1,7 +1,7 @@
 """How to sign each kind of worker in again: the procedures that worked, shown on the
 worker's page ("How to log in again") and tested to cover every adapter that needs a login.
 
-Keep them short, exact and in the order the admin follows them. README-LARGE.md's
+Keep them short, exact and in the order the admin follows them. docs/WORKERS.md's
 "Log in (...)" bullets describe the same flows in more detail.
 """
 
@@ -37,6 +37,7 @@ LOGIN_STEPS: dict[str, list[str]] = {
         "Open the claude.ai link it shows and sign in with your own Claude account (your subscription, never an API key).",
         "Copy the code Claude shows, paste it in the box, press Send the code; the long-lived token is saved in this"
         " worker's own volume and never shown.",
+        "On claude.ai, Settings, Usage: keep extra usage off, or work past the limit is billed.",
         "Wait for \"Log in: done\", then press Test. The worker only takes jobs on audit days (only_during = \"audit\").",
     ],
     "grok": [

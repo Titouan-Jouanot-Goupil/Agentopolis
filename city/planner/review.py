@@ -59,6 +59,9 @@ Do this, then stop:
 1. For each job in review: get_report, then check its done criteria against its branch in <project>/repo
    (git log --stat and git diff from its base commit). Read the city's build check (`build` in the report) when
    there is one; a build still running is not a failure: leave that job for the next run.
+   A free worker pre-reviews each work job: "pre_review" in its report holds its verdict. PASS with test counts
+   and a diff that matches the goal: accept from the report and `git diff --stat`, without reading the code.
+   FAIL: check the problems it lists, then retry with them or accept if it is wrong. No verdict: review as usual.
 2. Accept and merge (git merge --no-ff into the default branch of <project>/repo) each job that meets its criteria
    and builds. Retry with precise feedback each one that does not; paste the build error when its build failed.
    Split a job that came back more than twice. A build broken by something the job did not touch: accept the job if
@@ -123,6 +126,11 @@ For each area:
    its done criteria, and "Do NOT bump the version in pyproject.toml" in its context. Capability `research` for
    ordinary work, `hard` for risky or cross-cutting work, `cheap` only for a small fully specified change.
 {projects}
+Between two areas, and before you end: no review run can start while this one lasts, so review the jobs that reached
+review meanwhile (list_jobs(status="in_review")) as an automatic review does. get_report for each: its build and its
+pre-review verdict. Accept and merge (git merge --no-ff) what meets its done criteria, retry the rest with precise
+feedback, leave idea jobs and decisions to the admin, open one pull request per finished goal.
+
 Budget: the admin wants this run to stop when about {floor}% of the Pro allowance is left. You cannot read the
 allowance directly here: work through the areas in order and stop at the first usage-limit message. Never use an API
 key or extra usage.

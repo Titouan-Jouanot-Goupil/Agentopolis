@@ -50,10 +50,10 @@
       }
       transcript.value = finalText + interim;
     };
-    recognition.onerror = () => { recognition = null; start.textContent = "🎙 Dictate"; };
-    recognition.onend = () => { recognition = null; start.textContent = "🎙 Dictate"; };
+    recognition.onerror = () => { recognition = null; start.textContent = cityText("🎙 Dictate"); };
+    recognition.onend = () => { recognition = null; start.textContent = cityText("🎙 Dictate"); };
     recognition.start();
-    start.textContent = "Stop dictation";
+    start.textContent = cityText("Stop dictation");
   });
 
   send.addEventListener("click", () => {

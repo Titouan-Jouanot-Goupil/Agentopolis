@@ -62,6 +62,9 @@ services:
       - {type: volume, source: planner-run, target: /run/planner, read_only: true}
       # Built previews of jobs (written by the dispatcher), served behind the login.
       - {type: bind, source: /srv/city/previews, target: /srv/city/previews, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/wake, target: /srv/city/wake, read_only: true, bind: {create_host_path: true}}   # full stop: is the wake timer running?
+      # The last layout check's screenshots, for its run's page.
+      - {type: bind, source: /srv/city/tester/layout, target: /srv/city/tester/layout, read_only: true, bind: {create_host_path: false}}
       # Saved git credentials: the Settings page writes them (files 640, never shown again).
       - {type: bind, source: /srv/city/secrets/git, target: /srv/city/secrets/git, bind: {create_host_path: false}}
     depends_on: {db: {condition: service_healthy}}
@@ -130,7 +133,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
-    mem_limit: 4g
+    # 6 GB: a 7B coder model (Q4, ~4.7 GB) plus an 8k context; the model is unloaded after
+    # 10 idle minutes (OLLAMA_KEEP_ALIVE): loading it takes minutes, so back-to-back jobs keep it.
+    mem_limit: 6g
     cpus: 4
 
   # The planner: Claude Code in tmux, served to the Planner page by ttyd on a unix
@@ -179,7 +184,7 @@ services:
   # Nightly Trivy scans, rebuilds on fresh bases, tests on a throwaway stack
   # (images/security/canary.yaml), rollouts one service at a time with rollback,
   # and database backups. It drives the rootless daemon with the docker CLI on a
-  # clean clone of the repo's HEAD (/srv/city/app is read-only here), and asks
+  # clean clone of the repo's HEAD (it writes in /srv/city/app only for a self-deploy: a fast-forward), and asks
   # the host's reporter for status reports through /srv/city/status/requests.
   security:
     <<: *hardened
@@ -197,10 +202,12 @@ services:
       # Only /srv/city/projects/CLAUDE.md is read for the files archive.
       - {type: bind, source: /srv/city/projects, target: /srv/city/projects, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${XDG_RUNTIME_DIR:?run as the city user, with its rootless Docker}/docker.sock", target: /var/run/docker.sock}
-      - {type: bind, source: /srv/city/app, target: /srv/city/app, read_only: true, bind: {create_host_path: false}}
+      # Writable: the nightly self-deploy (and the tag-based self-update) fast-forward this checkout.
+      - {type: bind, source: /srv/city/app, target: /srv/city/app, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/security, target: /srv/city/security, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/backups, target: /srv/city/backups, bind: {create_host_path: false}}
       - {type: bind, source: /srv/city/status/requests, target: /srv/city/status/requests, bind: {create_host_path: false}}
+      - {type: bind, source: /srv/city/wake, target: /srv/city/wake, bind: {create_host_path: true}}   # full stop: the wake file (made writable by ops/status.py install-user-units)
       - trivy-cache:/cache/trivy
     depends_on:
       db: {condition: service_healthy}
@@ -308,6 +315,12 @@ services:
     profiles: [scanners]
     build: {context: images/scanners/zap}
     image: city-scanner-zap:latest
+
+  # The layout check's browser: no network, no session (city/tester/layout.py).
+  scanner-layout:
+    profiles: [scanners]
+    build: {context: images/scanners/layout}
+    image: city-scanner-layout:latest
 
   scanner-nuclei:
     profiles: [scanners]

@@ -14,7 +14,8 @@ Docker, so it still reports when Docker or the database is broken.
   ops/status.py show                local state and queue
   ops/status.py serve               answer the security service's requests (a user path unit runs it)
   ops/status.py vm-snapshot         copy the VM's package list for the security service's scan
-  ops/status.py install-user-units  install and start that path unit (as the city user, no root)
+  ops/status.py install-user-units  install and start that path unit and the full-stop wake timer
+                                    (ops/wake.py), as the city user, no root
 
 Reports queue as local commits when GitHub cannot be reached, and go out with
 the next push. --wait-push makes the command exit 3 if the report could not be
@@ -296,7 +297,7 @@ def render_status(kind: str, state: str, message: str, rollback: str | None, inf
         f"- **Last heartbeat:** {at}. Older than 7 hours means the city or the VM is down.",
         f"- **Now:** {message} ({kind})",
         f"- **Rollback plan:** {rollback or 'none needed'}",
-        "- **Open Critical and High CVEs:** not tracked yet (security service, phase 7)",
+        "- **Open Critical and High CVEs:** on the website's Security page (scanned every night)",
         f"- **City version:** `{info['version']}`\n",
         "## Services\n", service_table(info),
         "## Last reports\n",
@@ -555,7 +556,9 @@ def vm_snapshot() -> str:
     return f"VM snapshot taken ({info['kernel']}, reboot required: {info['reboot_required']})"
 
 
-USER_UNITS = ("city-status-requests.path", "city-status-requests.service")
+USER_UNITS = ("city-status-requests.path", "city-status-requests.service", "city-wake.timer", "city-wake.service")
+# Started (and enabled) by install-user-units; the services are started by them.
+STARTED_UNITS = ("city-status-requests.path", "city-wake.timer")
 
 
 def requests_dir() -> Path:
@@ -574,12 +577,15 @@ def cmd_install_user_units() -> int:
     target.mkdir(parents=True, exist_ok=True)
     for unit in USER_UNITS:
         (target / unit).write_text((APP / "ops" / "systemd" / "user" / unit).read_text())
-    for cmd in (["daemon-reload"], ["enable", "--now", USER_UNITS[0]]):
+    for cmd in (["daemon-reload"], ["enable", "--now", *STARTED_UNITS]):
         code, out = run(["systemctl", "--user", *cmd])
         if code != 0:
             raise StatusError(f"systemctl --user {' '.join(cmd)} failed: {out}")
     requests_dir()
-    print(f"installed {', '.join(USER_UNITS)} in {target} and started {USER_UNITS[0]}")
+    wake = ROOT / "wake"                 # full stop: written by the security service, read by ops/wake.py
+    wake.mkdir(parents=True, exist_ok=True)
+    wake.chmod(0o2775)
+    print(f"installed {', '.join(USER_UNITS)} in {target} and started {', '.join(STARTED_UNITS)}")
     return 0
 
 

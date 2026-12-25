@@ -2,7 +2,8 @@
 
 The cookie holds a random token. The database holds only an HMAC of it,
 keyed with the session_key secret, so a database dump cannot be replayed.
-A session ends after session_idle_hours without activity.
+A session ends after session_idle_hours without activity (a page that refreshes itself is
+not activity), and after MAX_AGE in any case.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ from datetime import datetime, timedelta
 from city.store import Session, Store
 
 COOKIE_NAME = "city_session"
+MAX_AGE = timedelta(days=30)
+TOUCH_EVERY = timedelta(minutes=1)      # one write a minute at most, whatever the number of requests
 
 
 class SessionManager:
@@ -34,19 +37,24 @@ class SessionManager:
         await self.store.session_create(self.token_hash(token), admin_id, secrets.token_urlsafe(32), now)
         return token
 
-    async def load(self, token: str | None, now: datetime) -> Session | None:
-        """The live session for this cookie value, refreshed; None if missing or idle too long."""
+    def _over(self, session: Session, now: datetime) -> bool:
+        return now - session.last_seen > self.idle or now - session.created_at > MAX_AGE
+
+    async def load(self, token: str | None, now: datetime, active: bool = True) -> Session | None:
+        """The live session for this cookie value; None if missing, idle too long or too old.
+        active: a person did this (not a page refreshing itself): the idle time starts again."""
         if not token or len(token) > 128:
             return None
         th = self.token_hash(token)
         session = await self.store.session_get(th)
         if session is None:
             return None
-        if now - session.last_seen > self.idle:
+        if self._over(session, now):
             await self.store.session_delete(th)
             return None
-        await self.store.session_touch(th, now)
-        session.last_seen = now
+        if active and now - session.last_seen >= TOUCH_EVERY:
+            await self.store.session_touch(th, now)
+            session.last_seen = now
         return session
 
     async def alive(self, token: str | None, now: datetime) -> bool:
@@ -54,7 +62,7 @@ class SessionManager:
         if not token or len(token) > 128:
             return False
         session = await self.store.session_get(self.token_hash(token))
-        return session is not None and now - session.last_seen <= self.idle
+        return session is not None and not self._over(session, now)
 
     async def destroy(self, token: str | None) -> None:
         if token and len(token) <= 128:

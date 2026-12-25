@@ -19,6 +19,13 @@ sleeps when its quota is reached.
 | Local model (Qwen2.5-Coder 3B) | Ollama on the VM | Low for personal, non-commercial use; check the model's license before any commercial use. |
 | Planner (Claude Code on the owner's Pro plan) | Unmodified Claude Code, signed in with the owner's own subscription, interactive and headless (`claude -p`) runs | Low for the owner's own projects. Anthropic's consumer terms forbid automated access "except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it"; Claude Code's legal page explicitly covers signing in to the unmodified binary with one's own subscription and says Pro limits "assume ordinary, individual usage of Claude Code and the Agent SDK". Keep it for the owner's own work, never for other people, and never put the Claude login into tools other than Claude Code. The planned Claude (Pro) worker (job 206) must stay within that: unmodified Claude Code, the owner's own projects, within the plan's limits. |
 
+## The owner's decision on members' questions (2026-12-23)
+
+The Claude (Pro) worker may answer members' questions on the Chat page. The assessment above advises to
+keep the plan for the owner's own work, because Claude Code's legal page assumes "ordinary, individual
+usage"; the owner knows it and accepts it. What limits it: it answers only while no other allowed worker is
+free, at most 3 questions wait per person, and the owner can refuse it for any member (Accounts page).
+
 ## Sources (read 2026-12-15)
 
 - Kiro, headless mode: https://kiro.dev/docs/cli/headless/ ("Headless mode can use a stored login or an API key set as the KIRO_API_KEY environment variable"; "API key authentication is only available for Kiro Pro, Pro+, Pro Max, and Power subscribers"; page updated December 14, 2026).

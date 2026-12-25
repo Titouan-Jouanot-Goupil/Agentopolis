@@ -45,7 +45,7 @@ def test_override_revalidates_settings():
 def test_dispatcher_reload_applies_database_overrides_to_startup_settings(tmp_path):
     import asyncio
 
-    from city.dispatcher.service import reload_settings
+    from city.dispatcher.watchers import reload_settings
 
     path = tmp_path / "settings.toml"
     path.write_text("max_running = 3\njob_memory_mb = 1000\nallow_paid_workers = true\n")

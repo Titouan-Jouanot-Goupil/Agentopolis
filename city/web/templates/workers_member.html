@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Workers") }} · Agentopolis{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>{{ _("Workers") }}</h1>
+  <p class="muted small">{{ _("Who answers questions and does the work. A sleeping worker has used its free allowance and wakes up at the time shown.") }}</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ _("Worker") }}</th><th>{{ _("State") }}</th><th>{{ _("Wakes up") }}</th><th>{{ _("Can do") }}</th></tr></thead>
+    <tbody>
+    {% for w in workers %}
+      <tr><td>{{ w.name }}</td><td><span class="badge {{ w.status }}">{{ _(w.status) }}</span></td>
+          <td>{% if w.status == "sleeping" and w.available_at %}{{ w.available_at|dt }}{% else %}–{% endif %}</td>
+          <td class="small">{{ (w.capabilities or []) | join(", ") }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">{{ _("No worker yet.") }}</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}

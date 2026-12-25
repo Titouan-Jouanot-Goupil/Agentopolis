@@ -24,42 +24,54 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from city.config import WEEKDAYS
-from city.tester import attack, drills, health, restore, review, scanners, website
+from city.tester import attack, drills, health, layout, restore, review, scanners, website
 from city.tester.incidents import IncidentWatch
 from city.tester.run import PAUSED_KEY, TestRun, city_busy, sync_findings, wait_healthy
+from city.web.i18n import tr
+from city.web.localtime import utc_time
 
 log = logging.getLogger("city.tester")
 HEARTBEAT = Path("/tmp/tester-heartbeat")
-KINDS = ("health", "website", "passive", "attack", "drills", "restore", "review")
+KINDS = ("health", "website", "passive", "attack", "drills", "restore", "review", "layout")
 SCHEDULE_KEY = "tester_schedule"
 BOOT_KEY = "tester_boot"
 WINDOW = timedelta(hours=3)          # a daily or weekly test missed by more (VM off) waits for the next one
 STATUS_REPORTS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status")) / "reports"
 TITLES = {"health": "Health checks", "website": "Website checks", "passive": "ZAP baseline of the live site",
           "attack": "Attack scan on a throwaway copy", "drills": "Crash drills", "restore": "Backup restore test",
-          "review": "Code review"}
+          "review": "Code review", "layout": "Layout of every page, in a browser"}
 
 
 def schedule_text(kind: str, settings) -> str:
-    day = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
-           "sat": "Saturday", "sun": "Sunday"}[settings.tester_weekly_day]
+    day = tr({"mon": "Mondays", "tue": "Tuesdays", "wed": "Wednesdays", "thu": "Thursdays", "fri": "Fridays",
+              "sat": "Saturdays", "sun": "Sundays"}[settings.tester_weekly_day])
     if not settings.tests_enabled:
-        return "off (tests_enabled = false)"
+        return tr("off (tests_enabled = false)")
+
+    def weekly(at: str) -> str:
+        return tr("{day} at {time}", day=day, time=utc_time(at))
+
     return {
-        "health": f"every {settings.tester_health_minutes} minutes",
-        "website": f"every {settings.tester_website_hours} hours",
-        "passive": f"daily at {settings.tester_passive_utc} UTC" if settings.public_url else "off (no public_url)",
-        "attack": f"{day}s at {settings.tester_attack_utc} UTC",
-        "drills": f"{day}s at {settings.tester_drills_utc} UTC" if settings.tester_drills
-        else "off (tester_drills = false)",
-        "restore": f"{day}s at {settings.tester_restore_utc} UTC",
-        "review": f"{day}s at {settings.tester_review_utc} UTC",
+        "health": tr("every {n} minutes", n=settings.tester_health_minutes),
+        "website": tr("every {n} hours", n=settings.tester_website_hours),
+        "passive": tr("daily at {time}", time=utc_time(settings.tester_passive_utc)) if settings.public_url
+        else tr("off (no public_url)"),
+        "attack": weekly(settings.tester_attack_utc),
+        "drills": weekly(settings.tester_drills_utc) if settings.tester_drills else tr("off (tester_drills = false)"),
+        "restore": weekly(settings.tester_restore_utc),
+        "review": weekly(settings.tester_review_utc),
+        "layout": tr("{when}, after the code review", when=weekly(settings.tester_review_utc)),
     }[kind]
 
 
 def window_start(now: datetime, at: str) -> datetime:
     hh, mm = (int(x) for x in at.split(":"))
     return now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+
+
+def scheduled_at(kind: str, settings) -> str:
+    """The daily or weekly time of a kind; the layout check follows the code review."""
+    return getattr(settings, f"tester_{'review' if kind == 'layout' else kind}_utc")
 
 
 def due(kind: str, now: datetime, settings, last_start: datetime | None, sched: dict) -> bool:
@@ -69,9 +81,7 @@ def due(kind: str, now: datetime, settings, last_start: datetime | None, sched: 
         return last_start is None or now - last_start >= timedelta(minutes=settings.tester_health_minutes)
     if kind == "website":
         return last_start is None or now - last_start >= timedelta(hours=settings.tester_website_hours)
-    at = {"passive": settings.tester_passive_utc, "attack": settings.tester_attack_utc,
-          "drills": settings.tester_drills_utc, "restore": settings.tester_restore_utc,
-          "review": settings.tester_review_utc}[kind]
+    at = scheduled_at(kind, settings)
     if kind != "passive" and now.weekday() != WEEKDAYS.index(settings.tester_weekly_day):
         return False
     if kind == "passive" and not settings.public_url:
@@ -103,7 +113,12 @@ class TesterService:
         watch = asyncio.create_task(IncidentWatch(self.settings, self.records).run())
         try:
             while True:
-                if not await self.step():
+                try:
+                    ran = await self.step()
+                except Exception:  # noqa: BLE001 - one failing step must not stop the health checks
+                    log.exception("tester step failed")
+                    ran = False
+                if not ran:
                     await asyncio.sleep(10)
         finally:
             beat.cancel()
@@ -150,8 +165,8 @@ class TesterService:
                 continue
             if kind in ("attack", "drills") and await city_busy(self.records):
                 continue                                   # a patch run: try again in a moment
-            if kind in ("passive", "attack", "drills", "restore", "review"):
-                sched[kind] = window_start(now, getattr(self.settings, f"tester_{kind}_utc")).date().isoformat()
+            if kind in ("passive", "attack", "drills", "restore", "review", "layout"):
+                sched[kind] = window_start(now, scheduled_at(kind, self.settings)).date().isoformat()
                 sched.pop("at", None)
                 await self.records.state_set(SCHEDULE_KEY, sched)
             await self.run_test(kind, "schedule", {})
@@ -185,6 +200,12 @@ class TesterService:
             self.current = None
         result = await run.finish(result)
         log.info("test run %s: %s", run.run_id, result)
+        try:                                     # failures become fix jobs (city/autofix.py)
+            from city import autofix
+            await autofix.consider(self.records, self.settings, kind, result, run.summary, "\n".join(run.lines),
+                                   run.findings)
+        except Exception:                        # noqa: BLE001
+            log.exception("autofix failed")
         return result
 
     async def flush_loop(self, run: TestRun) -> None:
@@ -227,6 +248,9 @@ class TesterService:
             await restore.restore(self, run)
         elif kind == "review":
             await review.review(self, run)
+        elif kind == "layout":
+            if await layout.check(self, run) == "failed":
+                return "failed"
         else:
             run.log(f"unknown test {kind}")
             return "failed"

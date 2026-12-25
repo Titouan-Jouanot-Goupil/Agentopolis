@@ -1,0 +1,28 @@
+{% set iso = m.iso %}
+{% macro lights(n) %}{% if n %}<span class="iso-lights">{% for _i in range(n) %}<b></b>{% endfor %}</span>{% endif %}{% endmacro %}
+{% macro box(n=0) %}<i class="iso-top"></i><i class="iso-south">{{ lights(n) }}</i><i class="iso-north">{{ lights(n) }}</i><i class="iso-east">{{ lights(n) }}</i><i class="iso-west">{{ lights(n) }}</i>{% endmacro %}
+{% set work_words = true %}
+<div class="iso-turn">
+  <button type="button" class="secondary" id="iso-left" data-map-turn="-1" aria-label="{{ _("Turn the city left") }}">↺</button>
+  <span class="small">{{ _("Drag the city, or use the arrow keys, to turn it.") }}</span>
+  <button type="button" class="secondary" id="iso-right" data-map-turn="1" aria-label="{{ _("Turn the city right") }}">↻</button>
+</div>
+<div class="iso-view iso-n{{ iso.n }}" data-map-drag data-gate="{{ iso.middle }}">
+  <template id="iso-truck-template"><div class="iso-block iso-truck" aria-hidden="true">{{ box() }}</div></template>
+  <div class="iso-ground">
+    <a class="iso-block iso-tower ix{{ iso.middle }} iy{{ iso.middle }} {{ m.planner.color if m.planner else "grey" }}{% if m.planner and m.planner.transmitting %} active-run{% endif %}" href="{{ base_path }}/planner" aria-label="{{ _("Planner") }}: {{ _(m.planner.word if m.planner else "unknown") }}">
+      {{ box() }}<i class="iso-beam"></i><span class="iso-tag">★</span>
+    </a>
+    {% for b in iso.buildings %}
+    <a class="iso-block iso-building ix{{ b.x }} iy{{ b.y }} ih{{ b.floors }}" data-project="{{ b.id }}" data-done="{{ b.done|join(",") }}" data-gate-dx="{{ b.gate_dx }}" data-gate-dy="{{ b.gate_dy }}" href="{{ base_path }}/projects/{{ b.id }}" aria-label="{{ b.name }}: {{ _("waiting jobs: {n}", n=b.waiting) }}{% if b.review %}, {{ _("in review: {n}", n=b.review) }}{% endif %}{% if b.done %}, {{ _("accepted today: {n}", n=b.done|length) }}{% endif %}">
+      {{ box(b.windows) }}{% if b.review %}<i class="iso-mast"></i><i class="iso-jib"></i>{% endif %}<span class="iso-tag"><b>{{ b.code }}</b><span class="iso-name"> {{ b.name }}</span>{% if b.waiting %} {{ b.waiting }}{% endif %}{% if b.review %} <span class="iso-n-review">⚙{{ b.review }}</span>{% endif %}{% if b.more %} <span class="iso-n-done">✦{{ b.done|length }}</span>{% endif %}</span>
+    </a>
+    {% endfor %}
+    {% for c in iso.cars %}
+    <a class="iso-block iso-car ix{{ c.x }} iy{{ c.y }} car-{{ c.status }}{% if c.side is not none %} is-working iside{{ c.side }}{% endif %}{% if c.transmitting %} is-moving{% endif %}" href="{{ base_path }}/workers/{{ c.slug }}" aria-label="{{ c.name }}: {{ _(c.word) }}">
+      {{ box() }}<span class="iso-tag">{{ c.code }} {{ c.sign }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% include "partials/map_layouts/legend.html" %}

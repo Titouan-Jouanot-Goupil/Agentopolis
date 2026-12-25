@@ -1,40 +1,40 @@
 {% extends "base.html" %}
-{% block title %}Usage · Agentopolis{% endblock %}
+{% block title %}{% trans %}Usage{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
 <div id="usage-page">
-<h1>Usage</h1>
-<p>Providers do not expose remaining quota. Totals include jobs with recorded token usage; unknown counts are shown separately.</p>
-<p><a href="https://claude.ai/settings/usage">Claude usage</a></p>
+<h1>{% trans %}Usage{% endtrans %}</h1>
+<p>{% trans %}Providers do not expose remaining quota. Totals include jobs with recorded token usage; unknown counts are shown separately.{% endtrans %}</p>
+<p><a href="https://claude.ai/settings/usage">{% trans %}Claude usage{% endtrans %}</a></p>
 <section class="panel">
-<h2>Worker tokens</h2>
-<table class="stack"><thead><tr><th>Worker</th><th>Quota window</th><th>Used</th><th>Left</th><th>Reset</th></tr></thead><tbody>
-{% for row in window_workers %}<tr><th scope="row">{{ row.name }}</th><td data-label="Quota window">{% if row.limit is not none %}{{ "{:,}".format(row.limit) }} tokens / {{ row.hours }}h{% if row.limit_observed %} <span class="muted">(observed max, {{ row.observed.at[:10] }})</span>{% endif %}{% else %}no maximum yet: evaluated at its first quota hit{% endif %}
-{% if row.observed %}<br><span class="muted">hit quota at ~{{ "{:,}".format(row.observed.tokens) }} tokens on {{ row.observed.at[:10] }}</span>{% endif %}
-{% if row.limit is none %}<br><span class="muted">Set [quota] tokens and window_hours in the worker file.</span>{% endif %}</td>
-<td data-label="Used">{{ "{:,}".format(row.used) }}<progress max="100" value="{{ row.percent }}" aria-label="{{ row.used }} tokens used"></progress></td>
-<td data-label="Left">{{ "{:,}".format(row.left) if row.left is not none else "—" }}</td><td data-label="Reset">{{ row.resets_at|dt if row.resets_at else "—" }}</td></tr>
-{% else %}<tr><td colspan="5">No workers configured.</td>{% endfor %}</tbody></table>
-<h3>Historical totals</h3>
-<table class="stack"><thead><tr><th>Worker</th><th>Today</th><th>This ISO week</th><th>Last 30 days</th></tr></thead><tbody>
-{% for name, row in workers|dictsort %}<tr><th scope="row">{{ name }}</th><td data-label="Today">{{ row.today }} ({{ row.today_unknown }} unknown)</td><td data-label="This ISO week">{{ row.week }} ({{ row.week_unknown }} unknown)</td><td data-label="Last 30 days">{{ row.total }} ({{ row.total_unknown }} unknown)</td></tr>{% else %}<tr><td colspan="4">No jobs in this period.</td></tr>{% endfor %}
+<h2>{% trans %}Worker tokens{% endtrans %}</h2>
+<table class="stack"><thead><tr><th>{% trans %}Worker{% endtrans %}</th><th>{% trans %}Quota window{% endtrans %}</th><th>{% trans %}Used{% endtrans %}</th><th>{% trans %}Left{% endtrans %}</th><th>{% trans %}Reset{% endtrans %}</th></tr></thead><tbody>
+{% for row in window_workers %}<tr><th scope="row">{{ row.name }}</th><td data-label="{% trans %}Quota window{% endtrans %}">{% if row.limit is not none %}{% trans limit="{:,}".format(row.limit), hours=row.hours %}{{ limit }} tokens / {{ hours }}h{% endtrans %}{% if row.limit_observed %} <span class="muted">({% trans at=row.observed.at[:10] %}observed max, {{ at }}{% endtrans %})</span>{% endif %}{% else %}{% trans %}no maximum yet: evaluated at its first quota hit{% endtrans %}{% endif %}
+{% if row.observed %}<br><span class="muted">{% trans tokens="{:,}".format(row.observed.tokens), at=row.observed.at[:10] %}hit quota at ~{{ tokens }} tokens on {{ at }}{% endtrans %}</span>{% endif %}
+{% if row.limit is none %}<br><span class="muted">{% trans %}Set [quota] tokens and window_hours in the worker file.{% endtrans %}</span>{% endif %}</td>
+<td data-label="{% trans %}Used{% endtrans %}">{{ "{:,}".format(row.used) }}<progress max="100" value="{{ row.percent }}" aria-label="{% trans used=row.used %}{{ used }} tokens used{% endtrans %}"></progress></td>
+<td data-label="{% trans %}Left{% endtrans %}">{{ "{:,}".format(row.left) if row.left is not none else "—" }}</td><td data-label="{% trans %}Reset{% endtrans %}">{{ row.resets_at|dt if row.resets_at else "—" }}</td></tr>
+{% else %}<tr><td colspan="5">{% trans %}No workers configured.{% endtrans %}</td>{% endfor %}</tbody></table>
+<h3>{% trans %}Historical totals{% endtrans %}</h3>
+<table class="stack"><thead><tr><th>{% trans %}Worker{% endtrans %}</th><th>{% trans %}Today{% endtrans %}</th><th>{% trans %}This ISO week{% endtrans %}</th><th>{% trans %}Last 30 days{% endtrans %}</th></tr></thead><tbody>
+{% for name, row in workers|dictsort %}<tr><th scope="row">{{ name }}</th><td data-label="{% trans %}Today{% endtrans %}">{{ row.today }} ({% trans today_unknown=row.today_unknown %}{{ today_unknown }} unknown{% endtrans %})</td><td data-label="{% trans %}This ISO week{% endtrans %}">{{ row.week }} ({% trans week_unknown=row.week_unknown %}{{ week_unknown }} unknown{% endtrans %})</td><td data-label="{% trans %}Last 30 days{% endtrans %}">{{ row.total }} ({% trans total_unknown=row.total_unknown %}{{ total_unknown }} unknown{% endtrans %})</td></tr>{% else %}<tr><td colspan="4">{% trans %}No jobs in this period.{% endtrans %}</td></tr>{% endfor %}
 </tbody></table>
 </section>
 <section class="panel">
-<h2>Worker tokens per day</h2>
-<table class="stack"><thead><tr><th>UTC day</th><th>Worker</th><th>Tokens</th><th>Unknown jobs</th></tr></thead><tbody>
-{% for day in days|reverse %}{% for name, row in daily.get(day, {})|dictsort %}<tr><td class="lead">{{ day }}</td><td data-label="Worker">{{ name }}</td><td data-label="Tokens">{{ row.tokens }}</td><td data-label="Unknown jobs">{{ row.unknown }}</td></tr>{% endfor %}{% endfor %}
+<h2>{% trans %}Worker tokens per day{% endtrans %}</h2>
+<table class="stack"><thead><tr><th>{% trans %}UTC day{% endtrans %}</th><th>{% trans %}Worker{% endtrans %}</th><th>{% trans %}Tokens{% endtrans %}</th><th>{% trans %}Unknown jobs{% endtrans %}</th></tr></thead><tbody>
+{% for day in days|reverse %}{% for name, row in daily.get(day, {})|dictsort %}<tr><td class="lead">{{ day }}</td><td data-label="{% trans %}Worker{% endtrans %}">{{ name }}</td><td data-label="{% trans %}Tokens{% endtrans %}">{{ row.tokens }}</td><td data-label="{% trans %}Unknown jobs{% endtrans %}">{{ row.unknown }}</td></tr>{% endfor %}{% endfor %}
 </tbody></table>
-<h2>Planner automatic runs</h2>
-<table class="stack"><thead><tr><th>UTC day</th><th>Runs</th><th>Total minutes</th></tr></thead><tbody>
-{% for day in days|reverse %}{% set row = planner.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="Runs">{{ row.runs if row else 0 }}</td><td data-label="Total minutes">{{ "%.1f"|format(row.minutes|float) if row else "0.0" }}</td></tr>{% endfor %}
+<h2>{% trans %}Planner automatic runs{% endtrans %}</h2>
+<table class="stack"><thead><tr><th>{% trans %}UTC day{% endtrans %}</th><th>{% trans %}Runs{% endtrans %}</th><th>{% trans %}Total minutes{% endtrans %}</th></tr></thead><tbody>
+{% for day in days|reverse %}{% set row = planner.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="{% trans %}Runs{% endtrans %}">{{ row.runs if row else 0 }}</td><td data-label="{% trans %}Total minutes{% endtrans %}">{{ "%.1f"|format(row.minutes|float) if row else "0.0" }}</td></tr>{% endfor %}
 </tbody></table>
 </section>
 <section class="panel">
-<h2>Planner token estimate</h2>
-<p>Estimate from Claude Code session files. Token counts are estimated from local session records.</p>
-{% if planner_estimate is none %}<p>no estimate yet</p>{% else %}
-<table class="stack"><thead><tr><th>UTC day</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th></tr></thead><tbody>
-{% for day in days|reverse %}{% set row = planner_estimate.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="Input">{{ row.input if row else 0 }}</td><td data-label="Output">{{ row.output if row else 0 }}</td><td data-label="Cache read">{{ row.cache_read if row else 0 }}</td><td data-label="Cache write">{{ row.cache_write if row else 0 }}</td></tr>{% endfor %}
+<h2>{% trans %}Planner token estimate{% endtrans %}</h2>
+<p>{% trans %}Estimate from Claude Code session files: your sessions and the automatic runs (the last 50).{% endtrans %}</p>
+{% if planner_estimate is none %}<p>{% trans %}no estimate yet{% endtrans %}</p>{% else %}
+<table class="stack"><thead><tr><th>{% trans %}UTC day{% endtrans %}</th><th>{% trans %}Input{% endtrans %}</th><th>{% trans %}Output{% endtrans %}</th><th>{% trans %}Cache read{% endtrans %}</th><th>{% trans %}Cache write{% endtrans %}</th></tr></thead><tbody>
+{% for day in days|reverse %}{% set row = planner_estimate.get(day) %}<tr><td class="lead">{{ day }}</td><td data-label="{% trans %}Input{% endtrans %}">{{ row.input if row else 0 }}</td><td data-label="{% trans %}Output{% endtrans %}">{{ row.output if row else 0 }}</td><td data-label="{% trans %}Cache read{% endtrans %}">{{ row.cache_read if row else 0 }}</td><td data-label="{% trans %}Cache write{% endtrans %}">{{ row.cache_write if row else 0 }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}
 </section>
 </div>

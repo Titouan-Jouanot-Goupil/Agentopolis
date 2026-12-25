@@ -1,0 +1,40 @@
+{% set o = m.orbit %}
+<svg class="orbit-svg" viewBox="0 0 {{ o.size }} {{ o.size }}" role="group" aria-label="{{ _("The planner, the projects and the workers") }}">
+  <circle class="orbit-station" cx="{{ o.centre }}" cy="{{ o.centre }}" r="200"/>
+  {% for p in o.planets %}<circle class="orbit-path" cx="{{ o.centre }}" cy="{{ o.centre }}" r="{{ p.r }}"/>{% endfor %}
+  {% for s in o.ships if s.trail %}<path class="orbit-trail{% if s.transmitting %} is-moving{% endif %}" d="M{{ s.dock_x }} {{ s.dock_y }}L{{ s.x }} {{ s.y }}"/>{% endfor %}
+  <a href="{{ base_path }}/planner" class="orbit-star {{ m.planner.color if m.planner else "grey" }}{% if m.planner and m.planner.transmitting %} active-run{% endif %}" aria-label="{{ _("Planner") }}: {{ _(m.planner.word if m.planner else "unknown") }}">
+    <title>{{ _("Planner") }}: {{ _(m.planner.word if m.planner else "unknown") }}</title>
+    <path class="orbit-rays" d="M220 176v-9M220 264v9M176 220h-9M264 220h9M188.900 188.900l-6.400-6.400M251.100 251.100l6.400 6.400M188.900 251.100l-6.400 6.400M251.100 188.900l6.400-6.400"/>
+    <circle cx="{{ o.centre }}" cy="{{ o.centre }}" r="34"/>
+    <text x="{{ o.centre }}" y="{{ o.centre + 9 }}">★</text>
+  </a>
+  {% for p in o.planets %}
+  <a href="{{ base_path }}/projects/{{ p.id }}" class="orbit-planet" aria-label="{{ p.name }}: {{ _("waiting jobs: {n}", n=p.waiting) }}">
+    <title>{{ p.name }}: {{ _("waiting jobs: {n}", n=p.waiting) }}</title>
+    <g transform="translate({{ p.x }} {{ p.y }})">
+      <circle class="orbit-body" r="13"/>
+      <text y="5.500">{{ p.code }}</text>
+      {% if p.moons %}<g class="orbit-moons">{% for x, y in p.moons %}<circle cx="{{ x }}" cy="{{ y }}" r="3"/>{% endfor %}</g>
+      {% elif p.waiting %}<g class="orbit-count" transform="translate(15 -14)"><circle r="11"/><text y="4.500">{{ p.waiting }}</text></g>{% endif %}
+    </g>
+  </a>
+  {% endfor %}
+  {% for s in o.ships %}
+  {% set label = s.name ~ ": " ~ _(s.word) %}
+  {% if s.trail %}<circle class="orbit-dock" cx="{{ s.dock_x }}" cy="{{ s.dock_y }}" r="14"/>{% endif %}
+  <a href="{{ base_path }}/workers/{{ s.slug }}" class="orbit-ship ship-{{ s.status }}{% if s.working %} is-working{% endif %}" aria-label="{{ label }}">
+    <title>{{ label }}</title>
+    <g transform="translate({{ s.x }} {{ s.y }})">
+      <circle class="orbit-body" r="11"/>
+      {% if s.sleep %}{% if s.sleep.check %}<circle class="orbit-ring is-check" r="15" pathLength="100"/>{% else %}<circle class="orbit-ring-track" r="15"/><circle class="orbit-ring" r="15" pathLength="100" stroke-dasharray="{{ s.sleep.share }} 100" transform="rotate(-90)"/>{% endif %}{% endif %}
+      <text y="4.500">{{ s.code }}</text>
+      <text class="orbit-sign" x="17" y="-9">{{ s.sign }}</text>
+    </g>
+  </a>
+  {% endfor %}
+</svg>
+<div>
+  <p class="orbit-key">{{ _("A ring around a sleeping worker fills until its quota resets. A dashed ring is only the next check: the provider gives no reset time.") }}</p>
+  {% include "partials/map_layouts/legend.html" %}
+</div>

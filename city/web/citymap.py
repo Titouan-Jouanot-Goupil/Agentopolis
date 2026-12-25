@@ -10,6 +10,8 @@ import time
 from datetime import UTC, datetime
 
 from city.dispatcher.live import service_state, worker_color
+from city.web.i18n import tr
+from city.web.localtime import fmt_near
 
 STALE_SECONDS = 6.0          # three missed 2-second samples: the dispatcher is not reporting
 MOVED_SECONDS = 10.0         # "transmitting": data moved in the last 10 seconds
@@ -68,7 +70,7 @@ def service_view(name: str, s: dict, now: float, stale: bool, patching: bool = F
     elif state == "missing":
         word = "missing: its container is gone"
     elif state == "exited":
-        word = "killed: out of memory" if s.get("oom") else f"stopped (exit code {s.get('exit_code')})"
+        word = "killed: out of memory" if s.get("oom") else tr("stopped (exit code {code})", code=s.get("exit_code"))
     else:
         word = str(state or "unknown")
     if stale and name != "dispatcher":
@@ -91,29 +93,24 @@ def service_view(name: str, s: dict, now: float, stale: bool, patching: bool = F
     return v
 
 
-def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, waiting: str | None) -> dict:
-    """`jobs`: the snapshot's job containers ({job id: entry}); `titles`: {job id: (title, log tail)}."""
-    mine = {jid: j for jid, j in jobs.items() if j.get("worker") == w["slug"]}
-    color = worker_color(w["status"], w.get("running") or 0)
+def worker_word(w: dict, nowdt: datetime, until: datetime | None) -> str:
+    """The worker's state in words, for its card and its label."""
     status = w["status"]
-    working = bool(mine)
     if status in ("working", "idle") and w.get("running"):
-        word = "working"
-    elif status == "idle":
-        word = "idle: waiting for a job"
-        if waiting:
-            color, word = "amber", f"waiting: {waiting}"
-    elif status == "sleeping":
-        until = w.get("available_at")
-        word = f"sleeping until {until.astimezone(UTC):%H:%M} UTC (quota)" if until else "sleeping (quota)"
-    elif status == "locked":
-        word = "Paid: locked"
-    else:
-        word = status
-    rx = sum(j.get("rx_bps") or 0 for j in mine.values())
-    tx = sum(j.get("tx_bps") or 0 for j in mine.values())
-    moved = max((float(j["moved_at"]) for j in mine.values() if j.get("moved_at")), default=None)
-    output = max((float(j["output_at"]) for j in mine.values() if j.get("output_at")), default=None)
+        return "working"
+    if status == "idle":
+        return "idle: waiting for a job"
+    if status == "sleeping":
+        if not until:
+            return "sleeping (quota)"
+        if w.get("wake_check"):                 # a back-off: no known reset, only when it asks again
+            return tr("sleeping; next check {time} (quota)", time=fmt_near(until, nowdt))
+        return tr("sleeping until {time} (quota)", time=fmt_near(until, nowdt))
+    return "Paid: locked" if status == "locked" else status
+
+
+def worker_jobs(w: dict, mine: dict, titles: dict) -> list[dict]:
+    """Its running jobs, each with the last line of its log."""
     current = []
     for jid in sorted(mine, key=int):
         title, tail = titles.get(int(jid), ("", ""))
@@ -122,21 +119,51 @@ def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, 
     if not current and w.get("running_job"):
         title, _ = titles.get(w["running_job"], ("", ""))
         current.append({"id": w["running_job"], "title": title,
-                        "step": "no container right now: preparing its workspace or collecting its branch"})
+                        "step": tr("no container right now: preparing its workspace or collecting its branch")})
+    return current
+
+
+def worker_sleep(w: dict, nowdt: datetime, until: datetime | None) -> dict | None:
+    """When it wakes up, and the share of its sleep already behind it."""
+    if w["status"] != "sleeping" or not until:
+        return None
     since = w.get("status_since")
+    slept, whole = ((nowdt - since).total_seconds(), (until - since).total_seconds()) if since else (0, 0)
+    return {"at": until, "check": bool(w.get("wake_check")),
+            "share": round(min(max(slept / whole, 0), 1) * 100) if whole > 0 else 0}
+
+
+def worker_numbers(mine: dict, now: float) -> dict:
+    """Traffic, quiet time, processor and memory of its job containers together."""
+    def total(key: str):
+        return sum(j.get(key) or 0 for j in mine.values())
+
+    def last(key: str) -> float | None:
+        return max((float(j[key]) for j in mine.values() if j.get(key)), default=None)
+
+    moved, output = last("moved_at"), last("output_at")
+    return {"transmitting": bool(moved and now - moved <= MOVED_SECONDS),
+            "rx": rate(total("rx_bps")), "tx": rate(total("tx_bps")),
+            "quiet": duration(now - output) if output else "", "quiet_s": now - output if output else 0,
+            "cpu": round(total("cpu_pct"), 1) if mine else None, "mem": total("mem") if mine else None}
+
+
+def worker_view(w: dict, jobs: dict, titles: dict, now: float, nowdt: datetime, waiting: str | None) -> dict:
+    """`jobs`: the snapshot's job containers ({job id: entry}); `titles`: {job id: (title, log tail)}."""
+    mine = {jid: j for jid, j in jobs.items() if j.get("worker") == w["slug"]}
+    status, running, since = w["status"], w.get("running") or 0, w.get("status_since")
+    until = parse_time(w.get("available_at")) if isinstance(w.get("available_at"), str) else w.get("available_at")
+    color, word = worker_color(status, running), worker_word(w, nowdt, until)
+    if waiting and status == "idle" and not running:
+        color, word = "amber", tr("waiting: {why}", why=waiting)
+    in_state = (nowdt - since).total_seconds() if since else 0
     return {
         "slug": w["slug"], "name": w["name"], "cost_class": w["cost_class"], "status": status, "color": color,
-        "working": working,
-        "word": word, "jobs": current, "transmitting": bool(moved and now - moved <= MOVED_SECONDS),
-        "rx": rate(rx), "tx": rate(tx),
-        "quiet": duration(now - output) if output and mine else "",
-        "quiet_s": now - output if output and mine else 0,
-        "cpu": round(sum(j.get("cpu_pct") or 0 for j in mine.values()), 1) if mine else None,
-        "mem": sum(j.get("mem") or 0 for j in mine.values()) if mine else None,
-        "in_state": duration((nowdt - since).total_seconds()) if since else "",
-        "error_s": (nowdt - since).total_seconds() if since and status == "error" else 0,
+        "word": word, "working": bool(mine), "jobs": worker_jobs(w, mine, titles),
+        "sleep": worker_sleep(w, nowdt, until), **worker_numbers(mine, now),
+        "in_state": duration(in_state) if since else "", "error_s": in_state if status == "error" else 0,
         "note": w.get("last_error") or "", "capabilities": w.get("capabilities") or [],
-        "running": w.get("running") or 0, "max_running": w.get("max_running"),
+        "running": running, "max_running": w.get("max_running"),
     }
 
 
@@ -174,18 +201,18 @@ def city_view(live: dict | None, workers: list[dict], titles: dict, *, nowdt: da
         s = services.get(name) or {"state": "missing", "health": "none"}
         v = service_view(name, s, now, stale, patching)
         if name == "dispatcher" and stale:
-            v.update(color="red", word="not reporting: its last live sample is "
-                     + (duration(live["age_s"]) + " old" if live.get("age_s") is not None else "missing"))
+            v.update(color="red", word=tr("not reporting: its last live sample is {time} old", time=duration(live["age_s"]))
+                     if live.get("age_s") is not None else tr("not reporting: its last live sample is missing"))
         svc.append(v)
     disp = live.get("dispatcher") or {}
     waiting = None
     if city:
-        waiting = f"the city is paused by {city.get('by')}"
+        waiting = tr("the city is paused by {by}", by=city.get("by"))
     elif claims:
-        waiting = {"patching": "the city is patching its images",
-                   "testing": "the tester holds the queue"}.get(claims.get("reason"), "job claims are paused")
+        waiting = {"patching": tr("the city is patching its images"),
+                   "testing": tr("the tester holds the queue")}.get(claims.get("reason"), tr("job claims are paused"))
     elif disp.get("waiting_memory") and ready_jobs:
-        waiting = "free memory for a job"
+        waiting = tr("free memory for a job")
     jobs = {} if stale else (live.get("jobs") or {})
     wv = [worker_view(w, jobs, titles, now, nowdt, waiting) for w in workers if w["status"] != "removed"]
     planner = next((s for s in svc if s["name"] == "planner"), None)
@@ -208,12 +235,12 @@ def problems(view: dict, minutes: int = 1) -> list[str]:
     for s in view["services"]:
         if s["name"] == "dispatcher" and view["stale"]:
             if silent_for(view) > limit:
-                out.append(f"The dispatcher is not reporting ({s['word'].split(': ', 1)[-1]}).")
+                out.append(tr("The dispatcher is not reporting ({split}).", split=s['word'].split(': ', 1)[-1]))
         elif s["color"] == "red" and s["down_s"] > limit:
-            out.append(f"Service {s['name']} is {s['word']} for {s['down_for']}.")
+            out.append(tr("Service {name} is {word} for {down_for}.", name=s['name'], word=s['word'], down_for=s['down_for']))
     for w in view["workers"]:
         if w["status"] == "error" and w["error_s"] > limit:
-            out.append(f"Worker {w['name']} is in error for {w['in_state']}: {w['note'][:160]}")
+            out.append(tr("Worker {name} is in error for {in_state}: {note}", name=w['name'], in_state=w['in_state'], note=w['note'][:160]))
     return out
 
 

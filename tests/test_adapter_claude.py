@@ -75,3 +75,20 @@ def test_claude_signin_box_and_worker_file():
     assert any("never paid" in e for e in bad.errors)
     bad = load_worker_text("x", src.read_text().replace('only_during  = "audit"', 'only_during = "night"'), "x.toml")
     assert any("only_during" in e for e in bad.errors)
+
+
+def test_claude_codes_with_a_hash_are_accepted():
+    from city.web.routes.workers import SIGNIN_PASTE_RE
+
+    assert SIGNIN_PASTE_RE.match("jkPYXszGKOqxuPIo2rsO#Rdvda3xBN7cIOhIghYm")
+    assert not SIGNIN_PASTE_RE.match("bad code <script>")
+
+
+def test_token_found_when_the_screen_wraps_it():
+    from city.adapters.claude import find_token
+
+    token = "sk-ant-oat01-" + "a" * 60
+    wrapped = "Your token:\n│ " + token[:30] + " │\n│ " + token[30:] + " │\nStore it safely."
+    assert find_token(wrapped) == token
+    assert find_token("no token here") == ""
+

@@ -185,7 +185,7 @@ def test_check_disk_before_build_clears_state_on_success(monkeypatch):
 # ---------------------------------------------------------------------------
 
 OLD = int(time.time()) - 8 * 86400   # 8 days ago (older than PREVIOUS_MAX_AGE_DAYS=7)
-NEW = int(time.time()) - 1 * 86400   # 1 day ago (within the 7-day window)
+NEW = int(time.time()) - 1 * 86400   # 1 day ago
 
 
 def _make_img(iid, tags, created=OLD):
@@ -241,13 +241,15 @@ def test_prune_old_worker_previous_removes_old_entries():
     assert "city-worker-aider:previous" in docker._removed
 
 
-def test_prune_old_worker_previous_keeps_recent_entries():
+def test_prune_worker_previous_right_after_a_run():
+    """Since 2026-12-17 a worker's :previous goes as soon as a newer :latest exists (7 worker
+    images of 1-2 GB doubled the disk use after each full rebuild)."""
     worker_prev = _make_img("sha256:old1", ["city-worker-aider:previous"], created=NEW)
     worker_latest = _make_img("sha256:new1", ["city-worker-aider:latest"], created=NEW)
     docker = _FakeDockerWithImages([worker_prev, worker_latest])
     pr = _make_patch_run(docker)
     asyncio.run(pr._prune_old_worker_previous())
-    assert "city-worker-aider:previous" not in docker._removed
+    assert "city-worker-aider:previous" in docker._removed
 
 
 def test_prune_old_worker_previous_keeps_service_images():

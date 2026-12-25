@@ -29,24 +29,8 @@ import sys
 import time
 
 from city.adapters import common, handoff
+from city.adapters.cli_base import paid_vars
 from city.adapters.common import AdapterError, progress
-
-# Environment variables that would make a CLI bill an API instead of using a
-# free login or the Pro subscription. The adapter refuses to start when one is set.
-PAID_KEYS = {
-    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
-               "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"),
-    "codex": ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"),
-    "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI"),
-    # A personal access token or a custom model provider (bring your own key) could bill.
-    "copilot": ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL",
-                "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BEARER_TOKEN"),
-    # An API key is Kiro's paid headless path; AWS credentials could bill an AWS account.
-    # An xAI/Cursor API key bills; AWS credentials run the CLI's bedrock mode on an AWS account.
-    "grok": ("XAI_API_KEY", "GROK_API_KEY", "CURSOR_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
-             "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"),
-    "kiro": ("KIRO_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"),
-}
 
 
 def adapters() -> dict:
@@ -57,10 +41,7 @@ def adapters() -> dict:
 
 
 def paid_key_set(name: str) -> str | None:
-    for key in PAID_KEYS.get(name, ()):
-        if os.environ.get(key):
-            return key
-    return None
+    return next((k for k in paid_vars(name, os.environ) if os.environ[k]), None)
 
 
 def run_budget() -> float:

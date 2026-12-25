@@ -77,9 +77,11 @@ async def admin_create(store, args, password_input=ask_password) -> int:
     pw, generated = choose_password(args, password_input)
     if passwords.problems(pw):  # defence in depth: the rule holds whatever the input path
         raise CliError("password refused: " + "; ".join(passwords.problems(pw)))
-    if not await store.admin_create(name, passwords.hash_password(pw), datetime.now(UTC)):
+    role = "member" if getattr(args, "member", False) else "admin"
+    if not await store.admin_create(name, passwords.hash_password(pw), datetime.now(UTC), role):
         raise CliError(f"admin {name!r} already exists")
-    print(f"Admin {name!r} created.")
+    print(f"{'Member' if role == 'member' else 'Admin'} {name!r} created."
+          + (" Members only see their chat page: they can never change the city." if role == "member" else ""))
     if generated:
         print_generated(pw)
     return 0
@@ -104,7 +106,7 @@ async def admin_list(store, args) -> int:
     if not admins:
         print("No admins yet. Create one with: city admin create <name>")
     for a in admins:
-        print(f"{a.name}\tcreated {a.created_at:%Y-%m-%d %H:%M} UTC")
+        print(f"{a.name}\t{getattr(a, 'role', 'admin')}\tcreated {a.created_at:%Y-%m-%d %H:%M} UTC")
     return 0
 
 
@@ -204,6 +206,7 @@ def run_web(settings: Settings) -> int:
     store = PgStore(pool)
     records = Records(pool)
     app = None
+    tasks: list = []                     # background tasks (kept referenced)
 
     async def startup():
         await pool.open(wait=True, timeout=60)
@@ -214,6 +217,12 @@ def run_web(settings: Settings) -> int:
         from city.config import apply_overrides
         app.app.state.inner.state.settings = apply_overrides(
             app.app.state.inner.state.base_settings, await records.settings_overrides())
+        from city.web import pagecheck
+        app.app.state.inner.state.live_cache_seconds = 1.5
+        tasks.append(asyncio.create_task(pagecheck.snapshot_loop(app, app.app.state.inner)))
+        from city import notify_push
+        tasks.append(asyncio.create_task(notify_push.outbox_loop(records)))
+        tasks.append(asyncio.create_task(pagecheck.loop(app, app.app.state.inner)))   # every page, every 15 min
 
     app = create_app(settings, store, session_key, records=records, on_startup=startup, on_shutdown=pool.close)
     # 0.0.0.0 inside the container only: compose publishes it on 127.0.0.1 alone.
@@ -313,8 +322,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     admin = sub.add_parser("admin", help="manage admins")
     asub = admin.add_subparsers(dest="admin_command", required=True)
-    c = asub.add_parser("create", help="create an admin")
+    c = asub.add_parser("create", help="create an admin (or, with --member, a member who can only chat)")
     c.add_argument("name")
+    c.add_argument("--member", action="store_true", help="a member: the chat page only, never any change to the city")
     c.add_argument("--generate", action="store_true", help="print a random 32-character password once")
     asub.add_parser("list", help="list admins")
     r = asub.add_parser("reset-password", help="set a new password and close the admin's sessions")

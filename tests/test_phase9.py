@@ -209,7 +209,8 @@ def test_workers_show_their_job_traffic_and_quiet_time():
     v = citymap.city_view(live, [worker(status="working", running=1, running_job=12),
                                  worker(slug="codex", name="Codex", status="sleeping",
                                         available_at=datetime(2026, 12, 7, 18, 30, tzinfo=UTC)),
-                                 worker(slug="gone", status="removed")], titles)
+                                 worker(slug="gone", status="removed")], titles,
+                           nowdt=datetime(2026, 12, 7, 12, 0, tzinfo=UTC))
     local, codex = v["workers"]
     assert (local["color"], local["word"], local["transmitting"]) == ("green", "working", True)
     assert local["jobs"] == [{"id": 12, "title": "Write the price table", "step": "editing index.html"}]

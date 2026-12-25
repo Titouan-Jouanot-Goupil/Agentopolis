@@ -1,10 +1,10 @@
 {# The dot and the word for a worker's state. Needs w. #}
 {% set st = w.status %}<span class="dot {{ st }}"></span>
-{% if st == "working" %}<strong>Working</strong>{% if w.running_job %} on <a href="{{ base_path }}/jobs/{{ w.running_job }}">job {{ w.running_job }}</a>{% endif %}
-{% elif st == "idle" %}<strong>Idle</strong> <span class="muted">waiting for a job</span>
-{% elif st == "sleeping" %}<strong>Sleeping</strong> <span class="muted">until {{ w.available_at | dt }}</span>
-{% elif st == "disabled" %}<strong>Disabled</strong>{% if w.running %} <span class="muted">finishing job {{ w.running_job }}</span>{% endif %}
-{% elif st == "locked" %}<strong>Locked</strong>
-{% elif st == "error" %}<strong>Error</strong>
-{% elif st == "removed" %}<strong>Removed</strong> <span class="muted">file deleted, history kept</span>
+{% if st == "working" %}{% trans %}<strong>Working</strong>{% endtrans %}{% if w.running_job %} {% trans %}on{% endtrans %} <a href="{{ base_path }}/jobs/{{ w.running_job }}">{% trans running_job=w.running_job %}job {{ running_job }}{% endtrans %}</a>{% endif %}
+{% elif st == "idle" %}{% trans %}<strong>Idle</strong>{% endtrans %} <span class="muted">{% trans %}waiting for a job{% endtrans %}</span>
+{% elif st == "sleeping" %}{% trans %}<strong>Sleeping</strong>{% endtrans %} <span class="muted">{% trans available_at=w.available_at | dt %}until {{ available_at }}{% endtrans %}</span>
+{% elif st == "disabled" %}{% trans %}<strong>Disabled</strong>{% endtrans %}{% if w.running %} <span class="muted">{% trans running_job=w.running_job %}finishing job {{ running_job }}{% endtrans %}</span>{% endif %}
+{% elif st == "locked" %}{% trans %}<strong>Locked</strong>{% endtrans %}
+{% elif st == "error" %}{% trans %}<strong>Error</strong>{% endtrans %}
+{% elif st == "removed" %}{% trans %}<strong>Removed</strong>{% endtrans %} <span class="muted">{% trans %}file deleted, history kept{% endtrans %}</span>
 {% else %}<strong>{{ st }}</strong>{% endif %}

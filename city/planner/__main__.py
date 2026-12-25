@@ -201,12 +201,12 @@ def start() -> None:
     print(f"planner: ttyd on {SOCKET}; Claude Code starts when the Planner page opens", flush=True)
     # Keep ttyd's exit status visible to Docker while refreshing the numbers-only file.
     from city.planner.usage import update as update_usage
-    home_projects = home / ".claude" / "projects"
+    transcripts = [home / ".claude" / "projects", home / "reviews"]      # the sessions, the automatic runs
     cmd = ttyd_command()
 
     def refresh_usage() -> None:
         try:
-            update_usage(home_projects, USAGE_FILE)
+            update_usage(transcripts, USAGE_FILE)
         except OSError as exc:
             print(f"planner: could not update token estimate: {exc}", flush=True)
 

@@ -80,6 +80,11 @@ class Docker:
     async def kill(self, cid: str) -> None:
         await self._req("POST", f"/containers/{cid}/kill", ok=(204, 404, 409))
 
+    async def stop(self, cid: str, stop_timeout: int = 20) -> None:
+        """Stop a container (SIGTERM, then SIGKILL after stop_timeout); a stopped one stays stopped."""
+        await self._req("POST", f"/containers/{cid}/stop", params={"t": str(stop_timeout)},
+                        ok=(204, 304, 404), timeout=stop_timeout + 90)
+
     async def restart(self, cid: str, stop_timeout: int = 10) -> None:
         await self._req("POST", f"/containers/{cid}/restart", params={"t": str(stop_timeout)},
                         timeout=stop_timeout + 90)
@@ -162,11 +167,6 @@ class Docker:
         """Untag (or delete) an image; an image a container uses is only untagged."""
         r = await self._req("DELETE", f"/images/{ref}", params={"noprune": "false"}, ok=(200, 404, 409))
         return r.status_code == 200
-
-    async def registry_digest(self, ref: str) -> str:
-        """The digest the registry serves for ref now, without pulling it."""
-        r = await self._req("GET", f"/distribution/{ref}/json", timeout=60)
-        return r.json()["Descriptor"]["digest"]
 
     async def pull(self, ref: str, timeout: float = 1800) -> None:
         name, _, tag = ref.rpartition(":") if ":" in ref.rsplit("/", 1)[-1] else (ref, "", "latest")
@@ -280,6 +280,7 @@ class RunSpec:
     # read-only node_modules (they must exist in it, as empty folders).
     tmpfs_extra: dict[str, int] = field(default_factory=dict)
     tmpfs_exec: bool = False          # /tmp allows exec (Claude Code runs helpers it unpacks there)
+    entrypoint: list[str] | None = None  # replaces the image's ENTRYPOINT (worker images run city.adapters)
 
     def to_api(self) -> dict[str, Any]:
         mem = self.memory_mb * 1024 * 1024
@@ -289,6 +290,7 @@ class RunSpec:
             "Env": [f"{k}={v}" for k, v in sorted(self.env.items())],
             "Labels": {"city.managed": "1", **self.labels},
             "AttachStdin": False, "Tty": False, "OpenStdin": False,
+            **({"Entrypoint": self.entrypoint} if self.entrypoint is not None else {}),
             "HostConfig": {
                 "Binds": [m.bind() for m in self.mounts],
                 "NetworkMode": self.network,

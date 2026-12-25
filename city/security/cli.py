@@ -42,17 +42,22 @@ async def _open():
 async def follow_task(records, kind: str, options: dict) -> int:
     """Queue a task for the service and print its progress until it ends."""
     tid = await records.stask_create(kind, "cli", options)
+    if tid is None and kind == "patch":        # another one, perhaps for other images: ours comes after it
+        print("a patch is already waiting or running: yours starts after it", flush=True)
+        while tid is None:
+            await asyncio.sleep(5)
+            tid = await records.stask_create(kind, "cli", options)
     if tid is None:
         print(f"a {kind} is already waiting or running: following it")
         tid = next(t["id"] for t in await records.stasks_open() if t["kind"] == kind)
-    last_run = (await records.patch_runs(1) or [{"id": 0}])[0]["id"]
     printed = 0
     run_id = None
     while True:
         task = next((t for t in await records.stasks_recent(50) if t["id"] == tid), None)
         if kind in ("patch", "rollback"):
             runs = await records.patch_runs(3)
-            run = next((r for r in runs if r["id"] > last_run), None) if run_id is None else \
+            began = task.get("started_at") if task else None       # its own run, never an older or a nightly one
+            run = next((r for r in reversed(runs) if began and r["started_at"] >= began), None) if run_id is None else \
                 await records.patch_run(run_id)
             if run:
                 run_id = run["id"]

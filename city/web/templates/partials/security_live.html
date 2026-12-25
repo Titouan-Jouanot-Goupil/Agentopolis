@@ -1,36 +1,36 @@
 <section class="panel" id="security-live"{% if v.tasks_open or (v.runs and v.runs[0].result is none) %} hx-get="{{ base_path }}/security/live" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
-  <h2>Now</h2>
-  {% if v.paused %}<p><span class="dot amber"></span> <strong>Job claims are paused</strong> ({{ v.paused.reason }}, by {{ v.paused.by }}, {{ v.paused.at | ago }}): running jobs hand off at their next step and resume after.</p>{% endif %}
-  {% if v.runs and v.runs[0].result is none %}<p><span class="dot amber"></span> Patch run #{{ v.runs[0].id }} is running. <a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">Follow patch run #{{ v.runs[0].id }}</a></p>{% endif %}
+  <h2>{% trans %}Now{% endtrans %}</h2>
+  {% if v.paused %}<p><span class="dot amber"></span> {% trans reason=v.paused.reason, by=v.paused.by, at=v.paused.at | ago %}<strong>Job claims are paused</strong> ({{ reason }}, by {{ by }}, {{ at }}): running jobs hand off at their next step and resume after.{% endtrans %}</p>{% endif %}
+  {% if v.runs and v.runs[0].result is none %}<p><span class="dot amber"></span> {% trans id=v.runs[0].id %}Patch run #{{ id }} is running.{% endtrans %} <a href="{{ base_path }}/security/runs/{{ v.runs[0].id }}">{% trans id=v.runs[0].id %}Follow patch run #{{ id }}{% endtrans %}</a></p>{% endif %}
   {% for t in v.tasks_open %}
-  <p><span class="dot amber"></span> {{ v.task_names.get(t.kind, t.kind) }}: <strong>{{ t.status }}</strong>{% if t.started_at %} since {{ t.started_at | ago }}{% else %}, asked {{ t.created_at | ago }}{% endif %} by {{ t.requested_by }}.</p>
+  <p><span class="dot amber"></span> {{ _(v.task_names.get(t.kind, t.kind)) }}: <strong>{{ _(t.status) }}</strong>{% if t.started_at %} {% trans started_at=t.started_at | ago %}since {{ started_at }}{% endtrans %}{% else %}, {% trans created_at=t.created_at | ago %}asked {{ created_at }}{% endtrans %}{% endif %} {% trans requested_by=t.requested_by %}by {{ requested_by }}{% endtrans %}.</p>
   {% else %}
-  {% if not v.runs or v.runs[0].result is not none %}<p class="muted">Nothing running. The next night starts at {{ v.nightly | dt }} ({{ v.nightly | ago }}): scan, backup, release check{% if v.auto_patch %}, then a patch run{% endif %}.</p>{% endif %}
+  {% if not v.runs or v.runs[0].result is not none %}<p class="muted">{% trans nightly=v.nightly | dt, nightly2=v.nightly | ago %}Nothing running. The next night starts at {{ nightly }} ({{ nightly2 }}): scan, backup, release check{% endtrans %}{% if v.auto_patch %}, {% trans %}then a patch run{% endtrans %}{% endif %}.</p>{% endif %}
   {% endfor %}
   <dl class="facts small">
-    <dt>The VM</dt><dd>{% if v.vm %}kernel {{ v.vm.kernel }} · unattended upgrades {{ v.vm.unattended_upgrades }} ·
-      {% if v.vm.reboot_required %}<strong>reboot pending</strong> (at {{ v.vm.reboot_time or "06:30" }} local time{% if v.vm.reboot_packages %}, for {{ v.vm.reboot_packages | join(", ") }}{% endif %}){% else %}no reboot pending{% endif %}
-      <span class="muted">· checked {{ v.vm_at | ago if v.vm_at else "?" }}</span>{% else %}<span class="muted">no snapshot from the host yet (ops/status.py vm-snapshot)</span>{% endif %}</dd>
+    <dt>{% trans %}The VM{% endtrans %}</dt><dd>{% if v.vm %}{% trans kernel=v.vm.kernel, unattended_upgrades=v.vm.unattended_upgrades %}kernel {{ kernel }} · unattended upgrades {{ unattended_upgrades }}{% endtrans %} ·
+      {% if v.vm.reboot_required %}{% trans reboot_time=v.vm.reboot_time or "06:30" %}<strong>reboot pending</strong> (at {{ reboot_time }} local time{% endtrans %}{% if v.vm.reboot_packages %}, {% trans reboot_packages=v.vm.reboot_packages | join(", ") %}for {{ reboot_packages }}{% endtrans %}{% endif %}){% else %}{% trans %}no reboot pending{% endtrans %}{% endif %}
+      <span class="muted">· {% trans vm_at=v.vm_at | ago if v.vm_at else "?" %}checked {{ vm_at }}{% endtrans %}</span>{% else %}<span class="muted">{% trans %}no snapshot from the host yet (ops/status.py vm-snapshot){% endtrans %}</span>{% endif %}</dd>
   </dl>
   <div class="actions">
     {% for kind in ("scan", "patch", "backup") %}
     <form method="post" action="{{ base_path }}/security/task" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}">
-      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{{ v.task_names[kind] }}</button>
+      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{{ _(v.task_names[kind]) }}</button>
     </form>
     {% endfor %}
   </div>
-  <details class="small"><summary>More</summary>
+  <details class="small"><summary>{% trans %}More{% endtrans %}</summary>
     <form method="post" action="{{ base_path }}/security/task">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="patch"><input type="hidden" name="force" value="1">
-      <p>Rebuild and roll out every image, even those that look up to date (fresh bases, Debian and pip updates past their cool-down).</p>
-      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>Patch everything now</button>
+      <p>{% trans %}Rebuild and roll out every image, even those that look up to date (fresh bases, Debian and pip updates past their cool-down).{% endtrans %}</p>
+      <button type="submit"{% if v.tasks_open %} disabled{% endif %}>{% trans %}Patch everything now{% endtrans %}</button>
     </form>
     <form method="post" action="{{ base_path }}/security/task">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="rollback">
-      <p><label><input type="checkbox" name="confirm" value="1" required> Put the services of the last successful patch run back on their previous images (each restarts once).</label></p>
-      <button type="submit" class="dangerous"{% if v.tasks_open %} disabled{% endif %}>Roll back the last patch run</button>
+      <p><label><input type="checkbox" name="confirm" value="1" required> {% trans %}Put the services of the last successful patch run back on their previous images (each restarts once).{% endtrans %}</label></p>
+      <button type="submit" class="dangerous"{% if v.tasks_open %} disabled{% endif %}>{% trans %}Roll back the last patch run{% endtrans %}</button>
     </form>
   </details>
-  {% if v.tasks and not v.tasks_open %}<p class="muted small">Last: {% for t in v.tasks[:3] %}{{ v.task_names.get(t.kind, t.kind) | lower }} {{ t.status }} {{ (t.finished_at or t.created_at) | ago }}{% if t.error %} (<span title="{{ t.error }}">{{ t.error | truncate(140) }}</span>){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if v.tasks and not v.tasks_open %}<p class="muted small">{% trans %}Last:{% endtrans %} {% for t in v.tasks[:3] %}{{ _(v.task_names.get(t.kind, t.kind)) | lower }} {{ t.status }} {{ (t.finished_at or t.created_at) | ago }}{% if t.error %} (<span title="{{ t.error }}">{{ t.error | truncate(140) }}</span>){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 </section>

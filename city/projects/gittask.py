@@ -20,6 +20,7 @@ Operations:
            repo's default branch (the planner's merges), with its dependencies merged in
   collect  bring the job's branch back into <project>/repo, measure it, and return its diff
   export   a fresh copy of a job's branch (no .git) in <project>/preview/<id>/src, for a preview build
+  pushcheck  a dry-run push to agentopolis/credential-check: can the credential write? Writes nothing
   push     push a branch of <project>/repo to a branch of the remote and open a pull request (merge
            request), from a bare copy in /tmp: the repository's own config, which the planner can
            write, is never used while the credential is mounted
@@ -314,10 +315,17 @@ def op_prepare(spec: dict) -> dict:
     (d / "logs" / str(job_id)).mkdir(exist_ok=True)
 
     remotes = git("remote", cwd=str(repo)).split()
-    fetched = False
+    if work.exists() and any(work.iterdir()):
+        # A later attempt continues in the same workspace, with its commits and handoff.
+        exclude_node_modules(work)
+        return {"created": False, "fetched": False, "workdir": str(work), "base_commit": None}
+    fetched, fetch_error = False, None
     if "origin" in remotes and spec.get("fetch", True):
-        git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
-        fetched = True
+        try:
+            git("fetch", "--quiet", "--prune", "--no-tags", "origin", cwd=str(repo), network=True, timeout=600)
+            fetched = True
+        except TaskError as exc:       # the remote is down: the job starts from what the city has
+            fetch_error = str(exc)[:500]
     # The planner merges accepted jobs into repo's own default branch, which may
     # never be pushed: a new job starts from it, so it sees that work. Only when
     # the remote moved ahead and the local branch has nothing of its own does the
@@ -329,19 +337,23 @@ def op_prepare(spec: dict) -> dict:
     else:
         base = local or remote or git("rev-parse", "--verify", "HEAD^{commit}", cwd=str(repo)).strip()
 
-    if work.exists() and any(work.iterdir()):
-        # A later attempt continues in the same workspace, with its commits and handoff.
-        exclude_node_modules(work)
-        return {"created": False, "fetched": fetched, "workdir": str(work), "base_commit": None}
     if work.exists():
         work.rmdir()
     # A full copy (no hardlinks): a job can never alter the main repository's objects.
     git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(repo), str(work), timeout=600)
-    git(*IDENTITY, "checkout", "--quiet", "-b", branch, base, cwd=str(work))
+    # A job that ran before and lost its workspace (closed, then tried again) goes on
+    # from its own commits, which were brought back to the repository.
+    own = rev(f"refs/remotes/origin/{branch}", str(work))
+    known = str(spec.get("base_commit") or "")
+    resumed = bool(own and re.fullmatch(r"[0-9a-f]{40,64}", known) and rev(known, str(work))
+                   and is_ancestor(known, own, str(work)))
+    if resumed:
+        base = known
+    git(*IDENTITY, "checkout", "--quiet", "--no-track", "-b", branch, own if resumed else base, cwd=str(work))
     # Jobs this one depends on are accepted, but the planner may not have merged
     # them yet: bring in each branch the base lacks, so the job sees their work.
     merged = []
-    for dep in [checked_branch(b) for b in spec.get("dependencies") or []]:
+    for dep in [] if resumed else [checked_branch(b) for b in spec.get("dependencies") or []]:
         ref = f"refs/remotes/origin/{dep}"
         if rev(ref, str(work)) is None or is_ancestor(ref, "HEAD", str(work)):
             continue                                   # no branch (no changes), or already in the base
@@ -358,8 +370,51 @@ def op_prepare(spec: dict) -> dict:
     git("remote", "remove", "origin", cwd=str(work))
     git("config", "core.hooksPath", "/dev/null", cwd=str(work))
     exclude_node_modules(work)
-    return {"created": True, "fetched": fetched, "workdir": str(work), "base_commit": base,
-            "dependencies_merged": merged}
+    return {"created": True, "fetched": fetched, "fetch_error": fetch_error, "workdir": str(work),
+            "base_commit": base, "dependencies_merged": merged, "resumed": resumed}
+
+
+def save_branch(repo: Path, work: Path, branch: str) -> None:
+    """Make sure the commits of a workspace's branch are in the repository; TaskError when they
+    are not and cannot be. Never moves a branch backwards, never brings back a merged one."""
+    out = git("ls-remote", "--", str(work), f"refs/heads/{branch}", cwd=str(repo)).split()
+    if not out or rev(out[0], str(repo)):
+        return
+    git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", str(work),
+        f"refs/heads/{branch}:refs/heads/{branch}", cwd=str(repo), timeout=300)
+
+
+def op_release(spec: dict) -> dict:
+    """Remove the workspaces of closed jobs, each one only once its commits are in the repository."""
+    d = project_dir(spec)
+    removed, kept = [], {}
+    for item in spec.get("jobs") or []:
+        job_id = int(item["id"])
+        work = d / "work" / str(job_id)
+        if work.is_symlink() or not work.is_dir():
+            continue
+        try:
+            if item.get("branch") and (work / ".git").is_dir():
+                save_branch(d / "repo", work, checked_branch(item["branch"]))
+            shutil.rmtree(work)
+            removed.append(job_id)
+        except (TaskError, OSError) as exc:
+            kept[str(job_id)] = str(exc)[:300]
+    return {"removed": removed, "kept": kept}
+
+
+def op_forget(spec: dict) -> dict:
+    """Delete the branches of deleted jobs that are merged into the default branch."""
+    repo = project_dir(spec) / "repo"
+    default = checked_branch(spec.get("default_branch") or "main")
+    removed = []
+    for job_id in spec.get("jobs") or []:
+        for branch in git("for-each-ref", "--format=%(refname:short)", f"refs/heads/job/{int(job_id)}-*",
+                          cwd=str(repo)).split():
+            if is_ancestor(f"refs/heads/{branch}", f"refs/heads/{default}", str(repo)):
+                git("branch", "--quiet", "-D", "--", branch, cwd=str(repo))
+                removed.append(branch)
+    return {"removed": removed}
 
 
 def exclude_node_modules(work: Path) -> None:
@@ -595,9 +650,10 @@ def op_push(spec: dict) -> dict:
 
 
 def op_publish(spec: dict) -> dict:
-    """Self-publish (the city's own project only): push one deployed commit to the remote's
-    default branch, fast-forward only (a plain push: the remote refuses anything else; never
-    forced). The commit must be on the local default branch."""
+    """Self-publish (the city's own project only): push one deployed commit to its own branch
+    agentopolis/release-<commit> and open a pull request into the default branch (GitHub with a
+    token; otherwise a create link). The default branch itself is never pushed, so a protected
+    branch works. The commit must be on the local default branch."""
     d = project_dir(spec)
     repo = d / "repo"
     try:
@@ -622,7 +678,12 @@ def op_publish(spec: dict) -> dict:
     git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
     git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{default}:refs/heads/local",
         cwd=str(bare), timeout=600)
-    cmd = ["git", *NO_HOOKS, "push", "--porcelain", "--", url.url, f"{commit}:refs/heads/{default}"]
+    target = f"agentopolis/release-{commit[:10]}"
+    title = f"City release {commit[:10]}"
+    body = (spec.get("description") or f"Deployed on the live city and ran {spec.get('hours', 24)} h without a "
+            "failed patch run. Merge to publish it.")
+    cmd = ["git", *NO_HOOKS, "push", "--porcelain", *push_options(url.host, default, title, body), "--", url.url,
+           f"{commit}:refs/heads/{target}"]
     try:
         p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=600, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -634,13 +695,87 @@ def op_publish(spec: dict) -> dict:
         lines = [ln for ln in remote.splitlines() if ln.strip()][-6:]
         hint = ""
         if "non-fast-forward" in remote or "[rejected]" in remote or "fetch first" in remote:
-            hint = " The remote's default branch has commits the city lacks: merge them first. Never forced."
+            hint = " The release branch already exists with other commits. Never forced."
         raise TaskError("publish failed: " + " / ".join(lines)[-800:] + hint)
-    return {"published": True, "commit": commit, "branch": default}
+    out = {"published": True, "commit": commit, "branch": target, "target": default, **remote_links(remote)}
+    cred = load_credential()
+    if url.host == "github.com" and cred and cred["kind"] == "token":
+        out["pull_request"] = github_pull_request(url.path, str(cred.get("token", "")), target, default, title, body)
+    if not out.get("pull_request") and url.host == "github.com":
+        out["create_link"] = (f"https://github.com/{re.sub(r'[.]git$', '', url.path)}/compare/"
+                              f"{urllib.parse.quote(default)}...{urllib.parse.quote(target)}?expand=1")
+    return out
+
+
+CHECK_BRANCH = "agentopolis/credential-check"
+REFUSED_RE = re.compile(
+    r"permission to .* denied|permission denied|access denied|\b40[13]\b|authentication failed|"
+    r"read-only|not allowed to push|write access|repository not found|"
+    r"you are not allowed|insufficient|forbidden|invalid username or token|deploy key", re.I)
+NETWORK_RE = re.compile(
+    r"could not resolve|resolve host|timed out|timeout|connection (refused|reset|closed)|network is unreachable|"
+    r"no route to host|temporary failure|ssl|tls|early eof|\b50[0-4]\b|unable to connect|"
+    r"remote end hung up|broken pipe|rpc failed", re.I)
+
+
+def scrub(text: str, secrets: list[str] | None = None) -> str:
+    """A message with every secret value, key block and URL password removed."""
+    for secret in secrets or []:
+        # the whole value, and each line of it (a key's body), in case git quotes only a part
+        for part in [secret.strip(), *secret.strip().splitlines()]:
+            if len(part.strip()) >= 4:
+                text = text.replace(part.strip(), "***")
+    text = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "***", text, flags=re.S)
+    return re.sub(r"(://[^/\s:@]*):[^/\s@]+@", r"\1:***@", text)
+
+
+def op_pushcheck(spec: dict) -> dict:
+    """Can the credential push? A dry run of a push to agentopolis/credential-check: it asks the
+    remote for write access and writes nothing. A refusal is the verdict "refused"; a network
+    problem is "unreachable", never a verdict on the credential."""
+    d = project_dir(spec)
+    repo = d / "repo"
+    try:
+        url = parse_git_url(spec.get("url", ""), spec.get("allowed_hosts", []))
+    except UrlError as exc:
+        raise TaskError(str(exc)) from None
+    default = checked_branch(spec.get("default_branch") or "main")
+    cred = load_credential()
+    if cred is None:
+        raise TaskError("the project has no readable git credential")
+    secrets = [str(cred.get(k, "")) for k in ("token", "private_key", "passphrase")]
+    kind = cred["kind"]
+    head = rev(f"refs/heads/{default}", str(repo))
+    if head is None:
+        raise TaskError(f"no branch {default} in the project's repository")
+    bare = TMP / "city-pushcheck.git"
+    if bare.exists():
+        shutil.rmtree(bare)
+    try:
+        git("init", "--quiet", "--bare", str(bare))
+        git("config", "core.hooksPath", "/dev/null", cwd=str(bare))
+        git("fetch", "--quiet", "--no-tags", "--", f"file://{repo}", f"+refs/heads/{default}:refs/heads/check",
+            cwd=str(bare), timeout=600)
+        cmd = ["git", *NO_HOOKS, "push", "--dry-run", "--porcelain", "--", url.url,
+               f"refs/heads/check:refs/heads/{CHECK_BRANCH}"]
+        try:
+            p = subprocess.run(cmd, cwd=str(bare), env=git_env(True), timeout=120, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.TimeoutExpired:
+            return {"verdict": "unreachable", "kind": kind, "message": "the remote did not answer within 120 s"}
+    finally:
+        shutil.rmtree(bare, ignore_errors=True)
+    if p.returncode == 0:
+        return {"verdict": "ok", "kind": kind, "message": ""}
+    lines = [ln for ln in ((p.stderr or "") + "\n" + (p.stdout or "")).splitlines() if ln.strip()]
+    message = scrub(" / ".join(lines[-4:]), secrets)[-500:]
+    refused = bool(REFUSED_RE.search(message)) and not NETWORK_RE.search(message)
+    return {"verdict": "refused" if refused else "unreachable", "kind": kind, "message": message}
 
 
 OPS = {"check": op_check, "clone": op_clone, "init": op_init, "prepare": op_prepare, "collect": op_collect,
-       "export": op_export, "push": op_push, "publish": op_publish}
+       "release": op_release, "forget": op_forget,
+       "export": op_export, "push": op_push, "publish": op_publish, "pushcheck": op_pushcheck}
 
 
 def run(spec: dict) -> dict:

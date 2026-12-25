@@ -1,6 +1,6 @@
-<p>Badge: {% include "partials/cost.html" %}
-{% if state == "locked" %}<strong class="error">Locked</strong>{% elif state == "error" or problems %}<strong class="error">Not ready</strong>{% elif state == "disabled" %}<strong>Disabled</strong> <span class="muted">until you press Enable</span>{% else %}<strong class="ok">Takes jobs</strong> as soon as it is saved{% endif %}</p>
+<p>{% trans %}Badge:{% endtrans %} {% include "partials/cost.html" %}
+{% if state == "locked" %}<strong class="error">{% trans %}Locked{% endtrans %}</strong>{% elif state == "error" or problems %}<strong class="error">{% trans %}Not ready{% endtrans %}</strong>{% elif state == "disabled" %}{% trans %}<strong>Disabled</strong>{% endtrans %} <span class="muted">{% trans %}until you press Enable{% endtrans %}</span>{% else %}<strong class="ok">{% trans %}Takes jobs{% endtrans %}</strong> {% trans %}as soon as it is saved{% endtrans %}{% endif %}</p>
 {% if state == "locked" %}<p class="muted small">{{ reason }}</p>{% endif %}
 {% if problems %}<ul class="error small">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted small">File <code>/srv/city/workers/{{ values.slug or "…" }}.toml</code>:</p>
+<p class="muted small">{% trans slug=values.slug or "…" %}File <code>/srv/city/workers/{{ slug }}.toml</code>{% endtrans %}:</p>
 <pre class="log toml">{{ text }}</pre>

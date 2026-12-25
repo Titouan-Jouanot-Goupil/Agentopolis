@@ -4,7 +4,7 @@
 # Build its image: docker compose --profile workers build worker-grok
 # Log in: the Workers page shows a cursor.com link to approve. If that page only shows
 # the install command, copy ~/.grok/auth.json from your own signed-in computer into the
-# worker's volume (README-LARGE.md, "Log in (Grok)"). Then Test, Enable.
+# worker's volume (docs/WORKERS.md, "Log in (Grok)"). Then Test, Enable.
 name         = "Grok (free)"
 adapter      = "grok"
 capabilities = ["code", "research"]

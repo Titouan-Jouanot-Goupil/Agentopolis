@@ -8,39 +8,62 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from city import forecast
 from city.web import citymap
-from city.web.pages import admin, checked_form, go, render
+from city.web.pages import admin, checked_form, go, local_next, render
+from city.web.routes.projects import CAPABILITIES
 from city.web.routes.city import preview_url
 
 router = APIRouter()
 
 STATUSES = ("ready", "waiting_input", "claimed", "in_review", "accepted", "retry", "split", "failed", "cancelled")
 LIVE = ("ready", "retry", "claimed")
+# The idea report's sections, under the names workers use for them.
 IDEA_REPORT_LABELS = {
-    "title": "title",
-    "why it helps": "why",
-    "files involved": "files",
-    "done criteria": "done",
-    "size": None,
+    "title": "title", "idea": "title", "name": "title",
+    "why it helps": "why", "why it matters": "why", "why": "why", "rationale": "why", "motivation": "why",
+    "benefit": "why", "benefits": "why", "problem": "why",
+    "files involved": "files", "files": "files", "files to change": "files", "files touched": "files",
+    "affected files": "files", "where": "files",
+    "done criteria": "done", "done when": "done", "acceptance criteria": "done", "definition of done": "done",
+    "done": "done",
+    "size": None, "effort": None, "estimate": None,
 }
+_LABELS = "|".join(sorted((re.escape(k) for k in IDEA_REPORT_LABELS), key=len, reverse=True))
+# "Title: x", "**Title:** x", "- **Title**: x", "## Title", "##Title", "### Why it matters:", "**Done criteria**"
+IDEA_LABEL_RE = re.compile(
+    rf"^\s*(?:[-*]\s+)?(?P<hashes>#{{1,6}}\s*)?(?P<b1>\*\*|__)?(?P<label>{_LABELS})\s*(?P<b2>\*\*|__)?"
+    rf"\s*(?P<colon>:)?\s*(?:\*\*|__)?\s*(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+
+
+def _idea_label(line: str) -> tuple[str | None, str] | None:
+    """(section, text after the label) when the line starts a section, else None. A bare
+    word at the start of a sentence is not a label: it needs a heading, bold or a colon."""
+    match = IDEA_LABEL_RE.match(line)
+    if not match:
+        return None
+    rest = match.group("rest").strip()
+    marked = match.group("hashes") or (match.group("b1") and match.group("b2")) or match.group("colon")
+    if not marked or (match.group("hashes") is None and not match.group("colon") and rest):
+        return None                             # "**Title** of the page ..." is a sentence, not a label
+    return IDEA_REPORT_LABELS[match.group("label").lower()], rest
 
 
 def idea_conversion_fields(summary: str) -> dict[str, str]:
     """Turn the structured idea report into editable work-job fields."""
     parts: dict[str, list[str]] = {}
     current: str | None = None
+    skipping = False
     for line in summary.splitlines():
-        match = re.match(
-            r"^\s*(?:[-*]\s*)?(?:\*\*)?(Title|Why it helps|Files involved|Done criteria|Size)"
-            r"(?::\*\*|\*\*:|:)\s*(.*)$",
-            line,
-            re.IGNORECASE,
-        )
-        if match:
-            current = IDEA_REPORT_LABELS[match.group(1).lower()]
+        found = _idea_label(line)
+        if found:
+            current, rest = found
+            skipping = current is None                  # size/effort: not a job field
             if current:
-                parts[current] = [match.group(2).strip()] if match.group(2).strip() else []
-        elif current:
+                parts[current] = [rest] if rest else []
+        elif current and not skipping:
             parts[current].append(line)
 
     values = {key: "\n".join(lines).strip() for key, lines in parts.items()}
@@ -60,12 +83,20 @@ def idea_conversion_fields(summary: str) -> dict[str, str]:
 async def jobs(request: Request) -> Response:
     session = await admin(request)
     status = request.query_params.get("status")
-    if status not in STATUSES:
-        status = None
     records = request.app.state.records
-    rows = await records.job_list(status=status)
+    q = request.query_params.get("q", "").strip()[:200]
+    pid = request.query_params.get("project", "")
+    project_id = int(pid) if pid.isdigit() and len(pid) < 18 else None
+    if status == "ideas":                       # ideas written by a worker, waiting for the admin's decision
+        rows = await records.ideas_to_decide()
+    else:
+        if status not in STATUSES:
+            status = None
+        rows = await records.job_list(status=status, project_id=project_id, q=q or None)
     return render(request, "jobs.html", session, jobs=rows, current=status, statuses=STATUSES,
-                  counts=await records.job_counts())
+                  q=q, project_id=project_id, projects=await records.project_list(),
+                  forecasts=await forecast.for_queue(records, rows),
+                  counts=await records.job_counts(), ideas_count=await records.ideas_to_decide_count())
 
 
 async def _job(request: Request, job_id: int):
@@ -84,7 +115,8 @@ async def job_page(request: Request, job_id: int) -> Response:
     project = await records.project_get(job["project_id"])
     return render(request, "job.html", session, job=job, events=events, live=job["status"] in LIVE,
                   diff=diff, diff_lines=citymap.diff_lines(diff["diff"]) if diff else [], project=project,
-                  preview=await records.preview_get(job_id), box=await _box(request, job))
+                  preview=await records.preview_get(job_id), box=await _box(request, job),
+                  forecast=await forecast.for_job(records, job, project))
 
 
 async def _box(request: Request, job: dict) -> dict | None:
@@ -115,8 +147,10 @@ async def job_live(request: Request, job_id: int) -> Response:
     job = await _job(request, job_id)
     if job is None:
         return Response("Not found", status_code=404)
+    records = request.app.state.records
     resp = render(request, "partials/job_live.html", session, job=job, live=job["status"] in LIVE,
-                  box=await _box(request, job))
+                  box=await _box(request, job),
+                  forecast=await forecast.for_job(records, job, await records.project_get(job["project_id"])))
     if job["status"] not in LIVE and request.headers.get("hx-request"):
         resp.headers["HX-Refresh"] = "true"     # the job settled: reload once for the actions and events
     return resp
@@ -131,7 +165,7 @@ async def turn_into_job_form(request: Request, job_id: int) -> Response:
     if job.get("kind") != "idea" or job["status"] != "in_review":
         return Response("Only an idea in review can become a job", status_code=400)
     summary = str((job.get("report") or {}).get("summary") or "")
-    return render(request, "idea_to_job.html", session, job=job, fields=idea_conversion_fields(summary))
+    return render(request, "idea_to_job.html", session, job=job, capabilities=CAPABILITIES, fields=idea_conversion_fields(summary))
 
 
 @router.post("/jobs/{job_id}/{action}")
@@ -178,12 +212,18 @@ async def job_action(request: Request, job_id: int, action: str) -> Response:
         done = str(form.get("done_criteria", "")).strip()
         if not 1 <= len(title) <= 200 or not 1 <= len(goal) <= 20_000 or len(context) > 50_000 or len(done) > 10_000:
             return Response("Title, goal, context or done criteria is too long or empty", status_code=400)
-        await records.job_create(job["project_id"], title, goal, context, done, capability="research", kind="work")
-        if not await records.job_accept(job_id, session.admin_name):
+        capability = str(form.get("capability") or "research")
+        if capability not in CAPABILITIES:
+            return Response("Unknown capability", status_code=400)
+        new_id = await records.idea_convert(job_id, session.admin_name, job["project_id"], title, goal, context, done,
+                                            capability)
+        if new_id is None:
             return Response("Idea is no longer in review", status_code=400)
+        return go(request, local_next(request, form.get("next")) or f"/jobs/{new_id}")
     else:
         return Response("Not found", status_code=404)
-    return go(request, f"/jobs/{job_id}")
+    back = local_next(request, form.get("next"))
+    return go(request, back or f"/jobs/{job_id}")
 
 
 @router.get("/jobs/{job_id}/preview", response_class=HTMLResponse)

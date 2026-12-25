@@ -1,6 +1,6 @@
 # Agentopolis
 
-Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. A planner (Claude Code on your Pro login) plans the jobs, free workers (a local model, Codex on a free ChatGPT login) run them in sandboxed containers, and the city builds, reviews and merges their work, opens pull requests, patches and tests itself, and can change its own code. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo (**status: phase 9 of 10**, each phase in [README-LARGE.md](README-LARGE.md#status)).
+Agentopolis splits large projects into small jobs and runs them on many AI workers in parallel, using only free tiers and an existing Claude Pro subscription. A planner (Claude Code on your Pro login) plans the jobs, free workers (a local model, Codex on a free ChatGPT login) run them in sandboxed containers, and the city builds, reviews and merges their work, opens pull requests, patches and tests itself, and can change its own code. It is driven from one website, runs entirely in rootless Docker on one Debian VM, and anyone can start their own city from this repo (**status: phase 9 of 10**, each phase in [CHANGELOG.md](CHANGELOG.md)).
 
 ## Technologies
 

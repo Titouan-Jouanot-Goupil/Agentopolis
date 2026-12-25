@@ -12,9 +12,17 @@ from city.mcp.server import TOOLS
 REPO = Path(__file__).resolve().parent.parent
 if not (REPO / "README-LARGE.md").is_file():   # the city-app image holds city/ and tests/ only (patch run tests)
     pytest.skip("checks the repository checkout: the docs are not present", allow_module_level=True)
-LARGE = (REPO / "README-LARGE.md").read_text()
+# The manual: README-LARGE.md and the parts of it that have a page of their own.
+PARTS = ["docs/PLANNER.md", "docs/SECURITY.md", "docs/TESTER.md", "docs/TESTING.md", "docs/WORKERS.md"]
+LARGE = "\n".join((REPO / name).read_text() for name in ["README-LARGE.md", *PARTS])
 DOCS = ["README.md", "README-LARGE.md", "CONTRIBUTING.md", "CLAUDE.md", "PLAN.md", "images/planner/CLAUDE.md",
+        "CHANGELOG.md", "AUDIT.md", *sorted(str(p.relative_to(REPO)) for p in REPO.glob("docs/**/*.md")),
         *sorted(p.name for p in REPO.glob("FEATURE-*.md"))]
+
+
+def test_the_manual_s_front_page_stays_readable():
+    """A page too long to read, or to give to a worker, is split: a part gets its own page in docs/."""
+    assert (REPO / "README-LARGE.md").stat().st_size < 90_000
 
 
 def configuration_table() -> str:
@@ -39,7 +47,7 @@ def test_every_planner_tool_is_documented():
     rules = (REPO / "images/planner/CLAUDE.md").read_text()
     for name in (t["name"] for t in TOOLS):
         assert f"`{name}`" in rules, f"{name}: add it to images/planner/CLAUDE.md, City tools"
-        assert f"`{name}`" in LARGE, f"{name}: add it to README-LARGE.md, The planner"
+        assert f"`{name}`" in LARGE, f"{name}: add it to docs/PLANNER.md"
 
 
 def test_every_service_is_in_the_manual():
@@ -60,6 +68,18 @@ def test_links_between_the_docs_work():
                 continue
             if not (path.parent / target).exists():
                 broken.append(f"{name} -> {target}")
+    assert not broken, broken
+
+
+def test_links_to_a_heading_find_it():
+    def anchors(path: Path) -> set[str]:
+        return {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in re.findall(r"(?m)^#+ (.+)$", path.read_text())}
+    broken = []
+    for name in DOCS:
+        path = REPO / name
+        for target, anchor in re.findall(r"\]\(([^)#\s]*)#([^)]+)\)", path.read_text()):
+            if not target.startswith("http") and anchor not in anchors(path.parent / target if target else path):
+                broken.append(f"{name} -> {target}#{anchor}")
     assert not broken, broken
 
 

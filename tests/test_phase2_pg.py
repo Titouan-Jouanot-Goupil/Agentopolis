@@ -157,6 +157,25 @@ def test_project_and_job_flow(pg_client):
     assert f"/city/jobs/{job_id}" in c.get("/city/jobs").text
     assert c.get("/city/jobs?status=ready").status_code == 200
 
+    # Search and project filters: title (case-insensitive), exact id, project, and combined with status.
+    other = c.post(f"/city/projects/{sid}/jobs", data={"csrf": csrf, "title": "Draw 100%_map's", "goal": "g"})
+    other_id = int(other.headers["location"].rsplit("/", 1)[1])
+    link = lambda i: f'href="/city/jobs/{i}"'
+    page = c.get("/city/jobs?q=HELLO").text
+    assert link(job_id) in page and link(other_id) not in page
+    assert link(other_id) in c.get("/city/jobs", params={"q": "100%_map's"}).text
+    pct = c.get("/city/jobs", params={"q": "%"}).text                   # a literal %, not a wildcard
+    assert link(other_id) in pct and link(job_id) not in pct
+    assert "No jobs." in c.get("/city/jobs", params={"q": "zzz-none"}).text
+    assert c.get("/city/jobs", params={"q": "'; DROP TABLE jobs; --"}).status_code == 200
+    assert link(other_id) in c.get(f"/city/jobs?q={other_id}").text
+    assert link(job_id) not in c.get(f"/city/jobs?q={other_id}").text
+    assert link(job_id) in c.get(f"/city/jobs?project={sid}&status=ready").text
+    assert link(job_id) not in c.get(f"/city/jobs?project={pid}").text
+    assert c.get("/city/jobs?project=abc").status_code == 200
+    # The tab links keep the search and the project (& is escaped in href).
+    assert f"q=HELLO&amp;project={sid}" in c.get(f"/city/jobs?q=HELLO&project={sid}").text
+
     # Cancel, retry.
     assert c.post(f"/city/jobs/{job_id}/cancel", data={"csrf": csrf}).status_code == 303
     assert "cancelled" in c.get(f"/city/jobs/{job_id}").text

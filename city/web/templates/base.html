@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ language() }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,42 +22,45 @@
   {% if admin %}
   <header class="top">
     <a class="brand" href="{{ base_path }}/">Agentopolis</a>
-    <input class="nav-toggle" type="checkbox" id="main-nav-toggle" aria-label="Show navigation" aria-controls="main-nav">
+    <input class="nav-toggle" type="checkbox" id="main-nav-toggle" aria-label="{{ _("Show navigation") }}" aria-controls="main-nav">
     <label class="nav-toggle-label" for="main-nav-toggle" aria-hidden="true"><span></span></label>
     {% set here = request.url.path[base_path | length:] %}
     <div class="nav-container" id="main-nav">
-      <nav aria-label="Main">
-        {% for href, label in [("/", "City"), ("/for-admins", "For admins"), ("/projects", "Projects"), ("/jobs", "Jobs"), ("/workers", "Workers"), ("/planner", "Planner"), ("/security", "Security"), ("/status", "Status"), ("/usage", "Usage"), ("/settings", "Settings")] %}
-        <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}</a>
+      <nav aria-label="{{ _("Main") }}">
+        {% set links = [("/", _("City")), ("/workers", _("Workers")), ("/schedule", _("Schedule")), ("/news", _("What's new")), ("/chat", _("Chat"))] if role == "member" else [("/", _("City")), ("/for-admins", _("For admins")), ("/projects", _("Projects")), ("/jobs", _("Jobs")), ("/workers", _("Workers")), ("/planner", _("Planner")), ("/schedule", _("Schedule")), ("/security", _("Security")), ("/status", _("Status")), ("/usage", _("Usage")), ("/settings", _("Settings")), ("/accounts", _("Accounts")), ("/news", _("What's new")), ("/chat", _("Chat"))] %}
+        {% for href, label in links %}
+        <a href="{{ base_path }}{{ href }}"{% if href == "/" %} class="home"{% endif %}{% if here == href or (href != "/" and here.startswith(href ~ "/")) %} aria-current="page"{% endif %}>{{ label }}{% if href == "/news" and news_version and not news_seen and (request.cookies or {}).get("city_news") != news_version %}<span class="news-dot" aria-hidden="true"></span><span class="visually-hidden"> ({{ _("new") }})</span>{% endif %}</a>
         {% endfor %}
-        <button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>
+        <button type="button" class="install-app" data-install-app aria-haspopup="dialog">{{ _("Install app") }}</button>
       </nav>
     </div>
+    {% include "partials/language_buttons.html" %}
     <form method="post" action="{{ base_path }}/logout" class="signout">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <span class="muted who">Signed in as <strong>{{ admin }}</strong></span>
-      <button type="submit" class="link">Sign out</button>
+      <span class="muted who">{{ _("Signed in as") }} <strong>{{ admin }}</strong></span>
+      <button type="submit" class="link">{{ _("Sign out") }}</button>
     </form>
   </header>
   {% endif %}
   <main>
-    {% if admin %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
+    {% if admin and role != "member" %}<div id="banner" hx-get="{{ base_path }}/banner" hx-trigger="load, every 10s" hx-swap="outerHTML"></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <div id="install-steps" class="help-pop" popover role="dialog" aria-labelledby="install-steps-title">
-    <button type="button" class="install-steps-close" popovertarget="install-steps" popovertargetaction="hide" aria-label="Close">&times;</button>
-    <strong id="install-steps-title">Install app</strong>
-    <p data-install-steps="ios-safari" hidden>In Safari, tap the Share button, then tap 'Add to Home Screen'.</p>
-    <p data-install-steps="android-firefox" hidden>Open the menu (three dots), then choose 'Install' or 'Add to Home screen'.</p>
-    <p data-install-steps="android-chrome" hidden>Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'.</p>
-    <p data-install-steps="desktop" hidden>Select the install icon in the address bar.</p>
+    <button type="button" class="install-steps-close" popovertarget="install-steps" popovertargetaction="hide" aria-label="{{ _("Close") }}">&times;</button>
+    <strong id="install-steps-title">{{ _("Install app") }}</strong>
+    <p data-install-steps="ios-safari" hidden>{{ _("In Safari, tap the Share button, then tap 'Add to Home Screen'.") }}</p>
+    <p data-install-steps="android-firefox" hidden>{{ _("Open the menu (three dots), then choose 'Install' or 'Add to Home screen'.") }}</p>
+    <p data-install-steps="android-chrome" hidden>{{ _("Open the menu (three dots), then choose 'Install app' or 'Add to Home screen'.") }}</p>
+    <p data-install-steps="desktop" hidden>{{ _("Select the install icon in the address bar.") }}</p>
   </div>
   {% if admin %}
   <footer class="version muted">Agentopolis {{ city_version }}</footer>
   <footer class="install-app-mobile">
-    <button type="button" class="install-app" data-install-app aria-haspopup="dialog">Install app</button>
+    <button type="button" class="install-app" data-install-app aria-haspopup="dialog">{{ _("Install app") }}</button>
   </footer>
   {% endif %}
+  {% if script_texts() %}<script type="application/json" id="script-texts">{{ script_texts() | tojson }}</script>{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from city.security.compose import run as run_cmd
-from city.tester.run import SERVICES, TestRun, city_busy, services_state
+from city.tester.run import OPTIONAL_SERVICES, SERVICES, TestRun, city_busy, services_state
 
 STATUS = Path(os.environ.get("CITY_STATUS_DIR", "/srv/city/status"))
 # The host's disk (any folder of /srv/city mounted here), and the drill's small volume.
@@ -109,7 +109,7 @@ async def disk_cleanup(svc, run: TestRun) -> None:
     from city.security.patch import _buildx_prune_flag
     prune_flag = await _buildx_prune_flag()
     for cmd in (["docker", "image", "prune", "-f"],
-                ["docker", "builder", "prune", "-f", prune_flag, cache_cap]):
+                ["docker", "builder", "prune", "-af", prune_flag, cache_cap]):
         try:
             code, out = await run_cmd(cmd, timeout=900)
             last = (out.strip().splitlines() or ["done"])[-1]
@@ -122,64 +122,11 @@ async def disk_cleanup(svc, run: TestRun) -> None:
 
 
 async def _prune_old_worker_previous(svc, run: TestRun) -> None:
-    """Remove :previous worker/scanner images older than 7 days when :latest exists.
+    from city.security import diskclean
 
-    Service images (city-app, city-db, city-planner, city-security…) keep their
-    :previous for rollback.  Images used by running containers are never removed.
-    """
     docker = getattr(svc, "docker", None)
-    if docker is None:
-        return
-    import time as _time
-    from datetime import UTC as _UTC
-    cutoff = _time.time() - 7 * 86400
-    try:
-        all_images = await docker.images()
-    except Exception:  # noqa: BLE001
-        return
-    # Collect ids of images used by running containers.
-    running_ids: set[str] = set()
-    try:
-        containers = await docker.list("city.managed", all_=False)
-        for c in containers:
-            iid = c.get("ImageID") or c.get("Image") or ""
-            if iid:
-                running_ids.add(iid.split(":")[-1] if ":" in iid else iid)
-    except Exception:  # noqa: BLE001
-        pass
-    tagged: dict[str, dict] = {}
-    for img in all_images:
-        for tag in img.get("RepoTags") or []:
-            tagged[tag] = img
-    for name, img in list(tagged.items()):
-        if not name.endswith(":previous"):
-            continue
-        base = name[: -len(":previous")]
-        if not (base.startswith("city-worker-") or base.startswith("city-scanner-")):
-            continue
-        latest = tagged.get(f"{base}:latest")
-        if latest is None:
-            continue
-        created = img.get("Created") or 0
-        if isinstance(created, str):
-            try:
-                created = datetime.fromisoformat(created.rstrip("Z")).replace(tzinfo=_UTC).timestamp()
-            except Exception:  # noqa: BLE001
-                created = 0
-        if created > cutoff:
-            continue
-        if img["Id"] == latest["Id"]:
-            continue
-        img_short = img["Id"].split(":")[-1] if ":" in img["Id"] else img["Id"]
-        if img_short in running_ids or img["Id"] in running_ids:
-            run.log(f"{name}: in use by a running container, keeping")
-            continue
-        try:
-            removed = await docker.image_remove(name)
-            if removed:
-                run.log(f"{name}: removed (older than 7 days)")
-        except Exception as exc:  # noqa: BLE001
-            run.log(f"{name}: could not remove: {exc}")
+    if docker is not None:
+        await diskclean.prune_previous(docker, run.log)
 
 
 async def planner_session_active(settings) -> bool:
@@ -276,7 +223,7 @@ def memory_findings(run: TestRun, meminfo: str = "/proc/meminfo") -> int | None:
 
 def restart_findings(run: TestRun, state: dict[str, dict], before: dict) -> dict:
     now = {svc: s["restarts"] for svc, s in state.items()}
-    for svc in SERVICES:
+    for svc in SERVICES + tuple(o for o in OPTIONAL_SERVICES if o in state):
         s = state.get(svc)
         if not s:
             run.find(f"service:{svc}", "high", f"Service {svc} has no container")
@@ -393,6 +340,28 @@ async def port_findings(run: TestRun, public_url: str, expected: list[int], port
     return found
 
 
+def page_findings(run: TestRun, state: dict | None, now: datetime) -> int:
+    """The website's own page check (city/web/pagecheck.py): one finding per failing page,
+    and one when it stopped reporting. Returns the number of failing pages."""
+    if not state:
+        return 0
+    try:
+        at = datetime.fromisoformat(str(state.get("at")))
+    except ValueError:
+        at = None
+    if at is None or now - at > timedelta(minutes=45):
+        run.find("pages:stale", "medium", "The website's page check has not reported for 45 minutes",
+                 "It runs inside the web service every 15 minutes: look at `docker compose logs web`.")
+        return 0
+    failures = state.get("failures") or []
+    for f in failures:
+        detail = f.get("error") or f"HTTP {f.get('status')}"
+        run.find(f"page:{f.get('path')}", "high", f"Page {f.get('path')} fails ({detail})",
+                 "Signed-in request from the website's own page check; see `docker compose logs web`.")
+    run.summary["pages"] = {"checked": state.get("checked", 0), "failing": len(failures)}
+    return len(failures)
+
+
 async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
     settings, records = svc.settings, svc.records
     state = await services_state(svc.docker)
@@ -401,6 +370,23 @@ async def check(svc, run: TestRun, *, ports=COMMON_PORTS) -> None:
     run.summary["services"] = {k: f"{v['status']}" + (f", {v['health']}" if v["health"] else "")
                                for k, v in sorted(state.items())}
     await records.state_set(RESTARTS_KEY, restart_findings(run, state, before))
+    try:
+        page_findings(run, await records.state_get("page_check"), datetime.now(UTC))
+    except Exception as exc:                     # noqa: BLE001 - the other checks still run
+        run.log(f"page check state unreadable: {exc}")
+    try:                                         # the weekly attack on the chat (prompt injection)
+        from city.tester import chat_drill
+        for f in await chat_drill.check(records, settings):
+            run.find(f["key"], f["severity"], f["title"], f["detail"])
+    except Exception as exc:                     # noqa: BLE001
+        run.log(f"chat drill failed: {exc}")
+    try:                                         # For admins items whose GitHub issues/PRs are closed
+        from city.tester import admin_items
+        done = await admin_items.check(records, settings)
+        if done:
+            run.log(f"For admins: {len(done['done'])} of {len(done['refs'])} GitHub reference(s) closed")
+    except Exception as exc:                     # noqa: BLE001
+        run.log(f"For admins check failed: {exc}")
     await watchdog_services(svc, run, state)
     run.summary["disk_pct"] = disk_findings(run)
     run.summary["disk_watch"] = await watchdog_disk(svc, run)

@@ -2,70 +2,73 @@
 {% block title %}{{ project.name }} · Agentopolis{% endblock %}
 {% block content %}
 {% from "partials/help.html" import help %}
-<p class="crumbs"><a href="{{ base_path }}/projects">Projects</a> /</p>
-<h1>{{ project.name }} <span class="badge {{ project.status }}">{{ project.status }}</span> {{ help("project") }}</h1>
+<p class="crumbs"><a href="{{ base_path }}/projects">{% trans %}Projects{% endtrans %}</a> /</p>
+<h1>{{ project.name }} <span class="badge {{ project.status }}">{{ _(project.status) }}</span> {{ help("project") }}</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <section class="panel project-details">
 <dl class="facts">
-  <dt>Source</dt><dd>{{ project.repo_url or "empty project" }}</dd>
-  {% if project.repo_url %}<dt>Credential</dt><dd>
+  <dt>{% trans %}Source{% endtrans %}</dt><dd>{{ project.repo_url or _("empty project") }}</dd>
+  {% if project.repo_url %}<dt>{% trans %}Credential{% endtrans %}</dt><dd>
     <form method="post" action="{{ base_path }}/projects/{{ project.id }}/credential" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <select name="credential" aria-label="Git credential">
-        <option value="">None: a public repository</option>
-        {% for c in credentials %}<option value="{{ c.name }}"{% if project.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ "deploy key" if c.kind == "ssh" else "token for " ~ c.host }})</option>{% endfor %}
-        {% if project.credential and project.credential not in credentials | map(attribute="name") | list %}<option value="{{ project.credential }}" selected>{{ project.credential }} (missing)</option>{% endif %}
+      <select name="credential" aria-label="{% trans %}Git credential{% endtrans %}">
+        <option value="">{% trans %}None: a public repository{% endtrans %}</option>
+        {% for c in credentials %}<option value="{{ c.name }}"{% if project.credential == c.name %} selected{% endif %}>{{ c.name }} ({{ _("deploy key") if c.kind == "ssh" else _("token for {host}", host=c.host) }})</option>{% endfor %}
+        {% if project.credential and project.credential not in credentials | map(attribute="name") | list %}<option value="{{ project.credential }}" selected>{{ project.credential }} ({% trans %}missing{% endtrans %})</option>{% endif %}
       </select>
-      <button type="submit" class="secondary">Save</button>
+      <button type="submit" class="secondary">{% trans %}Save{% endtrans %}</button>
     </form>
-    <span class="muted small">Used to clone and fetch. Add one in <a href="{{ base_path }}/settings#git">Settings, Git credentials</a>.</span></dd>{% endif %}
-  {% if project.repo_url %}<dt>Pull requests</dt><dd>
+    {% if credential_refused %}<p class="error" role="alert">{% trans message=credential_refused.message or _("(no message)") %}This credential can no longer push; the remote said: {{ message }}{% endtrans %}<br>{{ credential_steps }}</p>
+    {% elif credential_checked and credential_checked.verdict == "ok" and project.allow_pull_requests %}<p class="muted small">{% trans at=credential_checked.at %}Write access checked with a dry-run push at {{ at }} (UTC): it can push.{% endtrans %}</p>{% endif %}
+    {% if credential_checked and credential_checked.error and project.allow_pull_requests %}<p class="muted small">{% trans %}The last check could not reach the remote (a network error, not a verdict on the credential); it tries again tonight.{% endtrans %}</p>{% endif %}
+    <span class="muted small">{% trans %}Used to clone and fetch. Add one in{% endtrans %} <a href="{{ base_path }}/settings#git">{% trans %}Settings, Git credentials{% endtrans %}</a>.</span></dd>{% endif %}
+  {% if project.repo_url %}<dt>{% trans %}Pull requests{% endtrans %}</dt><dd>
     <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pull-requests" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="allow" value="{{ 'off' if project.allow_pull_requests else 'on' }}">
-      <strong>{{ "On" if project.allow_pull_requests else "Off" }}</strong>
-      <button type="submit" class="secondary">{{ "Turn off" if project.allow_pull_requests else "Turn on" }}</button>
+      <strong>{{ _("On") if project.allow_pull_requests else _("Off") }}</strong>
+      <button type="submit" class="secondary">{{ _("Turn off") if project.allow_pull_requests else _("Turn on") }}</button>
     </form>
-    <span class="muted small">On: the planner may ask the city to push a branch to <code>agentopolis/…</code> on the remote and open a pull request (GitLab: a merge request) into <strong>{{ project.default_branch or "the default branch" }}</strong>. The city builds the branch first, pushes with this project's credential (it needs write access; on GitHub, only a token can open the pull request itself), never the default branch and never forced. The planner never holds the key.</span>
-    {% if pushes %}<ul class="small">{% for t in pushes %}<li>{{ t.created_at | dt }}: {{ t.args.title or "" }}, <span class="badge {{ t.status }}">{{ t.status }}</span>
+    <span class="muted small">{% trans default_branch=project.default_branch or _("the default branch") %}On: the planner may ask the city to push a branch to <code>agentopolis/…</code> on the remote and open a pull request (GitLab: a merge request) into <strong>{{ default_branch }}</strong>. The city builds the branch first, pushes with this project's credential (it needs write access; on GitHub, only a token can open the pull request itself), never the default branch and never forced. The planner never holds the key.{% endtrans %}</span>
+    {% if pushes %}<ul class="small">{% for t in pushes %}<li>{{ t.created_at | dt }}: {{ t.args.title or "" }}, <span class="badge {{ t.status }}">{{ _(t.status) }}</span>
       {% set link = (t.result or {}).get("pull_request") or (t.result or {}).get("create_link") %}
-      {% if link and link.startswith("https://") %}<a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ "pull request" if (t.result or {}).get("pull_request") else "open the pull request" }}</a>{% endif %}
+      {% if link and link.startswith("https://") %}<a href="{{ link }}" target="_blank" rel="noopener noreferrer">{{ _("pull request") if (t.result or {}).get("pull_request") else _("open the pull request") }}</a>{% endif %}
       {% if t.error %}<span class="error">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
   </dd>{% endif %}
-  <dt>Folder</dt><dd><code>{{ project.path }}</code></dd>
-  <dt>Created</dt><dd>{{ project.created_at | dt }}</dd>
+  <dt>{% trans %}Folder{% endtrans %}</dt><dd><code>{{ project.path }}</code></dd>
+  <dt>{% trans %}Created{% endtrans %}</dt><dd>{{ project.created_at | dt }}</dd>
 </dl>
 </section>
 
 <section class="panel" id="ideas">
-  <h2>Daily ideas</h2>
-  <p class="muted">When enabled, the city can ask a free worker to suggest an idea at this UTC time. Ideas are reports for you to review; they never become jobs unless you accept them.</p>
+  <h2>{% trans %}Daily ideas{% endtrans %}</h2>
+  <p class="muted">{% trans %}When enabled, the city can ask a free worker to suggest an idea at this UTC time. Ideas are reports for you to review; they never become jobs unless you accept them.{% endtrans %}</p>
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/ideas">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="choice"><input type="checkbox" name="enabled" value="on"{% if project.ideas_enabled %} checked{% endif %}> Enable daily ideas</label>
+    <label class="choice"><input type="checkbox" name="enabled" value="on"{% if project.ideas_enabled %} checked{% endif %}> {% trans %}Enable daily ideas{% endtrans %}</label>
     <div class="cols two">
-      <div><label for="ideas-time">Time (UTC, HH:MM)</label><input id="ideas-time" name="time" type="time" required value="{{ project.ideas_time }}"></div>
-      <div><label for="ideas-focus">Focus</label><select id="ideas-focus" name="focus">
-        <option value="new"{% if project.ideas_focus == "new" %} selected{% endif %}>New feature</option>
-        <option value="improve"{% if project.ideas_focus == "improve" %} selected{% endif %}>Improve existing</option>
-        <option value="both"{% if project.ideas_focus == "both" %} selected{% endif %}>Both</option>
+      <div><label for="ideas-time">{% trans ideas_time=project.ideas_time | utc_time %}Time (UTC, HH:MM); saved: {{ ideas_time }}{% endtrans %}</label><input id="ideas-time" name="time" type="time" required value="{{ project.ideas_time }}"></div>
+      <div><label for="ideas-focus">{% trans %}Focus{% endtrans %}</label><select id="ideas-focus" name="focus">
+        <option value="new"{% if project.ideas_focus == "new" %} selected{% endif %}>{% trans %}New feature{% endtrans %}</option>
+        <option value="improve"{% if project.ideas_focus == "improve" %} selected{% endif %}>{% trans %}Improve existing{% endtrans %}</option>
+        <option value="both"{% if project.ideas_focus == "both" %} selected{% endif %}>{% trans %}Both{% endtrans %}</option>
       </select></div>
-      <div><label for="ideas-per-day">Ideas per day (1-5)</label><input id="ideas-per-day" name="ideas_per_day" type="number" min="1" max="5" required value="{{ project.ideas_per_day }}"></div>
+      <div><label for="ideas-per-day">{% trans %}Ideas per day (1-5){% endtrans %}</label><input id="ideas-per-day" name="ideas_per_day" type="number" min="1" max="5" required value="{{ project.ideas_per_day }}"></div>
     </div>
-    <label for="ideas-topics">Topics (one per line, up to 10; each at most 200 characters)</label>
+    <label for="ideas-topics">{% trans %}Topics (one per line, up to 10; each at most 200 characters){% endtrans %}</label>
     <textarea id="ideas-topics" name="topics" rows="5">{{ project.ideas_topics | join('\n') }}</textarea>
-    <p class="muted small">Leave topics empty to keep using the focus above.</p>
-    <button type="submit">Save idea settings</button>
+    <p class="muted small">{% trans %}Leave topics empty to keep using the focus above.{% endtrans %}</p>
+    <button type="submit">{% trans %}Save idea settings{% endtrans %}</button>
   </form>
 </section>
 
 {% if project.status == "awaiting_approval" %}
 <section class="panel">
-  <h2>Clone requested{% if project.requested_by %} by the {{ project.requested_by }}{% endif %}</h2>
-  <p>Nothing is downloaded until you approve. Approving clones <code>{{ project.repo_url }}</code> into <code>{{ project.path }}</code>; the project then stays paused until it is started.</p>
+  <h2>{% trans %}Clone requested{% endtrans %}{% if project.requested_by %} {% trans requested_by=project.requested_by %}by the {{ requested_by }}{% endtrans %}{% endif %}</h2>
+  <p>{% trans repo_url=project.repo_url, path=project.path %}Nothing is downloaded until you approve. Approving clones <code>{{ repo_url }}</code> into <code>{{ path }}</code>; the project then stays paused until it is started.{% endtrans %}</p>
   <div class="row actions">
-    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Approve and clone</button></form>
-    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reject</button></form>
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/approve"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{% trans %}Approve and clone{% endtrans %}</button></form>
+    <form method="post" action="{{ base_path }}/projects/{{ project.id }}/reject"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">{% trans %}Reject{% endtrans %}</button></form>
   </div>
 </section>
 {% else %}
@@ -74,76 +77,76 @@
 
 <div class="row actions">
   {% if project.status in ("paused", "awaiting_approval") and project.repo_state == "ready" %}
-  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/start"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Start</button></form>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/start"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{% trans %}Start{% endtrans %}</button></form>
   {% endif %}
   {% if project.status == "active" %}
-  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Pause</button></form>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/pause"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">{% trans %}Pause{% endtrans %}</button></form>
   {% endif %}
   {% if project.status != "archived" %}
-  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/archive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Archive</button></form>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/archive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">{% trans %}Archive{% endtrans %}</button></form>
   {% else %}
-  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/unarchive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Unarchive</button></form>
+  <form method="post" action="{{ base_path }}/projects/{{ project.id }}/unarchive"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">{% trans %}Unarchive{% endtrans %}</button></form>
   {% endif %}
 </div>
-{% if project.status != "active" %}<p class="muted">Jobs wait in Ready until the project is started.</p>{% endif %}
+{% if project.status != "active" %}<p class="muted">{% trans %}Jobs wait in Ready until the project is started.{% endtrans %}</p>{% endif %}
 
 {% if graph.nodes %}
-<h2>Task graph {{ help("task-graph") }} <span class="muted">(each job right of the jobs it waits for; dashed: the parts of a split job)</span></h2>
+<h2>{% trans %}Task graph{% endtrans %} {{ help("task-graph") }} <span class="muted">({% trans %}each job right of the jobs it waits for; dashed: the parts of a split job{% endtrans %})</span></h2>
 {% include "partials/graph.html" %}
 {% endif %}
 
-<h2>Jobs</h2>
+<h2>{% trans %}Jobs{% endtrans %}</h2>
 {% include "partials/job_table.html" %}
 
 {% if project.repo_state == "ready" %}
 <section class="panel" id="previews">
-  <h2>Preview settings {{ help("preview-settings") }}</h2>
+  <h2>{% trans %}Preview settings{% endtrans %} {{ help("preview-settings") }}</h2>
   {% set unset = project.output_dir is none %}
-  {% if unset and suggested %}<p class="note">Proposed from the repository's files ({{ suggested.framework }}): check them, then save to confirm.</p>{% endif %}
-  <p class="muted">Each job's version of the site can be built and shown on its page. These commands run in a sandboxed container (no capabilities, a memory cap, the internet for the package registry), on a copy of the job's branch, never as root. <code>$CITY_PREVIEW_BASE</code> holds the path the site is served under, for frameworks that need a base path.</p>
-  <p class="muted">The install command runs once per lockfile; its <code>node_modules</code> is then mounted read-only into every job and build, so workers can build their work without downloading anything. Each job with commits is built when it reaches review: that build is its build check.</p>
+  {% if unset and suggested %}<p class="note">{% trans framework=suggested.framework %}Proposed from the repository's files ({{ framework }}): check them, then save to confirm.{% endtrans %}</p>{% endif %}
+  <p class="muted">{% trans %}Each job's version of the site can be built and shown on its page. These commands run in a sandboxed container (no capabilities, a memory cap, the internet for the package registry), on a copy of the job's branch, never as root. <code>$CITY_PREVIEW_BASE</code> holds the path the site is served under, for frameworks that need a base path.{% endtrans %}</p>
+  <p class="muted">{% trans %}The install command runs once per lockfile; its <code>node_modules</code> is then mounted read-only into every job and build, so workers can build their work without downloading anything. Each job with commits is built when it reaches review: that build is its build check.{% endtrans %}</p>
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/preview">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="cols three">
-      <div><label for="pi">Install command</label><input id="pi" name="install_cmd" maxlength="500" value="{{ project.install_cmd if not unset else (suggested.install_cmd or '') }}" placeholder="npm ci"></div>
-      <div><label for="pb">Build command</label><input id="pb" name="build_cmd" maxlength="500" value="{{ project.build_cmd if not unset else (suggested.build_cmd or '') }}" placeholder="npm run build"></div>
-      <div><label for="po">Output folder</label><input id="po" name="output_dir" maxlength="200" value="{{ project.output_dir if not unset else (suggested.output_dir or '') }}" placeholder="dist"></div>
+      <div><label for="pi">{% trans %}Install command{% endtrans %}</label><input id="pi" name="install_cmd" maxlength="500" value="{{ project.install_cmd if not unset else (suggested.install_cmd or '') }}" placeholder="npm ci"></div>
+      <div><label for="pb">{% trans %}Build command{% endtrans %}</label><input id="pb" name="build_cmd" maxlength="500" value="{{ project.build_cmd if not unset else (suggested.build_cmd or '') }}" placeholder="npm run build"></div>
+      <div><label for="po">{% trans %}Output folder{% endtrans %}</label><input id="po" name="output_dir" maxlength="200" value="{{ project.output_dir if not unset else (suggested.output_dir or '') }}" placeholder="dist"></div>
     </div>
-    <button type="submit">{{ "Confirm and save" if unset else "Save" }}</button>
-    {% if unset %}<span class="muted small">Previews are off until you save these. Empty commands and output <code>.</code>: the files are served as they are.</span>{% endif %}
+    <button type="submit">{{ _("Confirm and save") if unset else _("Save") }}</button>
+    {% if unset %}<span class="muted small">{% trans %}Previews are off until you save these. Empty commands and output <code>.</code>: the files are served as they are.{% endtrans %}</span>{% endif %}
   </form>
 </section>
 {% endif %}
 
 <section class="panel">
-  <h2>New job</h2>
+  <h2>{% trans %}New job{% endtrans %}</h2>
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/jobs">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="title">Title</label>
-    <input id="title" name="title" required maxlength="200" placeholder="Add a short README section about installing">
-    <label for="goal">Goal</label>
-    <textarea id="goal" name="goal" required rows="4" maxlength="20000" placeholder="What the worker must do, in plain words. Name the files it should change."></textarea>
-    <label for="context">Context <span class="muted">(optional)</span></label>
+    <label for="title">{% trans %}Title{% endtrans %}</label>
+    <input id="title" name="title" required maxlength="200" placeholder="{% trans %}Add a short README section about installing{% endtrans %}">
+    <label for="goal">{% trans %}Goal{% endtrans %}</label>
+    <textarea id="goal" name="goal" required rows="4" maxlength="20000" placeholder="{% trans %}What the worker must do, in plain words. Name the files it should change.{% endtrans %}"></textarea>
+    <label for="context">{% trans %}Context{% endtrans %} <span class="muted">({% trans %}optional{% endtrans %})</span></label>
     <textarea id="context" name="context" rows="3" maxlength="50000"></textarea>
-    <label for="done">Done when <span class="muted">(optional)</span></label>
-    <textarea id="done" name="done_criteria" rows="2" maxlength="10000" placeholder="README.md has an Install section with the two commands."></textarea>
+    <label for="done">{% trans %}Done when{% endtrans %} <span class="muted">({% trans %}optional{% endtrans %})</span></label>
+    <textarea id="done" name="done_criteria" rows="2" maxlength="10000" placeholder="{% trans %}README.md has an Install section with the two commands.{% endtrans %}"></textarea>
     <div class="cols three">
-      <div><label for="cap">Capability</label>
+      <div><label for="cap">{% trans %}Capability{% endtrans %}</label>
         <select id="cap" name="capability">{% for c in capabilities %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
-      <div><label for="prio">Priority</label><input id="prio" name="priority" type="number" value="0" min="-100" max="100"></div>
-      <div><label for="deps">Depends on <span class="muted">(job ids)</span></label><input id="deps" name="depends_on" placeholder="12, 14"></div>
+      <div><label for="prio">{% trans %}Priority{% endtrans %}</label><input id="prio" name="priority" type="number" value="0" min="-100" max="100"></div>
+      <div><label for="deps">{% trans %}Depends on{% endtrans %} <span class="muted">({% trans %}job ids{% endtrans %})</span></label><input id="deps" name="depends_on" placeholder="12, 14"></div>
     </div>
-    <button type="submit">Create job</button>
+    <button type="submit">{% trans %}Create job{% endtrans %}</button>
   </form>
 </section>
 
 <details class="danger">
-  <summary>Delete this project</summary>
+  <summary>{% trans %}Delete this project{% endtrans %}</summary>
   <form method="post" action="{{ base_path }}/projects/{{ project.id }}/delete">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p>This removes the project, its jobs and its folder, including the clone and every job's workspace. Type <strong>{{ project.name }}</strong> to confirm.</p>
+    <p>{% trans name=project.name %}This removes the project, its jobs and its folder, including the clone and every job's workspace. Type <strong>{{ name }}</strong> to confirm.{% endtrans %}</p>
     <input name="confirm" autocomplete="off" required>
-    <button type="submit" class="dangerous">Delete</button>
+    <button type="submit" class="dangerous">{% trans %}Delete{% endtrans %}</button>
   </form>
 </details>
 {% endblock %}

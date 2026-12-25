@@ -8,7 +8,8 @@ import shutil
 import pytest
 
 from city.config import Settings
-from city.dispatcher.service import CREDENTIAL_TARGET, Dispatcher
+from city.dispatcher.git_runs import CREDENTIAL_TARGET
+from city.dispatcher.service import Dispatcher
 
 from .conftest import needs_pg, open_records
 from .test_phase3_pg import TaskDocker, web  # noqa: F401 - the fixture

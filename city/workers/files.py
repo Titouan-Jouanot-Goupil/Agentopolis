@@ -26,8 +26,11 @@ CAPABILITIES = ("code", "research", "long_context", "hard", "cheap", "drill")
 ADAPTERS = ("claude", "codex", "antigravity", "copilot", "aider", "command", "drill", "kiro", "grok")
 NETWORKS = ("models", "egress", "none")
 CODEX_SANDBOXES = ("container", "codex")
-# After a quota error: the time in the error, else a daily reset (reset_time, UTC), else back-off.
-RESETS = ("from_error", "daily", "backoff")
+# The adapters that sign in reach their provider: they need network = "egress".
+SERVERS = {"codex": "the ChatGPT", "claude": "Anthropic's", "grok": "xAI's", "kiro": "Kiro's", "copilot": "GitHub's",
+           "antigravity": "Google's"}
+# After a quota error: the time in the error, else a daily reset (reset_time, UTC) or a monthly one (the 1st), else back-off.
+RESETS = ("from_error", "daily", "monthly", "backoff")
 RESET_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,128})?$")
@@ -66,8 +69,8 @@ ADAPTER_SPECS = {
     "copilot": AdapterSpec("city-worker-copilot:latest", "egress", True, False,
                            "GitHub Copilot CLI, signed in with a GitHub account on Copilot Free (never a token)"),
     # The tester's crash drills: no model, a few committed steps, a fault on request.
-    # On `models` so a drill can cut a running job's network.
-    "drill": AdapterSpec("city-worker-aider:latest", "models", False, False,
+    # On `egress` (always present) so a drill can cut a running job's network.
+    "drill": AdapterSpec("city-worker-aider:latest", "egress", False, False,
                          "Crash drills only: no model; commits a few steps (the tester's drill-a and drill-b)"),
 }
 BUILT_ADAPTERS = tuple(ADAPTER_SPECS)
@@ -167,10 +170,31 @@ def load_worker_file(path: Path) -> WorkerFile:
     return wf
 
 
-def _fill(wf: WorkerFile, data: dict) -> None:
-    err = wf.errors.append
+def _whole(value, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
-    # Cost first: whatever else is wrong, an unclear cost means paid.
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _table(wf: WorkerFile, data: dict, key: str) -> dict:
+    value = data.get(key, {})
+    if isinstance(value, dict):
+        return value
+    wf.errors.append(f"[{key}] must be a table")
+    return {}
+
+
+def _fill(wf: WorkerFile, data: dict) -> None:
+    """Section by section. The cost comes first: whatever else is wrong, an unclear cost means paid."""
+    for read in (_read_cost, _read_adapter, _read_capabilities, _read_claims, _read_model, _read_network,
+                 _read_limits, _read_quota, _read_options):
+        read(wf, data)
+
+
+def _read_cost(wf: WorkerFile, data: dict) -> None:
+    err = wf.errors.append
     cost = data.get("cost")
     if not isinstance(cost, dict):
         err("missing [cost] block: treated as paid")
@@ -184,15 +208,17 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     wf.cost_note = str(cost.get("note", ""))[:200]
     wf.i_accept_charges = cost.get("i_accept_charges") is True
     cap = cost.get("monthly_cap_eur")
-    if isinstance(cap, (int, float)) and not isinstance(cap, bool) and 0 < cap <= 10_000:
+    if _number(cap) and 0 < cap <= 10_000:
         wf.monthly_cap_eur = float(cap)
     equiv = cost.get("equivalent_usd_per_million_tokens")
-    if equiv is not None:
-        if isinstance(equiv, (int, float)) and not isinstance(equiv, bool) and equiv >= 0:
-            wf.equivalent_usd_per_million_tokens = float(equiv)
-        else:
-            err("equivalent_usd_per_million_tokens must be a number >= 0")
+    if _number(equiv) and equiv >= 0:
+        wf.equivalent_usd_per_million_tokens = float(equiv)
+    elif equiv is not None:
+        err("equivalent_usd_per_million_tokens must be a number >= 0")
 
+
+def _read_adapter(wf: WorkerFile, data: dict) -> None:
+    err = wf.errors.append
     wf.name = str(data.get("name") or wf.slug)[:80]
     adapter = data.get("adapter")
     if adapter not in ADAPTERS:
@@ -200,9 +226,7 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         adapter = ""
     elif adapter not in BUILT_ADAPTERS:
         err(f"the {adapter} adapter is not built yet")
-    wf.adapter = adapter or ""
-    spec = ADAPTER_SPECS.get(wf.adapter)
-
+    wf.adapter = adapter
     image = data.get("image") or DEFAULT_IMAGES.get(wf.adapter, "")
     if not image:
         err("this adapter needs an image")
@@ -211,6 +235,9 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         image = ""
     wf.image = image
 
+
+def _read_capabilities(wf: WorkerFile, data: dict) -> None:
+    err = wf.errors.append
     caps = data.get("capabilities", [])
     if not isinstance(caps, list) or not caps or any(c not in CAPABILITIES for c in caps):
         err(f"capabilities: a list taken from {', '.join(CAPABILITIES)}")
@@ -226,63 +253,57 @@ def _fill(wf: WorkerFile, data: dict) -> None:
     if wf.adapter == "drill" and wf.cost_class != "free":
         err("a drill worker costs nothing: [cost] class must be free")
 
+
+def _read_claims(wf: WorkerFile, data: dict) -> None:
+    """Which jobs it takes before or after the others, and how many at once."""
+    err = wf.errors.append
     rank = data.get("rank", 50)
-    if not isinstance(rank, int) or isinstance(rank, bool) or not 1 <= rank <= 100:
-        err("rank must be a whole number from 1 to 100")
-    else:
+    if _whole(rank, 1, 100):
         wf.rank = rank
+    else:
+        err("rank must be a whole number from 1 to 100")
     save_for = data.get("save_for", [])
     if not isinstance(save_for, list) or any(not isinstance(c, str) or c not in wf.capabilities for c in save_for):
         err("save_for must be a list of capabilities in capabilities")
         save_for = [c for c in save_for if isinstance(c, str) and c in wf.capabilities] if isinstance(save_for, list) else []
     wf.save_for = list(dict.fromkeys(save_for))
-    only_during = data.get("only_during", "")
-    if only_during not in ("", "audit"):
+    wf.only_during = data.get("only_during", "")
+    if wf.only_during not in ("", "audit"):
         err('only_during must be "audit" or absent')
-        only_during = "audit"
-    wf.only_during = only_during
-
-    mr = data.get("max_running", 1)
-    if not isinstance(mr, int) or isinstance(mr, bool) or not 0 <= mr <= 8:
+        wf.only_during = "audit"
+    wf.max_running = data.get("max_running", 1)
+    if not _whole(wf.max_running, 0, 8):
         err("max_running must be a whole number from 0 to 8")
-        mr = 0
-    wf.max_running = mr
+        wf.max_running = 0
     wf.enabled = data.get("enabled") is True
 
-    model = data.get("model", {})
-    if not isinstance(model, dict):
-        err("[model] must be a table")
-        model = {}
-    wf.model = {k: str(v)[:200] for k, v in model.items() if k in ("name", "endpoint", "edit_format")}
-    if spec and spec.needs_model and not wf.model.get("name"):
-        err(f"the {wf.adapter} adapter needs [model] name, for example ollama_chat/qwen2.5-coder:3b")
 
-    network = data.get("network", spec.network if spec else "egress")
-    if network not in NETWORKS:
+def _read_model(wf: WorkerFile, data: dict) -> None:
+    model = _table(wf, data, "model")
+    wf.model = {k: str(v)[:200] for k, v in model.items() if k in ("name", "endpoint", "edit_format")}
+    spec = ADAPTER_SPECS.get(wf.adapter)
+    if spec and spec.needs_model and not wf.model.get("name"):
+        wf.errors.append(f"the {wf.adapter} adapter needs [model] name, for example ollama_chat/qwen2.5-coder:3b")
+
+
+def _read_network(wf: WorkerFile, data: dict) -> None:
+    err = wf.errors.append
+    spec = ADAPTER_SPECS.get(wf.adapter)
+    wf.network = data.get("network", spec.network if spec else "egress")
+    if wf.network not in NETWORKS:
         err(f"network must be one of {', '.join(NETWORKS)}")
-        network = "none"
-    if wf.adapter == "codex" and network != "egress":
-        err("the codex adapter needs network = \"egress\": it reaches the ChatGPT servers")
-    if wf.adapter == "claude" and network != "egress":
-        err("the claude adapter needs network = \"egress\": it reaches Anthropic's servers")
+        wf.network = "none"
+    if wf.adapter in SERVERS and wf.network != "egress":
+        err(f"the {wf.adapter} adapter needs network = \"egress\": it reaches {SERVERS[wf.adapter]} servers")
     if wf.adapter == "claude" and wf.cost_class == "paid":
         err("the claude adapter runs on the admin's subscription: cost class included, never paid")
-    if wf.adapter == "grok" and network != "egress":
-        err("the grok adapter needs network = \"egress\": it reaches xAI's servers")
-    if wf.adapter == "kiro" and network != "egress":
-        err("the kiro adapter needs network = \"egress\": it reaches Kiro's servers")
-    if wf.adapter == "copilot" and network != "egress":
-        err("the copilot adapter needs network = \"egress\": it reaches GitHub's servers")
-    if wf.adapter == "antigravity" and network != "egress":
-        err("the antigravity adapter needs network = \"egress\": it reaches Google's servers")
-    wf.network = network
 
-    limits = data.get("limits", {})
-    if not isinstance(limits, dict):
-        err("[limits] must be a table")
-        limits = {}
+
+def _read_limits(wf: WorkerFile, data: dict) -> None:
+    err = wf.errors.append
+    limits = _table(wf, data, "limits")
     minutes = limits.get("job_minutes", 60)
-    if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 24 * 60:
+    if not _whole(minutes, 1, 24 * 60):
         err("job_minutes must be a whole number of minutes, at most 1440")
         minutes = 60
     reset = limits.get("reset", "backoff")
@@ -291,32 +312,27 @@ def _fill(wf: WorkerFile, data: dict) -> None:
         reset = "backoff"
     wf.limits = {"reset": reset, "job_minutes": minutes}
     reset_time = limits.get("reset_time")
-    if reset_time is not None:
-        if not isinstance(reset_time, str) or not RESET_TIME_RE.match(reset_time):
-            err('[limits] reset_time must be "HH:MM" in UTC, for example "07:00"')
-        else:
-            wf.limits["reset_time"] = reset_time
+    if isinstance(reset_time, str) and RESET_TIME_RE.match(reset_time):
+        wf.limits["reset_time"] = reset_time
+    elif reset_time is not None:
+        err('[limits] reset_time must be "HH:MM" in UTC, for example "07:00"')
 
+
+def _read_quota(wf: WorkerFile, data: dict) -> None:
     quota = data.get("quota", {})
-    if not isinstance(quota, dict):
-        quota = {}
-    parsed_quota = {}
-    for key, default in (("tokens", None), ("window_hours", 24)):
-        value = quota.get(key, default)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            parsed_quota[key] = value
-    wf.quota = parsed_quota
+    quota = {"window_hours": 24, **(quota if isinstance(quota, dict) else {})}
+    wf.quota = {key: quota[key] for key in ("tokens", "window_hours")
+                if isinstance(quota.get(key), int) and not isinstance(quota[key], bool) and quota[key] > 0}
 
-    if wf.adapter == "codex":
-        codex = data.get("codex", {})
-        if not isinstance(codex, dict):
-            err("[codex] must be a table")
-            codex = {}
-        sandbox = codex.get("sandbox", "container")
-        if sandbox not in CODEX_SANDBOXES:
-            err(f"[codex] sandbox must be one of {', '.join(CODEX_SANDBOXES)}")
-            sandbox = "codex"
-        wf.options = {"sandbox": sandbox}
+
+def _read_options(wf: WorkerFile, data: dict) -> None:
+    if wf.adapter != "codex":
+        return
+    sandbox = _table(wf, data, "codex").get("sandbox", "container")
+    if sandbox not in CODEX_SANDBOXES:
+        wf.errors.append(f"[codex] sandbox must be one of {', '.join(CODEX_SANDBOXES)}")
+        sandbox = "codex"
+    wf.options = {"sandbox": sandbox}
 
 
 # ---------- the locks ----------
@@ -404,6 +420,8 @@ def render_worker_file(v: dict) -> str:
         f"max_running  = {int(v.get('max_running', 1))}",
         f"enabled      = {'true' if v.get('enabled') else 'false'}",
     ]
+    if v.get("only_during"):
+        lines.append(f"only_during  = {toml_str(v['only_during'])}                  # it works only on audit days")
     if v.get("network"):
         lines.append(f"network      = {toml_str(v['network'])}")
     lines += ["", "[cost]", f"class = {toml_str(v.get('cost_class', ''))}                     # free | included | paid"]
@@ -417,7 +435,7 @@ def render_worker_file(v: dict) -> str:
     if any(model.values()):
         lines += ["", "[model]"]
         lines += [f"{k:<11} = {toml_str(val)}" for k, val in model.items() if val]
-    lines += ["", "[limits]", 'reset       = "backoff"', f"job_minutes = {int(v.get('job_minutes', 60))}"]
+    lines += ["", "[limits]", f"reset       = {toml_str(v.get('reset') or 'backoff')}", f"job_minutes = {int(v.get('job_minutes', 60))}"]
     if v.get("adapter") == "codex":
         lines += ["", "[codex]", f"sandbox = {toml_str(v.get('codex_sandbox') or 'container')}"
                   "   # container: the job container is the sandbox | codex: Codex's own sandbox"]
