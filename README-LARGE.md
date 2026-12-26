@@ -34,9 +34,9 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 | Docker API | httpx over the rootless socket | The dispatcher starts hardened containers itself, without the Docker CLI |
 | Local model | Optional Ollama 0.40.21, CPU only (our slim image: the official binary and CPU libraries, 254 MB instead of about 8 GB) | A free worker that never runs out of quota |
 | Worker CLI | Aider 0.86.2 (Python 3.12, its own venv in `city-worker-aider`) | Reads files, edits, commits; works with any model endpoint |
-| Worker CLI | Grok CLI 2.0.15 (xAI Grok Build, SHA-256 from xAI's .sha256, in `city-worker-grok`) | Coding with a free Grok account |
+| Worker CLI | Grok CLI 2.0.25 (xAI Grok Build, SHA-256 from xAI's .sha256, in `city-worker-grok`) | Coding with a free Grok account |
 | Worker CLI | Kiro CLI 3.9.0 (Amazon, SHA-256 from Kiro's release index, in `city-worker-kiro`) | Coding with a free AWS Builder ID |
-| Worker CLI | GitHub Copilot CLI 1.0.121 (npm `@github/copilot`, SHA-512 lockfile, in `city-worker-copilot`) | Coding with a GitHub Copilot Free login |
+| Worker CLI | GitHub Copilot CLI 1.0.129 (npm `@github/copilot`, SHA-512 lockfile, in `city-worker-copilot`) | Coding with a GitHub Copilot Free login |
 | Worker CLI | Antigravity CLI 1.5.28 (the official static binary, SHA-256 from GitHub's release digest, in `city-worker-antigravity`) | Coding with a free Google login |
 | Worker CLI | Codex CLI 0.172.0 (the official static binaries `codex` and `codex-code-mode-host`, SHA-256 pinned, plus ripgrep, gcc and make, in `city-worker-codex`) | Coding with a free ChatGPT login |
 | Planner | Claude Code 2.1.332 (native binary, SHA-256 pinned from the release manifest), tmux 3.5a, ttyd 1.7.7 (static build, SHA-256 pinned), the Docker CLI with Compose and Buildx (the security image's pins), ssh, git, gcc and make, in `city-planner` | Your Pro subscription plans and reviews; the website shows its terminal |
@@ -44,7 +44,7 @@ The Workers page's **Proposals** tab reads `city/workers/proposals.toml`, a hand
 | Passwords | argon2-cffi (Argon2id) | Only hashes are stored |
 | Runtime | Docker Engine with Compose, rootless, as the `city` user | No container gets more rights than `city` |
 | Front door | nginx with SSL | The only way in; the city listens on `127.0.0.1:3032` |
-| Security | Trivy 0.76.2, Docker CLI 29.10.1 with Compose v5.8.1 and Buildx v0.39.1 (all SHA-256 pinned, in `city-security`) | Scans, rebuilds and rollouts through the rootless socket |
+| Security | Trivy 0.77.0, Docker CLI 29.10.2 with Compose v5.8.1 and Buildx v0.39.1 (all SHA-256 pinned, in `city-security`) | Scans, rebuilds and rollouts through the rootless socket |
 | Tester | testssl.sh 3.2, ZAP 2.17.1, Nuclei 3.11.1 with its templates baked in (images `city-scanner-testssl`, `city-scanner-zap`, `city-scanner-nuclei`, non-root), Playwright 1.65.3 with Chromium (`city-scanner-layout`) | TLS settings, a passive scan of the live site, attack scans of a throwaway copy |
 | Status reporter | Python standard library and git | Works even when Docker and the database are down |
 

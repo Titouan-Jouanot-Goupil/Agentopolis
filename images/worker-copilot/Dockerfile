@@ -7,7 +7,7 @@
 # to bump: change the version in package.json, regenerate package-lock.json
 # (npm install --package-lock-only --ignore-scripts) and COPILOT_VERSION below.
 FROM node:24-trixie-slim AS fetch
-ARG COPILOT_VERSION=1.0.121
+ARG COPILOT_VERSION=1.0.129
 WORKDIR /opt/copilot
 COPY images/worker-copilot/package.json images/worker-copilot/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \

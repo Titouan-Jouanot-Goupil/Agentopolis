@@ -5,8 +5,8 @@
 # Pick releases at least 7 days old (the city's cool-down for third-party updates):
 # https://x.ai/cli/unified/agent-host-<version>-linux-x86_64.sha256 (Last-Modified = release date).
 FROM python:3.13-slim AS fetch
-ARG GROK_VERSION=2.0.15
-ARG GROK_SHA256_AMD64=20ffe0ce67642d8e24092ec0e63d7ae0c3108c8aaf804f929066a63f583cf7cf
+ARG GROK_VERSION=2.0.25
+ARG GROK_SHA256_AMD64=beab55874d800d0c12946f349f2508e83c64cf4773c03f377611dafcf30e6f6f
 ARG GROK_SHA256_ARM64=
 ARG TARGETARCH
 COPY images/worker-grok/fetch_grok.py /fetch_grok.py

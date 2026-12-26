@@ -80,7 +80,7 @@ def test_the_catalog_of_city_images():
     assert by["city-worker-aider"].services == [] and by["city-worker-aider"].profiles == ["workers"]
     assert by["city-worker-aider"].base == "python:3.12-slim"
     assert set(by["city-security"].pins) >= {"TRIVY_VERSION", "DOCKER_VERSION", "COMPOSE_VERSION", "BUILDX_VERSION"}
-    assert by["city-security"].pins["TRIVY_VERSION"] == "0.76.2"
+    assert by["city-security"].pins["TRIVY_VERSION"] == "0.77.0"
     assert "CLAUDE_VERSION" in by["city-planner"].pins and "CODEX_VERSION" in by["city-worker-codex"].pins
     assert set(images.TOOL_CHECKS) | set(images.CANARY_IMAGES) == set(by)   # every image is tested somehow
 
