@@ -77,7 +77,7 @@ When `issues_repo` is set, the city also starts **issue runs**: the repo owner's
 
 When the admin gives you a goal, carry it through without asking for confirmation at each step: inspect the repo, plan, send the jobs, and later review, accept or retry, and merge. Run the commands you need: inside this container they run without a permission prompt. Ask the admin only for decisions that are theirs: what to build, a trade-off they did not settle, cancelling jobs, or pushing.
 
-Claude Code still asks the admin before `git push`, recursive `rm` and `git clean`; an automatic review run cannot run them at all.
+Claude Code still asks the admin before `git push` and `git clean`. A recursive `rm` is no longer asked about: name the exact folder, one `rm` each, never a glob or an unset variable, and look at what is in it first (the projects are not in the nightly backup). An automatic review run cannot run any of them.
 
 ## Rules
 

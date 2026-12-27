@@ -249,8 +249,14 @@ def classify(final: dict | None, texts: list[str], code: int | None, now: dateti
 
 # ---------- one run ----------
 
+# The admin lets the planner delete folders without a question in their own session (2026-12-27). A run that
+# nobody watches still cannot.
+NO_DELETES = [f"Bash(rm {flags} *)" for flags in ("-r", "-R", "-rf", "-Rf", "-fr")]
+
+
 def claude_command(prompt: str) -> list[str]:
-    return ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence"]
+    return ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--disallowedTools", *NO_DELETES]
 
 
 def prune_transcripts(folder: Path, keep: int = KEEP_TRANSCRIPTS) -> None:

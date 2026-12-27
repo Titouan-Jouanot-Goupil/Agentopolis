@@ -251,7 +251,11 @@ def test_image_files_are_consistent():
     # ...but the shell-binding read block would ask for every heredoc or `python -`: file tools only.
     assert "blockReadsOutsideWorkingDirectories" not in perms and perms["blockFileToolReadsOutsideWorkingDirectories"]
     assert perms["blockWritesOutsideWorkingDirectories"] is True
-    assert "Bash(git push *)" in perms["ask"] and "Bash(rm -rf *)" in perms["ask"]
+    assert "Bash(git push *)" in perms["ask"] and "Bash(git clean *)" in perms["ask"]
+    assert not any("rm -" in rule for rule in perms["ask"])           # the admin's choice, for their own session...
+    from city.planner import review
+    command = review.claude_command("p")
+    assert {"Bash(rm -r *)", "Bash(rm -rf *)"} <= set(command[command.index("--disallowedTools"):])   # ...not for a run alone
     assert perms["defaultMode"] not in ("bypassPermissions", "auto")
     assert "apiKeyHelper" not in settings
     mcp = json.loads((images / "managed-mcp.json").read_text())

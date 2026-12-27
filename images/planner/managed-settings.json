@@ -22,11 +22,6 @@
     ],
     "ask": [
       "Bash(git push *)",
-      "Bash(rm -r *)",
-      "Bash(rm -R *)",
-      "Bash(rm -rf *)",
-      "Bash(rm -Rf *)",
-      "Bash(rm -fr *)",
       "Bash(git clean *)",
       "Bash(docker compose down*)",
       "Bash(docker volume rm *)",
