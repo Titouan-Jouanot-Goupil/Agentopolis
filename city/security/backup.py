@@ -124,7 +124,7 @@ async def backup(docker, records, project: str = "city", daily: int = KEEP_DAILY
     await records.backup_record(name, size, True)
     log(f"backup: {name} ({size / 1e6:.1f} MB)")
     try:
-        files_archive(name.removesuffix(SUFFIX))
+        files_archive(name.removeprefix(PREFIX).removesuffix(SUFFIX))        # the same stamp as its dump
     except Exception as exc:  # noqa: BLE001 - a files archive must not invalidate the dump
         log(f"backup files archive failed: {exc}")
     for old in prune(daily, weekly, monthly):

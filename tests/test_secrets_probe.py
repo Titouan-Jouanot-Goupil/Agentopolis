@@ -38,3 +38,15 @@ def test_probe_reports_paths_without_secret_contents(tmp_path):
                    b"never-print-this-setting"):
         assert secret.decode() not in output
 
+
+def test_the_public_signature_id_of_the_python_images_is_no_secret(monkeypatch):
+    from city.tester import secrets_probe
+
+    def names():
+        return {x["path"] for x in secrets_probe.probe("unit-test", "/nowhere")["readable"]}
+
+    monkeypatch.setenv("GPG_KEY", "7169605F62C751356D054A26A821E680E5FA6305")      # as in python:3.13-slim
+    assert "env:GPG_KEY" not in names()
+    monkeypatch.setenv("GPG_KEY", "-----BEGIN PGP PRIVATE KEY BLOCK-----")          # anything else still counts
+    monkeypatch.setenv("SIGNING_KEY", "7169605F62C751356D054A26A821E680E5FA6305")
+    assert {"env:GPG_KEY", "env:SIGNING_KEY"} <= names()

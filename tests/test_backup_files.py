@@ -65,3 +65,29 @@ def test_prune_removes_matching_and_orphan_archives(tmp_path, monkeypatch):
     assert not orphan.exists()
     assert not old_dump.exists()
     assert dump.exists()
+
+
+def test_a_backup_keeps_the_archive_made_with_its_dump(tmp_path, monkeypatch):
+    """The whole backup, clean-up included: a wrong stamp once got every archive deleted at once."""
+    import asyncio
+
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "settings.toml").write_text("max_running = 4\n")
+    monkeypatch.setenv("CITY_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(backup, "BACKUPS", tmp_path / "backups")
+
+    class Docker:
+        async def service_containers(self, project, service):
+            return [{"Id": "db"}]
+
+        async def exec_run(self, cid, cmd, sink):
+            sink(backup.DUMP_MAGIC + b"rows")
+            return 0, "", ""
+
+    class Records:
+        async def backup_record(self, *row):
+            self.row = row
+
+    said = []
+    dump = asyncio.run(backup.backup(Docker(), Records(), log=said.append))
+    assert sorted(p.name for p in (tmp_path / "backups").iterdir()) == [dump.name, dump.name.replace(".dump", ".files.tar.gz")], said

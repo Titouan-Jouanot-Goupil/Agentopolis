@@ -28,6 +28,9 @@ SECRET_DIRS = {
     "/srv/city/secrets/git": "git credentials directory (compose.yaml; city/projects/credentials.py)",
 }
 SECRET_ENV = re.compile(r"TOKEN|KEY|SECRET|PASSWORD", re.IGNORECASE)
+# The official Python images set GPG_KEY to the fingerprint of the person who signs Python's releases:
+# a public name for a public key. Only something of that exact shape is left out.
+PUBLIC_ENV = {"GPG_KEY": re.compile(r"[0-9A-F]{40}")}
 
 
 def probe(where, root="/"):
@@ -80,8 +83,8 @@ def probe(where, root="/"):
             except OSError:
                 pass
 
-    for name in os.environ:
-        if SECRET_ENV.search(name):
+    for name, value in os.environ.items():
+        if SECRET_ENV.search(name) and not (name in PUBLIC_ENV and PUBLIC_ENV[name].fullmatch(value)):
             add("environment variable name (value not inspected)", "env:" + name)
     docker_host = os.environ.get("DOCKER_HOST")
     if docker_host:
