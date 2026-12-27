@@ -35,6 +35,7 @@ def test_the_planner_page_has_its_keys_its_voice_and_the_audit_form(city, csrf):
         page = city.get("/city/planner").text
     for control in ("voice-start", "voice-language", "voice-transcript", "voice-send", "voice-clear"):
         assert f'id="{control}"' in page, control
+    assert {"pageup", "pagedown", "latest"} <= set(re.findall(r'data-key="(\w+)"', page))          # reading back on a phone
     assert "termkeys" in page and 'value="fr-FR"' in page and "Voice input needs Chrome, Edge or Safari." in page
     for script in re.findall(r'<script src="([^"]+)"', page):
         assert city.get(script).status_code == 200, script

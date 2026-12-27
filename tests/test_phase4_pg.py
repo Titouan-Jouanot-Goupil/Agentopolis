@@ -472,6 +472,8 @@ def test_planner_terminal_relays_through_the_socket(city):
         assert '<iframe class="terminal"' in page.text and "extra usage" in page.text
         r = city.get("/city/planner/tty/")
         assert r.status_code == 200 and "ttyd()" in r.text
+        assert r.text.endswith('<script src="/city/static/terminal-scroll.js" defer></script>')      # finger scrolling
+        assert city.get("/city/static/terminal-scroll.js").status_code == 200
         assert r.headers["cache-control"] == "no-store"
         csp = r.headers["content-security-policy"]
         assert "'unsafe-inline'" in csp and "frame-ancestors 'self'" in csp and r.headers["x-frame-options"] == "SAMEORIGIN"

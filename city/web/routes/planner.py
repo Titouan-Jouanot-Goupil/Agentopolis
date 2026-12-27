@@ -125,7 +125,11 @@ async def tty_http(request: Request, sub: str) -> Response:
         return Response("The planner is not running: start it with docker compose up -d planner.",
                         status_code=503, media_type="text/plain", headers=tty_headers(request))
     media = upstream.headers.get("content-type", "text/html")
-    return Response(upstream.content, status_code=upstream.status_code, media_type=media, headers=tty_headers(request))
+    content = upstream.content
+    if sub == "" and upstream.status_code == 200:              # finger scrolling, here so that "Own tab" has it too
+        base = request.app.state.settings.base_path
+        content += f'<script src="{base}/static/terminal-scroll.js" defer></script>'.encode()
+    return Response(content, status_code=upstream.status_code, media_type=media, headers=tty_headers(request))
 
 
 def same_origin(conn) -> bool:

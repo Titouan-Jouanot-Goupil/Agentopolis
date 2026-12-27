@@ -10,7 +10,11 @@
     right: "\x1b[C",
     ctrlc: "\x03",
     enter: "\r",
+    pageup: "\x1b[5~",
+    pagedown: "\x1b[6~",
+    latest: "\x1b[1;5F",
   };
+  const reading = ["pageup", "pagedown", "latest"];   // to read, not to type: the phone's keyboard stays closed
 
   document.querySelectorAll(".termkeys button[data-key]").forEach((button) => {
     button.addEventListener("mousedown", (event) => event.preventDefault());
@@ -29,7 +33,7 @@
         } else {
           return;
         }
-        t.focus();
+        if (!reading.includes(button.dataset.key)) t.focus();
       } catch (_) {
         // The terminal may be unavailable or cross-origin during navigation.
       }
