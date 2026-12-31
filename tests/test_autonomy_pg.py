@@ -48,7 +48,7 @@ def test_records_for_reviews_builds_and_pushes(pg_dsn):
             assert await records.reviews_since(datetime.now(UTC) - timedelta(hours=1)) == 0   # a limit is no run
             assert (await records.review_last(("done", "failed"))) is None
             r2 = await records.review_start([a])
-            assert await records.reviews_interrupted() == 1
+            assert [r["id"] for r in await records.reviews_interrupted()] == [r2]
             assert (await records.review_last(("done", "failed")))["id"] == r2
             assert await records.reviews_prune(keep=1) == 1
 
@@ -335,6 +335,34 @@ def test_automatic_reviews_start_when_jobs_reach_review(pg_dsn, tmp_path):
             docker.planner_up = False
             await check()
             assert [c[3] for c in docker.execs[n:]] == ["review"]           # no idle check without a planner
+
+            # An audit day whose audit has started: neither the gap nor the daily cap holds.
+            from city import audits
+            settings.planner_reviews_per_day = 1
+            for title in "DE":
+                (j,) = await records.jobs_create(pid, [{"title": title, "goal": "g", "done_criteria": "d"}])
+                await records._exec("UPDATE jobs SET status = 'in_review', updated_at = now() WHERE id = %s", (j,))
+                n = len(docker.execs)
+                await check()
+                assert len(docker.execs) == n                                # an ordinary day: the gap
+                await records.state_set(audits.LAST_KEY, {"date": datetime.now(UTC).date().isoformat()})
+                await check()
+                assert docker.execs[-1][3] == "review" and len(docker.execs) == n + 1
+                await records.state_set(audits.LAST_KEY, {})
+            # The day after, the audit day's runs do not use up the cap.
+            await records._exec("UPDATE planner_reviews SET started_at = now() - interval '1 hour'")
+            (j,) = await records.jobs_create(pid, [{"title": "F", "goal": "g", "done_criteria": "d"}])
+            await records._exec("UPDATE jobs SET status = 'in_review', updated_at = now() WHERE id = %s", (j,))
+            n = len(docker.execs)
+            await check()
+            assert len(docker.execs) == n                                    # counted: the cap of 1 is reached
+            if datetime.now(UTC).hour >= 2:                                  # an hour ago must be after midnight
+                await records._exec("UPDATE planner_reviews SET started_at = date_trunc('day', now(), 'UTC')"
+                                    " - interval '1 minute'")
+                await records.state_set(audits.LAST_KEY,
+                                        {"date": (datetime.now(UTC) - timedelta(days=1)).date().isoformat()})
+                await check()
+                assert len(docker.execs) == n + 1
         finally:
             await pool.close()
 
@@ -370,6 +398,81 @@ def test_a_push_task_is_refused_or_runs_with_the_projects_credential(pg_dsn, tmp
             assert (op, network, credential) == ("push", True, "deploy")
             assert spec["url"] == "git@gitlab.com:o/r.git" and spec["source"] == "main" and spec["title"] == "T"
             assert spec["expect_head"] is None                           # no build settings: no build first
+        finally:
+            await pool.close()
+
+    asyncio.run(body())
+
+
+def test_an_audit_cut_off_by_a_restart_is_tried_again_the_same_day(pg_dsn, tmp_path):
+    from city import audits
+
+    settings = Settings(projects_dir=str(tmp_path / "projects"), workers_dir=str(tmp_path / "workers"))
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        try:
+            now = datetime.now(UTC)
+            await records.state_set(audits.LAST_KEY, {"date": now.date().isoformat(), "tries": 1})
+            rid = await records.review_start([], "audit")
+            await Dispatcher(settings, records, AutoDocker(tmp_path / "aider")).recover()       # the city deployed itself
+            assert (await records.review_get(rid))["status"] == "failed"
+            state = await records.state_get(audits.LAST_KEY)
+            on = {"enabled": True}
+            again = datetime.fromisoformat(state["again_at"])
+            assert now + timedelta(minutes=29) < again < now + timedelta(minutes=32) and state["tries"] == 1
+            assert not audits.try_again(on, state, now)
+            if again.date() == now.date():                   # the last half hour of the day has no second try
+                assert audits.try_again(on, state, again)
+            await records.state_set(audits.LAST_KEY, {"date": now.date().isoformat(), "tries": 1})
+            await records.review_start([])
+            await Dispatcher(settings, records, AutoDocker(tmp_path / "aider")).recover()
+            assert "again_at" not in await records.state_get(audits.LAST_KEY)                   # only an audit plans one
+        finally:
+            await pool.close()
+
+    asyncio.run(body())
+
+
+def test_an_audit_day_starts_one_run_once_the_admin_is_quiet(pg_dsn, tmp_path):
+    from city import audits
+
+    settings = Settings(projects_dir=str(tmp_path / "projects"), workers_dir=str(tmp_path / "workers"))
+
+    async def body():
+        records, pool = await open_records(pg_dsn)
+        docker = AutoDocker(tmp_path / "aider")
+        d = Dispatcher(settings, records, docker)
+
+        async def check():
+            d._audit_checked = -1e9
+            await d.maybe_audit()
+            if d.review_task:
+                await d.review_task
+
+        async def last():
+            return (await records.state_get(audits.LAST_KEY) or {}).get("date")
+
+        try:
+            today = datetime.now(UTC)
+            await records.state_set(audits.STATE_KEY, audits.normalize(
+                {"enabled": True, "days": [audits.WEEKDAYS[today.weekday()]], "time": "00:00", "areas": ["bugs"]}))
+            docker.answers["idle"] = (1, "busy: the admin used the planner 2 min ago\n", "")
+            await check()
+            assert await records.reviews_recent() == [] and await last() is None      # it waits, the day stays open
+            docker.answers["idle"] = (0, "idle\n", "")
+            docker.answers["review"] = (0, 'CITY-RESULT {"status": "busy"}\n', "")
+            await check()
+            state = await records.state_get(audits.LAST_KEY)                          # a skipped run is tried again
+            assert state["tries"] == 0 and audits.try_again({"enabled": True}, state, datetime.now(UTC))
+            docker.answers["review"] = (0, 'CITY-RESULT {"status": "done", "summary": "3 jobs filed"}\n', "")
+            await check()
+            run = (await records.reviews_recent())[0]
+            assert (run["kind"], run["status"], run["summary"]) == ("audit", "done", "3 jobs filed")
+            assert await last() == today.date().isoformat()
+            n = len(docker.execs)
+            await check()
+            assert len(docker.execs) == n                                            # once a day
         finally:
             await pool.close()
 

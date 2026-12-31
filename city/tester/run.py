@@ -20,13 +20,11 @@ WEB = os.environ.get("CITY_WEB_URL", "http://web:3032/city")
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 REPORTED = ("critical", "high", "medium")      # these go to the status repo
 # Services the city runs all the time, and must be running and healthy.
-SERVICES = ("db", "web", "dispatcher", "ollama", "planner", "security", "tester")
+SERVICES = ("db", "web", "dispatcher", "planner", "security", "tester")
+# Behind a compose profile (local-model): checked only while it has a container.
+OPTIONAL_SERVICES = ("ollama",)
 PAUSED_KEY = "tests_paused"
 DRILLS_OFF_KEY = "drills_off"
-
-
-class Cancelled(Exception):
-    """Tests were paused on the Security page: the run stops and cleans up."""
 
 
 @dataclass

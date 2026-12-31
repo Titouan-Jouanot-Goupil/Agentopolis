@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ slug }} · Agentopolis{% endblock %}
+{% block title %}{% trans slug=slug %}Edit {{ slug }}{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="{{ base_path }}/workers">Workers</a> / <a href="{{ base_path }}/workers/{{ slug }}">{{ slug }}</a> /</p>
-<h1>Edit <code>{{ slug }}.toml</code></h1>
+<p class="crumbs"><a href="{{ base_path }}/workers">{% trans %}Workers{% endtrans %}</a> / <a href="{{ base_path }}/workers/{{ slug }}">{{ slug }}</a> /</p>
+<h1>{% trans slug=slug %}Edit <code>{{ slug }}.toml</code>{% endtrans %}</h1>
 {% if problems %}<div class="error" role="alert"><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
-<p class="muted">The file is checked before it is saved. Set <code>rank</code> to a whole number from 1 to 100 (default 50; higher is stronger), and <code>save_for</code> to capabilities in <code>capabilities</code>. Every file must keep its <code>[cost] class</code>: free, included or paid. A paid worker stays locked unless all three locks are open.</p>
+<p class="muted">{% trans %}The file is checked before it is saved. Set <code>rank</code> to a whole number from 1 to 100 (default 50; higher is stronger), and <code>save_for</code> to capabilities in <code>capabilities</code>. Every file must keep its <code>[cost] class</code>: free, included or paid. A paid worker stays locked unless all three locks are open.{% endtrans %}</p>
 <form method="post" action="{{ base_path }}/workers/{{ slug }}/edit">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="sha" value="{{ sha }}">
-  <label for="worker-file">Worker file (TOML)</label>
+  <label for="worker-file">{% trans %}Worker file (TOML){% endtrans %}</label>
   <textarea id="worker-file" name="text" rows="28" spellcheck="false" class="code">{{ text }}</textarea>
-  <button type="submit">Save</button> <a href="{{ base_path }}/workers/{{ slug }}">Cancel</a>
+  <button type="submit">{% trans %}Save{% endtrans %}</button> <a href="{{ base_path }}/workers/{{ slug }}">{% trans %}Cancel{% endtrans %}</a>
 </form>
 {% endblock %}

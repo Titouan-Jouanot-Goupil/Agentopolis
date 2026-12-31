@@ -64,6 +64,8 @@ city_self_project = ""
 # Self-publish: a self-deployed commit that ran this many hours with no failed or rolled-back
 # patch run is pushed to that project's remote default branch (fast-forward only; 1-168).
 city_publish_after_hours = 24
+# Time zone of the dates shown on the website (IANA name, like "Europe/Paris"). Schedules stay in UTC.
+display_timezone = "UTC"
 
 # The tester. public_url is the city's address on the internet, checked from
 # outside (headers, cookies, TLS, ZAP baseline); empty skips those checks.
@@ -96,18 +98,19 @@ deps_keep = 2
 build_on_review = true
 
 # Automatic reviews: a headless planner run on your Pro limits when jobs reach review
-# (never an API key). See README-LARGE.md > Automatic reviews.
+# (never an API key). See docs/PLANNER.md > Automatic reviews.
 planner_auto_review = true
 planner_review_minutes = 30
 planner_reviews_per_day = 16
 planner_idle_minutes = 10
 
 # Issue runs: the repo owner's open GitHub issues become planner runs that file jobs
-# in issues_project. Off while issues_repo is empty. See README-LARGE.md > Automatic issue runs.
+# in issues_project. Off while issues_repo is empty. See docs/PLANNER.md > Automatic issue runs.
 issues_repo = ""
 issues_project = ""
 issues_check_minutes = 60
 issues_per_run = 5
+ideas_max_open = 7          # no new daily idea while this many wait, all projects together
 
 # Docker build cache cap (GB) kept after every patch run and watchdog disk cleanup.
 # Raise this if builds are slow due to cache misses; lower it to keep the disk smaller.

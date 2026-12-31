@@ -10,19 +10,24 @@ at once.
 
 from __future__ import annotations
 
+import json
+import re
+
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from city.dispatcher.settings_watch import shown
 from city.security.trivy import PIP_BUNDLED
 from city.tester import drills as tester_drills
 from city.tester import service as tester_service
+from city.tester.layout import SHOTS
 from city.tester.run import DRILLS_OFF_KEY, PAUSED_KEY
 from city.web.pages import admin, checked_form, go, render
-from city.notify_push import push_all, vapid_keys
+from city.notify_push import send_all, vapid_keys
 from city.web.needs import needs_you
+from city.web.i18n import tr
 
 
 def masked_changes(entries: list) -> list:
@@ -65,7 +70,7 @@ def _when(text) -> datetime | None:
 
 
 def component_label(component: str) -> str:
-    return "the VM (Debian packages)" if component == "vm" else component.removeprefix("image:")
+    return tr("the VM (Debian packages)") if component == "vm" else component.removeprefix("image:")
 
 
 async def _view(request: Request, component: str | None) -> dict:
@@ -88,14 +93,14 @@ async def _view(request: Request, component: str | None) -> dict:
     vm = await records.state_get("vm_host")
     releases = []
     for r in await records.releases():
-        state = "check failed" if r["error"] and not r["latest"] else "up to date"
+        state = tr("check failed") if r["error"] and not r["latest"] else tr("up to date")
         if r["latest"] and r["latest"] != r["installed"]:
             from city.security.releases import newer
 
             if newer(r["latest"], r["installed"]):
                 ends = r["cooldown_ends"]
-                state = (f"{r['latest']} in cool-down until {ends:%Y-%m-%d}" if ends and ends > now
-                         else f"{r['latest']} can be adopted: bump the pin")
+                state = (tr("{version} in cool-down until {day}", version=r["latest"], day=f"{ends:%Y-%m-%d}") if ends and ends > now
+                         else tr("{version} can be adopted: bump the pin", version=r["latest"]))
         releases.append({**r, "state": state})
     city_release = await records.state_get("city_release") or {}
     city_release = ({**city_release, "cooldown_ends": _when(city_release.get("cooldown_ends"))}
@@ -114,7 +119,9 @@ async def _view(request: Request, component: str | None) -> dict:
         "backups": await records.backups_recent(14),
         "releases": releases,
         "city_release": city_release, "city_update_mode": settings.city_update_mode,
+        "push_phones": len(await records.push_subscriptions()),
         "self_project": settings.city_self_project, "self_deploy": await records.state_get("self_deploy") or {},
+        "last_night": await records.state_get("nightly_summary") or {},
         "self_publish": await records.state_get("self_publish") or {}, "publish_hours": settings.city_publish_after_hours,
         "city_update_notice": (await records.state_get("city_update_notice") or {}).get("message"),
         "vm": vm, "vm_at": _when(vm.get("at")) if vm else None,
@@ -155,11 +162,11 @@ async def security_page(request: Request, component: str | None = None, note: st
     if component is not None and component != "vm" and not component.startswith("image:"):
         component = None
     return render(request, "security.html", session, v=await _view(request, component), pip_bundled=PIP_BUNDLED,
-                  note={"queued": "Queued: the security service starts it within a few seconds.",
-                        "test-queued": "Queued: the tester starts it within a few seconds.",
-                        "paused": "Tests paused: the running one stops now, and none starts until you resume.",
-                        "resumed": "Tests resumed.", "drills-on": "Crash drills are on again.",
-                        "busy": "One of those is already waiting or running."}.get(note or ""))
+                  note={"queued": tr("Queued: the security service starts it within a few seconds."),
+                        "test-queued": tr("Queued: the tester starts it within a few seconds."),
+                        "paused": tr("Tests paused: the running one stops now, and none starts until you resume."),
+                        "resumed": tr("Tests resumed."), "drills-on": tr("Crash drills are on again."),
+                        "busy": tr("One of those is already waiting or running.")}.get(note or ""))
 
 
 @router.get("/push/key")
@@ -175,7 +182,7 @@ async def push_subscribe(request: Request):
     session = await admin(request)
     form = await checked_form(request, session)
     try:
-        sub = __import__("json").loads(str(form.get("subscription", "")))
+        sub = json.loads(str(form.get("subscription", "")))
         endpoint = str(sub["endpoint"])
         keys = sub["keys"]
         p256dh, auth_key = str(keys["p256dh"]), str(keys["auth"])
@@ -183,7 +190,7 @@ async def push_subscribe(request: Request):
         raise HTTPException(400, "invalid push subscription")
     if not endpoint.startswith("https://") or len(endpoint) > 4096 or len(p256dh) > 256 or len(auth_key) > 256:
         raise HTTPException(400, "invalid push subscription")
-    await request.app.state.records.push_subscription_add(endpoint, p256dh, auth_key)
+    await request.app.state.records.push_subscription_add(endpoint, p256dh, auth_key, session.admin_id)
     return {"ok": True}
 
 
@@ -198,12 +205,30 @@ async def push_unsubscribe(request: Request):
     return {"ok": True}
 
 
+@router.post("/security/settings-changes/clear")
+async def clear_settings_changes(request: Request):
+    """The admin has seen the settings.toml changes: empty the list (the watch goes on)."""
+    session = await admin(request)
+    await checked_form(request, session)
+    await request.app.state.records.state_set("settings_changes", {"entries": []})
+    from city.web.pages import go
+    return go(request, "/security#settings-changes")
+
+
 @router.post("/push/test")
 async def push_test(request: Request):
     session = await admin(request)
     await checked_form(request, session)
-    await push_all(request.app.state.records, "Agentopolis test", "Phone notifications are working", "/city/security")
-    return {"ok": True}
+    res = await send_all(request.app.state.records, "Agentopolis test", "Phone notifications are working",
+                         "/city/security")
+    res = res if isinstance(res, dict) else {"phones": 0, "sent": 0, "failed": 0, "error": None}
+    if not res["phones"]:
+        message = tr("No phone is registered: open this page on your phone (in the installed app on iPhone) and press Enable first.")
+    elif res["sent"]:
+        message = tr("Test sent to {sent} phone(s).", sent=res['sent']) + (tr(" {failed} failed: {error}", failed=res['failed'], error=res['error']) if res["failed"] else "")
+    else:
+        message = tr("Sending failed for all {phones} phone(s): {error}", phones=res['phones'], error=res['error'] or 'unknown error')
+    return {"ok": bool(res["sent"]), "message": message, **{k: res[k] for k in ("phones", "sent", "failed")}}
 
 
 @router.get("/security/live", response_class=HTMLResponse)
@@ -269,6 +294,16 @@ async def test_run_page(request: Request, run_id: int) -> Response:
         raise HTTPException(404, "no such test run")
     return render(request, "security_test.html", session, run=run, results=TEST_RESULTS,
                   title=tester_service.TITLES.get(run["kind"], run["kind"]))
+
+
+@router.get("/security/tests/{run_id}/shots/{name}")
+async def test_run_shot(request: Request, run_id: int, name: str) -> Response:
+    """A screenshot of the last layout check."""
+    await admin(request)
+    path = SHOTS / str(run_id) / "out" / name
+    if not re.fullmatch(r"\d{2,3}-\d{3,4}\.jpg", name) or not path.is_file():
+        raise HTTPException(404, "no such screenshot (only the last layout check keeps its own)")
+    return FileResponse(path, media_type="image/jpeg", headers={"cache-control": "private, max-age=3600"})
 
 
 @router.get("/security/runs/{run_id}", response_class=HTMLResponse)

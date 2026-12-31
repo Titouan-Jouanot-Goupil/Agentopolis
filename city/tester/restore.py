@@ -1,20 +1,23 @@
-"""The weekly backup restore test: the newest good dump goes into a throwaway
-database (city-db, no network, its data on tmpfs), and the result is compared
-with the live database: the same tables, the same migrations, and rows where
-the live database has them."""
+"""The weekly backup restore test: the newest good dump goes into the throwaway stack
+(attack.yaml: city-db and city-app, no network, data on tmpfs) and the result is compared
+with the live database: the same tables, the same migrations, and rows where the live
+database has them. The backup's files go onto an empty root with the code of ops/restore.py
+(city/security/restore.py), and an admin of the backup signs in to the restored website."""
 
 from __future__ import annotations
 
-import asyncio
-import secrets
+import re
+import shutil
 import time
+from pathlib import Path
 
 from city.security import backup as backups
-from city.security.compose import run as run_cmd
-from city.tester.run import TestRun
+from city.security import restore as core
+from city.security.compose import Compose
+from city.tester import attack
+from city.tester.run import WORKDIR, TestRun
 
-NAME = "city-restore-test"
-IMAGE = "city-db:latest"
+PROJECT = "city-restore"
 # A query both sides answer: every table of the public schema with its row count.
 COUNTS_SQL = ("SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I',"
               " table_schema, table_name), false, true, '')))[1]::text::bigint AS n"
@@ -30,66 +33,94 @@ def newest_dump():
     return dumps[-1] if dumps else None
 
 
-async def psql(sql: str, timeout: float = 60) -> tuple[int, str]:
-    return await run_cmd(["docker", "exec", NAME, "psql", "-U", "city", "-d", "city", "-At", "-F", "\t",
-                          "-c", sql], timeout=timeout, keep=None)
-
-
-async def wait_ready(timeout: float = 90) -> bool:
-    """The image's entrypoint starts a temporary server first: wait for the real one."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        code, out = await run_cmd(["docker", "logs", NAME], timeout=20, keep=200)
-        if "PostgreSQL init process complete" in out:
-            code, _ = await psql("SELECT 1", timeout=10)
-            if code == 0:
-                return True
-        await asyncio.sleep(2)
-    return False
-
-
 async def restore(svc, run: TestRun) -> None:
     dump = newest_dump()
     if dump is None:
         run.find("restore:no-dump", "high", "No database dump to restore", str(backups.BACKUPS))
         return
-    run.log(f"restoring {dump.name} ({dump.stat().st_size / 1e6:.1f} MB) into a throwaway database")
+    run.log(f"restoring {dump.name} ({dump.stat().st_size / 1e6:.1f} MB) on a throwaway copy of the stack")
     run.summary["dump"] = dump.name
-    await run_cmd(["docker", "rm", "-f", NAME], timeout=60)
-    code, out = await run_cmd([
-        "docker", "run", "-d", "--name", NAME, "--network", "none", "--read-only", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "512m", "--memory-swap", "512m",
-        "--shm-size", "64m", "--user", "999:0", "--label", "city.managed=true", "--label", "city.role=restore-test",
-        "--tmpfs", "/tmp", "--tmpfs", "/var/run/postgresql:mode=1777",
-        "--tmpfs", "/var/lib/postgresql:uid=999,gid=0,mode=0700",
-        "-e", "POSTGRES_DB=city", "-e", "POSTGRES_USER=city", "-e", f"POSTGRES_PASSWORD={secrets.token_urlsafe(24)}",
-        "--pull", "never", IMAGE], timeout=120)
+    secrets_dir = attack.write_secrets("restore")
+    stack = Compose(Path(secrets_dir), [attack.STACK], project=PROJECT)
+    env = {"ATTACK_SECRETS": secrets_dir, "ATTACK_APP": "city-app:latest", "ATTACK_DB": "city-db:latest"}
     try:
+        await stack("down", "-v", "--remove-orphans", timeout=120, env=env)
+        code, out = await stack("up", "-d", "--wait", "--wait-timeout", "120", "--pull", "never", "db",
+                                timeout=240, env=env)
         if code != 0:
-            raise RuntimeError("the throwaway database did not start: " + out[-300:])
-        if not await wait_ready():
-            raise RuntimeError("the throwaway database did not become ready")
+            raise RuntimeError("the throwaway database did not start: " + core.safe_tail(out))
         started = time.monotonic()
-        code, out = await run_cmd(["docker", "exec", "-i", NAME, "pg_restore", "-U", "city", "-d", "city",
-                                   "--no-owner", "--exit-on-error"], timeout=1800, stdin=dump.read_bytes())
+        code, out = await stack("exec", "-T", "db", "pg_restore", "-U", "city", "-d", "city", "--no-owner",
+                                "--exit-on-error", timeout=1800, env=env, stdin=dump.read_bytes())
         run.summary["restore_s"] = round(time.monotonic() - started, 1)
         if code != 0:
-            run.find("restore:failed", "critical", f"The dump {dump.name} does not restore", out[-1500:])
+            run.find("restore:failed", "critical", f"The dump {dump.name} does not restore", core.safe_tail(out, 12))
             return
         run.log(f"restored in {run.summary['restore_s']} s")
-        code, out = await psql(COUNTS_SQL, timeout=300)
+        code, out = await stack("exec", "-T", "db", "psql", "-U", "city", "-d", "city", "-At", "-F", "\t",
+                                "-c", COUNTS_SQL, timeout=300, env=env)
         if code != 0:
-            raise RuntimeError("could not count the restored rows: " + out[-300:])
+            raise RuntimeError("could not count the restored rows: " + core.safe_tail(out))
         restored = {}
         for line in out.splitlines():
             name, _, n = line.partition("\t")
             if n.strip().lstrip("-").isdigit():
                 restored[name] = int(n)
-        live = await svc.records.table_counts()
-        compare(run, restored, live)
+        compare(run, restored, await svc.records.table_counts())
+        check_files(run, dump)
+        await sign_in(stack, env, run, restored)
     finally:
-        await run_cmd(["docker", "rm", "-f", NAME], timeout=120)
-        run.log("throwaway database removed")
+        await stack("down", "-v", "--remove-orphans", timeout=180, env=env)
+        shutil.rmtree(WORKDIR / "restore-root", ignore_errors=True)
+        run.log("throwaway copy removed")
+
+
+def check_files(run: TestRun, dump) -> None:
+    """The files step of ops/restore.py (city/security/restore.py), on an empty throwaway root."""
+    root = WORKDIR / "restore-root"
+    shutil.rmtree(root, ignore_errors=True)
+    try:
+        b = core.load(dump)
+        items, missing = core.plan(b, root)
+        written = core.put_files(b, root)
+    except core.RestoreError as exc:
+        run.find("restore:files", "high", "The backup's files cannot be put back", str(exc))
+        return
+    run.summary["files"] = {"restored": len(written), "hidden_values": sum(len(i.hidden) for i in items),
+                            "missing": missing}
+    absent = [m for m in missing if m != "worker files"]
+    if absent:
+        run.find("restore:files", "high", "The backup lacks files", ", ".join(absent))
+    run.log(f"{len(written)} file(s) put back on an empty root; admin to-do list: {len(core.todo(b))} item(s)")
+
+
+async def sign_in(stack, env: dict, run: TestRun, restored: dict[str, int]) -> None:
+    """Start the web service on the restored database and sign in as an admin of the backup."""
+    if not restored.get("admins"):
+        return                                   # compare() already found the empty table
+    code, out = await stack("exec", "-T", "db", "psql", "-U", "city", "-d", "city", "-At", "-c",
+                            "SELECT name FROM admins WHERE role = 'admin' ORDER BY id LIMIT 1", env=env)
+    admin = out.strip().splitlines()[0] if code == 0 and out.strip() else ""
+    code, out = await stack("up", "-d", "--wait", "--wait-timeout", "180", "--pull", "never", "web",
+                            timeout=300, env=env)
+    if not admin or code != 0:
+        run.find("restore:signin", "critical", "The restored database does not start the website",
+                 core.safe_tail(out) or "no admin in the dump")
+        return
+    # The password is the throwaway's own; the dump keeps only the admin's Argon2 hash.
+    code, out = await stack("exec", "-T", "web", "city", "admin", "reset-password", admin, "--generate",
+                            timeout=60, env=env)
+    m = re.search(r"store it in your password manager\):\s*\n(\S+)", out)
+    if code != 0 or not m:
+        raise RuntimeError("could not set a password on the throwaway copy")
+    code, out = await stack("run", "--rm", "--pull", "never", "-e", f"PROBE_PASSWORD={m.group(1)}",
+                            "-e", f"PROBE_ADMIN={admin}", "-e", "PROBE_ONLY=login", "probe", timeout=300, env=env)
+    run.summary["signed_in"] = code == 0
+    if code != 0:
+        run.find("restore:signin", "critical", "An admin of the backup cannot sign in to the restored copy",
+                 core.safe_tail(out.replace(m.group(1), "(password)")))
+    else:
+        run.log("signed in to the restored copy")
 
 
 def compare(run: TestRun, restored: dict[str, int], live: dict[str, int]) -> None:

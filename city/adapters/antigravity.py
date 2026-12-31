@@ -23,56 +23,32 @@ folders), so the CLI runs with --dangerously-skip-permissions.
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import secrets
-import shlex
-import shutil
 import subprocess
-import tempfile
 import threading
 import time
-from pathlib import Path
 
+from city.adapters import cli_base as base
+from city.adapters.cli_base import CODE_FILE, home, model_args, prompt_args
 from city.adapters.common import (AdapterError, build_prompt, progress, quota_fields, run_streaming,
                                  unreachable_fields)
 
 DEFAULT_MODEL = "antigravity default"
-AGY = shlex.split(os.environ.get("CITY_ANTIGRAVITY_BIN") or shutil.which("antigravity")
-                  or "/usr/local/bin/antigravity")
-PAID_ENV = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI")
-CODE_FILE = Path(os.environ.get("CITY_SIGNIN_CODE_FILE") or "/tmp/signin-code")
-# The CLI passes the prompt as one argument: Linux caps one argument at 128 KiB.
-MAX_ARG_PROMPT = 100_000
+AGY = base.command("antigravity", "CITY_ANTIGRAVITY_BIN")
 
 USAGE_RE = re.compile(r"Remaining\s+(\d{1,3})%\s+(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 QUOTA_HIT_RE = re.compile(r"(weekly limit|quota (has been )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED)", re.I)
 QUOTA_RE = re.compile(r"(quota|rate limit|429|too many requests|limit reached)", re.I)
-SIGNED_IN_RE = re.compile(r"^Signed in as ", re.M)
-
-
-def home() -> Path:
-    d = Path(os.environ.get("CITY_LOGIN_DIR") or "/login")
-    if not d.is_dir():
-        raise AdapterError(f"the worker's login folder {d} is missing")
-    return d
 
 
 def agy_env() -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in PAID_ENV}
-    env.update({"HOME": str(home()), "NO_COLOR": "1"})
-    return env
+    return base.clean_env("antigravity", HOME=str(home()))
 
 
 def login_status(env: dict) -> tuple[bool, str]:
-    try:
-        p = subprocess.run([*AGY, "login", "--status"], capture_output=True, text=True, timeout=60, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AdapterError(f"antigravity does not start: {exc}") from None
-    text = " ".join((p.stdout + " " + p.stderr).split())
-    return p.returncode == 0 and "Signed in" in text, text
+    code, text = base.ask([*AGY, "login", "--status"], env)
+    return code == 0 and "Signed in" in text, " ".join(text.split())
 
 
 def require_login(env: dict) -> None:
@@ -82,37 +58,14 @@ def require_login(env: dict) -> None:
                            f" ({status[:200] or 'no status'})")
 
 
-def model_args() -> list[str]:
-    model = os.environ.get("CITY_MODEL", "")
-    return ["--model", model] if model else []
-
-
-def prompt_args(prompt: str, scratch: str = "/tmp") -> list[str]:
-    """The prompt as one argument, or, when too long, a file the CLI may read."""
-    if len(prompt.encode()) <= MAX_ARG_PROMPT:
-        return ["-p", prompt]
-    path = Path(scratch) / "city-prompt.md"
-    path.write_text(prompt, encoding="utf-8")
-    return ["--add-dir", scratch, "-p", f"Your full task is in the file {path}. Read it completely, then do it."]
-
-
 def base_cmd(prompt: str, timeout: float) -> list[str]:
-    return [*AGY, *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
+    return [*AGY, *base.files_args(), *prompt_args(prompt), "--dangerously-skip-permissions", "--output-format", "json",
             "--print-timeout", f"{max(60, int(timeout))}s", *model_args()]
 
 
 def parse_result(lines: list[str]) -> dict:
     """The JSON object the CLI prints last in --output-format json."""
-    for line in reversed(lines):
-        text = line.strip()
-        if text.startswith("{") and text.endswith("}"):
-            try:
-                data = json.loads(text)
-            except ValueError:
-                continue
-            if isinstance(data, dict) and "status" in data:
-                return data
-    return {}
+    return base.json_result(lines, lambda data: "status" in data)
 
 
 def parse_usage(text: str) -> tuple[int, str] | None:
@@ -121,12 +74,7 @@ def parse_usage(text: str) -> tuple[int, str] | None:
 
 
 def usage(env: dict) -> tuple[int, str] | None:
-    try:
-        p = subprocess.run([*AGY, "usage"], capture_output=True, text=True, timeout=60, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return parse_usage(p.stdout + "\n" + p.stderr)
+    return base.ask_usage([*AGY, "usage"], env, parse_usage)
 
 
 def quota_check(lines: list[str], code: int, result: dict, env: dict) -> dict:
@@ -135,31 +83,24 @@ def quota_check(lines: list[str], code: int, result: dict, env: dict) -> dict:
         return {}
     fields = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code)
     left = usage(env)
-    if left and left[0] == 0:
-        fields = {"quota": True, "resets_at": left[1].replace("Z", "+00:00"),
-                  "quota_message": fields.get("quota_message") or f"weekly limit used up (resets {left[1]})"}
-    elif fields and left and not fields.get("resets_at"):
-        fields["resets_at"] = left[1].replace("Z", "+00:00")
-    return fields
+    if not left:
+        return fields
+    return base.with_usage(fields, left[0] == 0, left[1].replace("Z", "+00:00"),
+                           f"weekly limit used up (resets {left[1]})")
 
 
-def finish(code: int, lines: list[str], env: dict) -> tuple[dict, dict]:
+def finish(code: int, lines: list[str], env: dict) -> tuple[int, dict]:
     result = parse_result(lines)
-    extra: dict = {"model": os.environ.get("CITY_MODEL") or DEFAULT_MODEL}
-    answer = str(result.get("response") or "").strip()
-    if answer:
-        extra["summary"] = answer[-8000:]
-    tokens = (result.get("usage") or {}).get("total_tokens")
-    if isinstance(tokens, int) and tokens >= 0:
-        extra["tokens_used"] = tokens
+    if code == 0 and result.get("status") not in (None, "SUCCESS"):
+        code = 1
+    extra = base.report_fields(DEFAULT_MODEL, str(result.get("response") or ""),
+                               (result.get("usage") or {}).get("total_tokens"))
     quota = quota_check(lines, code, result, env)
     if quota:
         extra.update(quota, error="Antigravity stopped: weekly limit of the free Google plan (see the log)")
     elif lost := unreachable_fields(lines, code):
         extra.update(lost)
-    elif code == 0 and result and result.get("status") != "SUCCESS":
-        extra["error"] = f"Antigravity ended with status {result.get('status')!r}"
-    return result, extra
+    return code, extra
 
 
 def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
@@ -167,9 +108,7 @@ def run(job: dict, timeout: float, watch=None) -> tuple[int, list[str], dict]:
     require_login(env)
     progress("running antigravity (headless)")
     code, lines = run_streaming(base_cmd(build_prompt(job), timeout), env, timeout, watch=watch)
-    if code == 0 and parse_result(lines).get("status") not in (None, "SUCCESS"):
-        code = 1
-    _, extra = finish(code, lines, env)
+    code, extra = finish(code, lines, env)
     return code, lines, extra
 
 
@@ -182,38 +121,21 @@ def handoff(job: dict, prompt: str, name: str, timeout: float) -> tuple[int, lis
     return code, lines, quota_check(lines, code, parse_result(lines), env)
 
 
-TEST_FILE = "city-check.txt"
-TEST_QUESTION = (f"Run the shell command `cat {TEST_FILE}` in the current folder, then reply with the exact"
-                 " text it printed and nothing else.")
-
-
 def test() -> dict:
-    """One short task that needs the CLI's command tool: the answer is a random code
-    only the file holds, so a plain question cannot pass it."""
     env = agy_env()
     require_login(env)
-    scratch = tempfile.mkdtemp(prefix="city-test-")
-    code_word = f"city-{secrets.token_hex(4)}"
-    Path(scratch, TEST_FILE).write_text(code_word + "\n")
-    started = time.monotonic()
-    code, lines = run_streaming(base_cmd(TEST_QUESTION, 300), env, 300, cwd=scratch, echo=lambda *a, **k: None)
-    result, extra = finish(code, lines, env)
-    answer = " ".join(str(result.get("response") or "").split())[:200]
-    out: dict = {"model": extra["model"], "answer": answer, "answer_seconds": round(time.monotonic() - started),
-                 "login": "Google account", "question": "read a random code from a file with a shell command"}
-    left = usage(env)
-    if left:
-        out["weekly_left"] = f"{left[0]}% (resets {left[1]})"
-    if extra.get("quota"):
-        return {**out, "ok": False, "quota": True, "resets_at": extra.get("resets_at"),
-                "error": "weekly limit of the free Google plan is used up"}
-    if code != 0 or result.get("status") != "SUCCESS":
-        tail = " ".join(" ".join(lines[-6:]).split())[:400]
-        return {**out, "ok": False, "error": f"antigravity exited with code {code}: {tail}"}
-    out["ok"] = code_word in answer
-    if not out["ok"]:
-        out["error"] = f"Antigravity answered {answer!r} instead of the code in {TEST_FILE}: commands do not work"
-    return out
+
+    def attempt(question, scratch):
+        code, lines = base.quiet_run(base_cmd(question, 300), env, scratch)
+        code, extra = finish(code, lines, env)
+        return code, lines, extra
+
+    def details():
+        left = usage(env)
+        return {"weekly_left": f"{left[0]}% (resets {left[1]})"} if left else {}
+
+    return base.shell_test("antigravity", "Google account", attempt, details=details,
+                           limit="weekly limit of the free Google plan is used up")
 
 
 def login(wait_seconds: float = 840, poll: float = 1.0) -> dict:
@@ -222,12 +144,8 @@ def login(wait_seconds: float = 840, poll: float = 1.0) -> dict:
     env = agy_env()
     ok, status = login_status(env)
     if ok:
-        print(f"Already signed in ({status[:120]}). To use another account, press Log out first.", flush=True)
-        return {"ok": True, "logged_in": True, "already": True}
-    try:
-        CODE_FILE.unlink()
-    except OSError:
-        pass
+        return base.already_signed_in(f" ({status[:120]})")
+    base.forget_code(CODE_FILE)
     print("Starting the Google sign-in. Open the link below, sign in with the Google account made for the"
           " city, then paste the authorization code into the box on this page.", flush=True)
     proc = subprocess.Popen([*AGY, "login", "--no-browser"], env=env, cwd=str(home()), stdin=subprocess.PIPE,
@@ -247,22 +165,16 @@ def login(wait_seconds: float = 840, poll: float = 1.0) -> dict:
     deadline = time.monotonic() + wait_seconds
     sent = False
     while proc.poll() is None and time.monotonic() < deadline:
-        if not sent and CODE_FILE.exists():
-            code = CODE_FILE.read_text(errors="replace").strip()
-            CODE_FILE.unlink(missing_ok=True)
-            if code:
-                proc.stdin.write((code + "\n").encode())
-                proc.stdin.flush()
-                sent = True
-                print("\nCode received, checking it...", flush=True)
+        if not sent and (code := base.pasted_code(CODE_FILE)):
+            proc.stdin.write((code + "\n").encode())
+            proc.stdin.flush()
+            sent = True
+            print("\nCode received, checking it...", flush=True)
         time.sleep(poll)
     if proc.poll() is None:
         proc.kill()
     proc.wait()
     reader.join(timeout=5)
     ok, status = login_status(env)
-    result = {"ok": ok, "logged_in": ok, "exit_code": proc.returncode}
-    if not ok:
-        hint = "no code was pasted in time" if not sent else " ".join("".join(output).split())[-300:]
-        result["error"] = f"not signed in ({status[:120]}): {hint}"
-    return result
+    hint = "no code was pasted in time" if not sent else " ".join("".join(output).split())[-300:]
+    return base.signed_in_result(ok, proc.returncode, f" ({status[:120]}): {hint}")

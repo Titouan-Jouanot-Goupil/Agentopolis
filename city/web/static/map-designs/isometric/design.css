@@ -1,0 +1,81 @@
+/* Isometric: 3D blocks. The site refuses inline styles, so each cell (ix, iy) and height (ih)
+   from city/web/maplayout.py has a class here. --turn is set by city-map.js. */
+.city-scene[data-design="isometric"] { --map-ink: #233038; --map-line: #9fb0a4; --map-link: #1d4f91; border-color: #65746b; background: #dfe9e4; image-rendering: auto; }
+.city-scene[data-design="isometric"] .map-layout-isometric { display: block; container-type: inline-size; }
+.city-scene[data-design="isometric"] .map-legend { font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="isometric"] .map-legend ul { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0 1rem; }
+.city-scene[data-design="isometric"] .map-legend li, .city-scene[data-design="isometric"] .map-legend-planner { margin: 0; padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="isometric"] .map-legend a { color: var(--map-link); display: inline-block; padding: .15rem 0; }
+.city-scene[data-design="isometric"] .map-legend b { display: inline-block; min-width: 1.5rem; padding: 0 .25rem; border: 1px solid var(--map-ink); border-radius: 3px; text-align: center; }
+.city-scene[data-design="isometric"] .project-district, .city-scene[data-design="isometric"] .city-centre { display: none; }
+.city-scene[data-design="isometric"] .iso-turn { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--map-ink); text-align: center; }
+.city-scene[data-design="isometric"] .iso-turn button { flex: none; min-width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 1.3rem; }
+.city-scene[data-design="isometric"] .iso-view { position: relative; overflow: hidden; height: calc(var(--cell) * (var(--n) * .75 + 1.3)); touch-action: pan-y; cursor: grab; user-select: none; }
+.city-scene[data-design="isometric"] .iso-n3 { --n: 5; --cell: calc(min(100cqw, 46rem) / 7.4); }
+.city-scene[data-design="isometric"] .iso-n5 { --n: 7; --cell: calc(min(100cqw, 54rem) / 10.2); }
+.city-scene[data-design="isometric"] .iso-ground { position: absolute; left: 50%; bottom: calc(var(--cell) * var(--n) * -.12); width: calc(var(--cell) * var(--n)); height: calc(var(--cell) * var(--n)); margin-left: calc(var(--cell) * var(--n) / -2); transform-style: preserve-3d; transform: rotateX(58deg) rotateZ(calc(45deg + var(--turn, 0deg))); transition: transform .45s ease; background: #6f7b78 linear-gradient(#a9bf9c, #a9bf9c) center / calc(100% - var(--cell) * 2) calc(100% - var(--cell) * 2) no-repeat; box-shadow: 0 0 0 2px #4d5956; }
+.city-scene[data-design="isometric"] .iso-block { --w: .62; --d: .62; --h: .3; --side: #cfd8dc; position: absolute; left: calc(var(--cell) * (var(--x) + (1 - var(--w)) / 2)); top: calc(var(--cell) * (var(--y) + (1 - var(--d)) / 2)); width: calc(var(--cell) * var(--w)); height: calc(var(--cell) * var(--d)); transform-style: preserve-3d; color: var(--map-ink); text-decoration: none; }
+.city-scene[data-design="isometric"] .iso-block > i { position: absolute; box-sizing: border-box; border: 1px solid #4d5956; background: var(--side); }
+.city-scene[data-design="isometric"] .iso-block > .iso-top { inset: 0; transform: translateZ(calc(var(--cell) * var(--h))); background: var(--roof); }
+.city-scene[data-design="isometric"] .iso-block > .iso-south { left: 0; top: 100%; width: 100%; height: calc(var(--cell) * var(--h)); transform-origin: top; transform: rotateX(90deg); }
+.city-scene[data-design="isometric"] .iso-block > .iso-north { left: 0; top: 0; width: 100%; height: calc(var(--cell) * var(--h)); transform-origin: top; transform: rotateX(90deg); }
+.city-scene[data-design="isometric"] .iso-block > .iso-west { left: 0; top: 0; width: calc(var(--cell) * var(--h)); height: 100%; transform-origin: left; transform: rotateY(-90deg); filter: brightness(.82); }
+.city-scene[data-design="isometric"] .iso-block > .iso-east { left: 100%; top: 0; width: calc(var(--cell) * var(--h)); height: 100%; transform-origin: left; transform: rotateY(-90deg); filter: brightness(.82); }
+.city-scene[data-design="isometric"] .iso-tag { position: absolute; left: 50%; top: 50%; margin: -1.5rem 0 0 -4.5rem; padding: 0; width: 9rem; text-align: center; font-size: .8rem; line-height: 1.2; font-weight: 700; pointer-events: none; transform-origin: 50% 1.5rem; transform: translateZ(calc(var(--cell) * var(--h) + .3rem)) rotateZ(calc(-45deg - var(--turn, 0deg))) rotateX(-58deg); transition: transform .45s ease; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.city-scene[data-design="isometric"] .iso-tag b { padding: 0 .2rem; border: 1px solid var(--map-ink); border-radius: 3px; background: #fff; }
+.city-scene[data-design="isometric"] .iso-name { display: none; }
+.city-scene[data-design="isometric"] .iso-building { --roof: #f3e6c4; --side: repeating-linear-gradient(0deg, #e9d9ae 0 .28rem, #6b7f8c .28rem .48rem); }
+.city-scene[data-design="isometric"] .iso-building.ih0 { --roof: #c9d2cc; --side: #b4bfb8; }
+.city-scene[data-design="isometric"] .iso-tower { --w: .54; --d: .54; --h: 2; --roof: #39505f; --side: repeating-linear-gradient(0deg, #5c7685 0 .4rem, #39505f .4rem .6rem); }
+.city-scene[data-design="isometric"] .iso-tower.red { --roof: #7d2f2a; --side: repeating-linear-gradient(0deg, #a4544e 0 .4rem, #7d2f2a .4rem .6rem); }
+.city-scene[data-design="isometric"] .iso-tower .iso-tag { font-size: 1.3rem; }
+.city-scene[data-design="isometric"] .iso-block > .iso-beam { display: none; left: 50%; top: 50%; width: calc(var(--cell) * 1.5); height: calc(var(--cell) * .5); margin-top: calc(var(--cell) * -.25); border: 0; clip-path: polygon(0 50%, 100% 0, 100% 100%); background: linear-gradient(90deg, #ffb52e, transparent); transform-origin: left; transform: translateZ(calc(var(--cell) * var(--h) + 2px)); animation: isometric-beam 4s linear infinite; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="isometric"] .iso-tower.active-run > .iso-beam { display: block; }
+.city-scene[data-design="isometric"] .iso-car { --w: .44; --d: .26; --h: .2; --roof: #ff9d3c; --side: #d97a1f; }
+.city-scene[data-design="isometric"] .car-sleeping, .city-scene[data-design="isometric"] .car-disabled, .city-scene[data-design="isometric"] .car-locked { --roof: #9aa5ab; --side: #7d888e; }
+.city-scene[data-design="isometric"] .car-error { --roof: #d9534a; --side: #a93a33; }
+.city-scene[data-design="isometric"] .iside0 { margin-top: calc(var(--cell) * .45); }
+.city-scene[data-design="isometric"] .iside1 { --w: .26; --d: .44; margin-left: calc(var(--cell) * .45); }
+.city-scene[data-design="isometric"] .iside2 { margin-top: calc(var(--cell) * -.45); }
+.city-scene[data-design="isometric"] .iside3 { --w: .26; --d: .44; margin-left: calc(var(--cell) * -.45); }
+.city-scene[data-design="isometric"] .iso-car.is-working { animation: isometric-drive 2s ease-in-out infinite alternate; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="isometric"] .iso-car.iside1.is-working, .city-scene[data-design="isometric"] .iso-car.iside3.is-working { animation-name: isometric-drive-y; }
+.city-scene[data-design="isometric"] .iso-block > i > .iso-lights { position: absolute; inset: 1px; display: grid; gap: 1px; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.city-scene[data-design="isometric"] .iso-block > .iso-east > .iso-lights, .city-scene[data-design="isometric"] .iso-block > .iso-west > .iso-lights { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(6, minmax(0, 1fr)); }
+.city-scene[data-design="isometric"] .iso-lights b { display: block; background: #ffd84a; box-shadow: 0 0 2px #ffb52e; }
+.city-scene[data-design="isometric"] .iso-block > .iso-mast { left: 50%; top: 50%; width: 3px; height: calc(var(--cell) * .55); margin-left: -1px; border: 0; background: #d98a1f; transform-origin: top; transform: translateZ(calc(var(--cell) * var(--h))) rotateX(90deg); }
+.city-scene[data-design="isometric"] .iso-block > .iso-jib { left: 50%; top: 50%; width: calc(var(--cell) * .5); height: 3px; margin-top: -1px; border: 0; background: #d98a1f; transform: translateZ(calc(var(--cell) * (var(--h) + .55))); }
+.city-scene[data-design="isometric"] .iso-n-review, .city-scene[data-design="isometric"] .iso-n-done { padding: 0 .15rem; border-radius: 3px; background: #fff; }
+.city-scene[data-design="isometric"] .iso-truck { --w: .3; --d: .18; --h: .14; --roof: #3b8f5a; --side: #2a6b42; pointer-events: none; opacity: 0; animation: isometric-truck 4s ease-in forwards; animation-delay: calc(-1 * var(--elapsed, 0s)); }
+html.animations-off .city-scene[data-design="isometric"] .iso-truck { display: none; }
+.city-scene[data-design="isometric"] .iso-block:focus-visible { outline: none; }
+.city-scene[data-design="isometric"] .iso-block:focus-visible > .iso-top { outline: 3px solid #1d4f91; }
+.city-scene[data-design="isometric"] .iso-block:focus-visible > .iso-tag { outline: 3px solid #1d4f91; }
+html.animations-off .city-scene[data-design="isometric"] .iso-ground, html.animations-off .city-scene[data-design="isometric"] .iso-tag { transition: none; }
+.city-scene[data-design="isometric"] .ix0 { --x: 0; }
+.city-scene[data-design="isometric"] .ix1 { --x: 1; }
+.city-scene[data-design="isometric"] .ix2 { --x: 2; }
+.city-scene[data-design="isometric"] .ix3 { --x: 3; }
+.city-scene[data-design="isometric"] .ix4 { --x: 4; }
+.city-scene[data-design="isometric"] .ix5 { --x: 5; }
+.city-scene[data-design="isometric"] .ix6 { --x: 6; }
+.city-scene[data-design="isometric"] .iy0 { --y: 0; }
+.city-scene[data-design="isometric"] .iy1 { --y: 1; }
+.city-scene[data-design="isometric"] .iy2 { --y: 2; }
+.city-scene[data-design="isometric"] .iy3 { --y: 3; }
+.city-scene[data-design="isometric"] .iy4 { --y: 4; }
+.city-scene[data-design="isometric"] .iy5 { --y: 5; }
+.city-scene[data-design="isometric"] .iy6 { --y: 6; }
+.city-scene[data-design="isometric"] .ih0 { --h: 0.3; }
+.city-scene[data-design="isometric"] .ih1 { --h: 0.54; }
+.city-scene[data-design="isometric"] .ih2 { --h: 0.78; }
+.city-scene[data-design="isometric"] .ih3 { --h: 1.02; }
+.city-scene[data-design="isometric"] .ih4 { --h: 1.26; }
+.city-scene[data-design="isometric"] .ih5 { --h: 1.5; }
+.city-scene[data-design="isometric"] .ih6 { --h: 1.74; }
+.city-scene[data-design="isometric"] .ih7 { --h: 1.98; }
+.city-scene[data-design="isometric"] .ih8 { --h: 2.22; }
+@keyframes isometric-beam { from { transform: translateZ(calc(var(--cell) * var(--h) + 2px)) rotateZ(0); } to { transform: translateZ(calc(var(--cell) * var(--h) + 2px)) rotateZ(360deg); } }
+@keyframes isometric-drive { from { transform: translateX(calc(var(--cell) * -.2)); } to { transform: translateX(calc(var(--cell) * .2)); } }
+@keyframes isometric-drive-y { from { transform: translateY(calc(var(--cell) * -.2)); } to { transform: translateY(calc(var(--cell) * .2)); } }
+@keyframes isometric-truck { 0% { opacity: 1; transform: translate(0, 0); } 20% { opacity: 1; transform: translate(calc(var(--cell) * .5), 0); } 60% { opacity: 1; transform: translate(calc(var(--cell) * .5), calc(var(--cell) * var(--dy))); } 95% { opacity: 1; transform: translate(calc(var(--cell) * var(--dx)), calc(var(--cell) * var(--dy))); } 100% { opacity: 0; transform: translate(calc(var(--cell) * var(--dx)), calc(var(--cell) * var(--dy))); } }

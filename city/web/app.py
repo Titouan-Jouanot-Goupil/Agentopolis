@@ -6,6 +6,7 @@ and the inner app is mounted at base_path. Anything else is a 404.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from contextlib import asynccontextmanager
@@ -27,8 +28,10 @@ from city.auth.sessions import SessionManager
 from city.auth.throttle import Throttle
 from city.config import Settings
 from city.store import Store
+from city.news import latest
 from city.version import version_text
-from city.web import pages
+from city.web import i18n, pages
+from city.web.localtime import LocalTime, fmt_dt, fmt_time, utc_time
 from city.web.help import HELP
 
 log = logging.getLogger("city.web")
@@ -94,35 +97,46 @@ def create_app(
     inner.state.throttle = Throttle(
         store, settings.login_max_failures, timedelta(minutes=settings.login_lock_minutes)
     )
+    inner.state.login_gate, inner.state.logins_waiting = asyncio.Semaphore(2), 0
+    inner.state.live_cache_seconds = 0.0      # the server shares one reading of the city between viewers (city/cli.py)
     inner.state.csrf = PreSessionCsrf(session_key)
     # Signs the preview links (city.web.routes.city): derived, never the session key itself.
     inner.state.preview_key = hashlib.sha256(b"city-preview\0" + session_key.encode()).digest()
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["base_path"] = base
     templates.env.globals["city_version"] = version_text()     # shown to signed-in admins only
+    templates.env.globals["news_version"] = latest()              # the menu's "something new" dot
     templates.env.globals["help_text"] = HELP.__getitem__        # an unknown key fails loudly
-    templates.env.filters["dt"] = pages.fmt_dt
+    i18n.install(templates.env)
+    templates.env.filters["dt"] = fmt_dt
+    templates.env.filters["hm"] = fmt_time
+    templates.env.filters["utc_time"] = utc_time
     templates.env.filters["ago"] = pages.fmt_ago
     templates.env.filters["plain"] = pages.plain
     templates.env.filters["size"] = pages.fmt_size
     inner.state.templates = templates
 
-    from city.web.routes import admin_notes, api, city, guest, health, jobs, login, planner, projects, security, settings as settings_routes, status, usage, workers
+    from city.web.routes import accounts, admin_notes, api, chat as chat_routes, city, guest, health, jobs, language, login, news, planner, projects, schedule, security, settings as settings_routes, status, usage, workers
 
     inner.include_router(guest.router)
     inner.include_router(health.router)
     inner.include_router(login.router)
+    inner.include_router(language.router)
     if records is not None:
         inner.include_router(projects.router)
         inner.include_router(jobs.router)
         inner.include_router(workers.router)
         inner.include_router(settings_routes.router)
         inner.include_router(planner.router)
+        inner.include_router(schedule.router)
+        inner.include_router(news.router)
         inner.include_router(status.router)
         inner.include_router(usage.router)
         inner.include_router(admin_notes.router)
         inner.include_router(security.router)
         inner.include_router(api.router)
+        inner.include_router(chat_routes.router)
+        inner.include_router(accounts.router)
         inner.include_router(city.router)
 
     @inner.exception_handler(pages.LoginRequired)
@@ -130,6 +144,12 @@ def create_app(
         if request.headers.get("hx-request"):
             return Response(status_code=401, headers={"HX-Redirect": base + "/"})
         return RedirectResponse(base + "/", status_code=303)
+
+    @inner.exception_handler(pages.MembersOnlyChat)
+    async def members_only_chat(request: Request, _exc) -> Response:
+        if request.method == "GET" and not request.headers.get("hx-request"):
+            return RedirectResponse(base + "/chat", status_code=303)
+        return Response("Members can only use the chat.", status_code=403)
 
     @inner.exception_handler(api.ApiError)
     async def api_error(_request: Request, exc: api.ApiError) -> Response:
@@ -165,7 +185,7 @@ def create_app(
                 await on_shutdown()
 
     outer = Starlette(
-        routes=[Route(base, to_base, methods=["GET", "HEAD", "POST"]), Mount(base, app=inner)],
+        routes=[Route(base, to_base, methods=["GET", "HEAD", "POST"]), Mount(base, app=LocalTime(i18n.Language(inner), lambda: inner.state.settings.display_timezone))],
         lifespan=lifespan,
     )
     outer.state.inner = inner

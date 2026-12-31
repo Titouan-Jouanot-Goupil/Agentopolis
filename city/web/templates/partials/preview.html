@@ -1,22 +1,22 @@
 {% set p = preview %}
 <section class="panel" id="preview"{% if p and p.status in ("pending", "building") %} hx-get="{{ base_path }}/jobs/{{ job.id }}/preview" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
-  <h2>Preview and build check</h2>
-  {% if p and p.requested_by in ("city", "planner") %}<p class="muted small">Built {{ "by the city when the job reached review" if p.requested_by == "city" else "at the planner's request" }}: the planner reads this result as the job's build check.</p>{% endif %}
+  <h2>{% trans %}Preview and build check{% endtrans %}</h2>
+  {% if p and p.requested_by in ("city", "planner") %}<p class="muted small">{% trans requested_by=_("by the city when the job reached review") if p.requested_by == "city" else _("at the planner's request") %}Built {{ requested_by }}: the planner reads this result as the job's build check.{% endtrans %}</p>{% endif %}
   {% if p and p.status == "ready" %}
-  <p><a class="button" href="{{ base_path }}/preview/{{ job.id }}/" data-preview-standalone="{{ base_path }}/jobs/{{ job.id }}/preview/view" target="_blank" rel="noopener noreferrer">Open the preview</a>
-    <span class="muted small">built from {{ (p.head or "")[:10] }} {{ p.finished_at | ago }}{% if diff and diff.head and p.head and diff.head != p.head %}; <strong>the branch moved since</strong> ({{ diff.head[:10] }}): build it again{% endif %}. It opens in its own sandbox: it cannot reach the city with your session.</span></p>
+  <p><a class="button" href="{{ base_path }}/preview/{{ job.id }}/" data-preview-standalone="{{ base_path }}/jobs/{{ job.id }}/preview/view" target="_blank" rel="noopener noreferrer">{% trans %}Open the preview{% endtrans %}</a>
+    <span class="muted small">{% trans head=(p.head or "")[:10] %}built from {{ head }}{% endtrans %} {{ p.finished_at | ago }}{% if diff and diff.head and p.head and diff.head != p.head %}; {% trans head=diff.head[:10] %}<strong>the branch moved since</strong> ({{ head }}): build it again{% endtrans %}{% endif %}. {% trans %}It opens in its own sandbox: it cannot reach the city with your session.{% endtrans %}</span></p>
   {% elif p and p.status == "failed" %}
-  <p class="error">The last build failed: {{ p.error }}</p>
+  <p class="error">{% trans error=p.error %}The last build failed: {{ error }}{% endtrans %}</p>
   {% elif p and p.status in ("pending", "building") %}
-  <p><span class="dot amber"></span> {{ "Waiting for a free slot (a build counts toward max_running)" if p.status == "pending" else "Building" }}…</p>
+  <p><span class="dot amber"></span> {{ _("Waiting for a free slot (a build counts toward max_running)") if p.status == "pending" else _("Building") }}…</p>
   {% else %}
-  <p class="muted">Builds this job's branch with the project's commands (<code>{{ project.install_cmd or "no install" }}</code>, <code>{{ project.build_cmd or "no build" }}</code>, output <code>{{ project.output_dir or "." }}</code>) in a sandboxed container, then serves it here behind your login.</p>
+  <p class="muted">{% trans install_cmd=project.install_cmd or _("no install"), build_cmd=project.build_cmd or _("no build"), output_dir=project.output_dir or "." %}Builds this job's branch with the project's commands (<code>{{ install_cmd }}</code>, <code>{{ build_cmd }}</code>, output <code>{{ output_dir }}</code>) in a sandboxed container, then serves it here behind your login.{% endtrans %}</p>
   {% endif %}
   {% if not p or p.status in ("ready", "failed") %}
   <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/preview" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button type="submit"{% if p %} class="secondary"{% endif %}>{{ "Build again" if p else "Build the preview" }}</button>
+    <button type="submit"{% if p %} class="secondary"{% endif %}>{{ _("Build again") if p else _("Build the preview") }}</button>
   </form>
   {% endif %}
-  {% if p and p.log %}<details{% if p.status in ("building", "failed") %} open{% endif %}><summary>Build log</summary><pre class="log short">{{ p.log | plain }}</pre></details>{% endif %}
+  {% if p and p.log %}<details{% if p.status in ("building", "failed") %} open{% endif %}><summary>{% trans %}Build log{% endtrans %}</summary><pre class="log short">{{ p.log | plain }}</pre></details>{% endif %}
 </section>

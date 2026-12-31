@@ -5,7 +5,7 @@ A drill job's goal holds its settings, one per line:
     steps: 3            DRILL-1.md .. DRILL-3.md, one commit each
     step_seconds: 5     how long each step takes
     fault: quota        once per job, after the first step: quota | memory
-    check_network: yes  before each step, reach the model server (the tester cuts it)
+    check_network: yes  before each step, check the network is still there (the tester cuts it)
 
 A step already committed (by an earlier run of the job) is skipped, so a run
 that picks the job up after a kill, a quota stop or a handoff finishes it from
@@ -17,7 +17,7 @@ Faults:
   moves to another worker.
 - memory: allocates past the container's memory cap: the kernel stops the
   container, and only it (exit 137, OOMKilled).
-- check_network: when the model server stops answering (the tester cut this
+- check_network: when the network interface is gone (the tester cut this
   container's network), the run stops: outcome "unreachable", and the job goes
   back to ready for a worker that still has its network.
 """
@@ -36,7 +36,8 @@ from city.adapters.common import progress
 
 DEFAULT_MODEL = "none"
 MAX_STEPS = 20
-PING_URL = os.environ.get("CITY_DRILL_PING", "http://ollama:11434/api/version")
+PING_URL = os.environ.get("CITY_DRILL_PING", "")    # empty: look for a network interface instead
+NET_DIR = os.environ.get("CITY_DRILL_NET_DIR", "/sys/class/net")
 PING_TIMEOUT = 10
 QUOTA_RESET = timedelta(minutes=2)
 _SETTING = re.compile(r"^\s*([a-z_]+)\s*:\s*(\S+)\s*$", re.M)
@@ -53,7 +54,14 @@ def settings(goal: str) -> dict:
 
 
 def reachable() -> str | None:
-    """None when the model server answers, else why not."""
+    """None while the container still has its network, else why not. The tester cuts the
+    network by disconnecting the container, which removes its interface (only lo is left)."""
+    if not PING_URL:
+        try:
+            nics = [n for n in os.listdir(NET_DIR) if n != "lo"]
+        except OSError as exc:
+            return f"cannot list {NET_DIR}: {exc}"
+        return None if nics else "no network interface left (only lo)"
     try:
         with urllib.request.urlopen(PING_URL, timeout=PING_TIMEOUT) as r:
             r.read(200)

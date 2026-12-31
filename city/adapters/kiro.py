@@ -22,21 +22,16 @@ from __future__ import annotations
 
 import os
 import re
-import secrets
-import shlex
-import shutil
 import subprocess
-import tempfile
 import time
-from pathlib import Path
 
+from city.adapters import cli_base as base
+from city.adapters.cli_base import home, model_args
 from city.adapters.common import (AdapterError, build_prompt, progress, quota_fields, run_streaming, strip_ansi,
                                  unreachable_fields)
 
 DEFAULT_MODEL = "kiro auto"
-KIRO = shlex.split(os.environ.get("CITY_KIRO_BIN") or shutil.which("kiro-cli") or "/usr/local/bin/kiro-cli")
-PAID_ENV = ("KIRO_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE")
-MAX_ARG_PROMPT = 100_000
+KIRO = base.command("kiro-cli", "CITY_KIRO_BIN")
 SETTINGS = (("app.disableAutoupdates", "true"), ("telemetry.enabled", "false"))
 
 CREDITS_RE = re.compile(r"Credits \(([\d.]+) of ([\d.]+) covered in plan\)")
@@ -47,36 +42,21 @@ QUOTA_RE = re.compile(r"(quota|credits|throttl|rate limit|429|too many requests|
 NOISE_RE = re.compile(r"^\s*(\[tool\]|\[sandbox\]|[▰▱]+ |Logging in)")
 
 
-def home() -> Path:
-    d = Path(os.environ.get("CITY_LOGIN_DIR") or "/login")
-    if not d.is_dir():
-        raise AdapterError(f"the worker's login folder {d} is missing")
-    return d
-
-
 def kiro_env() -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in PAID_ENV}
-    env.update({"HOME": str(home()), "NO_COLOR": "1", "TERM": "dumb"})
-    return env
+    return base.clean_env("kiro", HOME=str(home()), TERM="dumb")
 
 
 def apply_settings(env: dict) -> None:
     for key, value in SETTINGS:
         try:
-            subprocess.run([*KIRO, "settings", key, value], capture_output=True, timeout=60, env=env,
-                           stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+            base.ask([*KIRO, "settings", key, value], env)
+        except AdapterError as exc:
+            progress(f"kiro-cli kept its own setting for {key}: {exc}")
 
 
 def whoami(env: dict) -> tuple[bool, str]:
-    try:
-        p = subprocess.run([*KIRO, "whoami"], capture_output=True, text=True, timeout=60, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AdapterError(f"kiro-cli does not start: {exc}") from None
-    text = " ".join(strip_ansi(p.stdout + " " + p.stderr).split())
-    return p.returncode == 0 and "Logged in" in text, text
+    code, text = base.ask([*KIRO, "whoami"], env)
+    return code == 0 and "Logged in" in text, " ".join(text.split())
 
 
 def require_login(env: dict) -> None:
@@ -86,22 +66,10 @@ def require_login(env: dict) -> None:
                            f" ({status[:200] or 'no status'})")
 
 
-def model_args() -> list[str]:
-    model = os.environ.get("CITY_MODEL", "")
-    return ["--model", model] if model else []
-
-
-def prompt_arg(prompt: str, scratch: str = "/tmp") -> str:
-    if len(prompt.encode()) <= MAX_ARG_PROMPT:
-        return prompt
-    path = Path(scratch) / "city-prompt.md"
-    path.write_text(prompt, encoding="utf-8")
-    return f"Your full task is in the file {path}. Read it completely, then do it."
-
-
 def base_cmd(prompt: str) -> list[str]:
     # The job container is the sandbox: read-only, no capabilities, only the job's folders.
-    return [*KIRO, "chat", "--no-interactive", "--trust-all-tools", *model_args(), prompt_arg(prompt)]
+    return [*KIRO, "chat", "--no-interactive", "--trust-all-tools", *model_args(),
+            base.prompt_text(prompt)]
 
 
 def parse_usage(text: str) -> tuple[float, float, str | None] | None:
@@ -113,12 +81,7 @@ def parse_usage(text: str) -> tuple[float, float, str | None] | None:
 
 
 def usage(env: dict) -> tuple[float, float, str | None] | None:
-    try:
-        p = subprocess.run([*KIRO, "chat", "--no-interactive", "/usage"], capture_output=True, text=True,
-                           timeout=120, env=env, stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return parse_usage(strip_ansi(p.stdout + "\n" + p.stderr))
+    return base.ask_usage([*KIRO, "chat", "--no-interactive", "/usage"], env, parse_usage, timeout=120)
 
 
 def answer_from(lines: list[str]) -> str:
@@ -132,20 +95,14 @@ def quota_check(lines: list[str], code: int, env: dict) -> dict:
         return {}
     fields = quota_fields(lines, QUOTA_HIT_RE, QUOTA_RE, code)
     left = usage(env)
-    if left and left[0] >= left[1] > 0:
-        resets = f"{left[2]}T00:00:00+00:00" if left[2] else None
-        fields = {"quota": True, "resets_at": resets,
-                  "quota_message": fields.get("quota_message") or f"monthly credits used up ({left[0]:g} of {left[1]:g})"}
-    elif fields and left and left[2] and not fields.get("resets_at"):
-        fields["resets_at"] = f"{left[2]}T00:00:00+00:00"
-    return fields
+    if not left:
+        return fields
+    return base.with_usage(fields, left[0] >= left[1] > 0, f"{left[2]}T00:00:00+00:00" if left[2] else None,
+                           f"monthly credits used up ({left[0]:g} of {left[1]:g})")
 
 
 def finish(code: int, lines: list[str], env: dict) -> dict:
-    extra: dict = {"model": os.environ.get("CITY_MODEL") or DEFAULT_MODEL}
-    answer = answer_from(lines)
-    if answer:
-        extra["summary"] = answer[-8000:]
+    extra = base.report_fields(DEFAULT_MODEL, answer_from(lines))
     quota = quota_check(lines, code, env)
     if quota:
         extra.update(quota, error="Kiro stopped: monthly credits of the free plan (see the log)")
@@ -170,38 +127,21 @@ def handoff(job: dict, prompt: str, name: str, timeout: float) -> tuple[int, lis
     return code, lines, quota_check(lines, code, env)
 
 
-TEST_FILE = "city-check.txt"
-TEST_QUESTION = (f"Run the shell command `cat {TEST_FILE}` in the current folder, then reply with the exact"
-                 " text it printed and nothing else.")
-
-
 def test() -> dict:
-    """One short task that needs the shell tool: the answer is a random code only the file holds."""
     env = kiro_env()
     require_login(env)
     apply_settings(env)
-    scratch = tempfile.mkdtemp(prefix="city-test-")
-    code_word = f"city-{secrets.token_hex(4)}"
-    Path(scratch, TEST_FILE).write_text(code_word + "\n")
-    started = time.monotonic()
-    code, lines = run_streaming(base_cmd(TEST_QUESTION), env, 300, cwd=scratch, echo=lambda *a, **k: None)
-    extra = finish(code, lines, env)
-    answer = " ".join(answer_from(lines).split())[:200]
-    out: dict = {"model": extra["model"], "answer": answer, "answer_seconds": round(time.monotonic() - started),
-                 "login": "AWS Builder ID", "question": "read a random code from a file with a shell command"}
-    left = usage(env)
-    if left:
-        out["credits"] = f"{left[0]:g} of {left[1]:g} used" + (f" (resets {left[2]})" if left[2] else "")
-    if extra.get("quota"):
-        return {**out, "ok": False, "quota": True, "resets_at": extra.get("resets_at"),
-                "error": "the free plan's monthly credits are used up"}
-    if code != 0:
-        tail = " ".join(" ".join(lines[-6:]).split())[:400]
-        return {**out, "ok": False, "error": f"kiro-cli exited with code {code}: {tail}"}
-    out["ok"] = code_word in answer
-    if not out["ok"]:
-        out["error"] = f"Kiro answered {answer!r} instead of the code in {TEST_FILE}: commands do not work"
-    return out
+
+    def attempt(question, scratch):
+        code, lines = base.quiet_run(base_cmd(question), env, scratch)
+        return code, lines, finish(code, lines, env)
+
+    def details():
+        left = usage(env)
+        return {"credits": f"{left[0]:g} of {left[1]:g} used" + (f" (resets {left[2]})" if left[2] else "")} if left else {}
+
+    return base.shell_test("kiro", "AWS Builder ID", attempt, details=details,
+                           limit="the free plan's monthly credits are used up")
 
 
 def login_stream(cmd: list[str], env: dict, timeout: float) -> tuple[int, list[str]]:
@@ -241,15 +181,11 @@ def login() -> dict:
     env = kiro_env()
     ok, status = whoami(env)
     if ok:
-        print(f"Already signed in ({status[:120]}). To use another account, press Log out first.", flush=True)
-        return {"ok": True, "logged_in": True, "already": True}
+        return base.already_signed_in(f" ({status[:120]})")
     apply_settings(env)
     print("Starting the AWS Builder ID sign-in. Open the link below, check the code, sign in with the"
           " Builder ID for the city (free), and approve.", flush=True)
-    code, lines = login_stream([*KIRO, "login", "--license", "free", "--use-device-flow"], env, 840)
+    code, lines = login_stream([*KIRO, "login", "--license", "free", "--use-device-flow"], env, base.SIGNIN_SECONDS)
     ok, status = whoami(env)
-    result = {"ok": ok, "logged_in": ok, "exit_code": code}
-    if not ok:
-        hint = " ".join(answer_from(lines[-6:]).split())[:300]
-        result["error"] = f"not signed in ({status[:120]}). {hint}".strip()
-    return result
+    hint = " ".join(answer_from(lines[-6:]).split())[:300]
+    return base.signed_in_result(ok, code, f" ({status[:120]}). {hint}")

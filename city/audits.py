@@ -3,13 +3,13 @@ audits the city (and optionally the other projects) and files jobs. Shared by th
 (the form on the Planner page), the dispatcher (when to start) and the planner (the prompt).
 
 The settings live in the database (city_state, key "audit_settings"); the last audit's
-UTC date in "audit_last".
+UTC date in "audit_last", with when to try again if that run did not get to work.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 STATE_KEY = "audit_settings"
 LAST_KEY = "audit_last"
@@ -27,6 +27,7 @@ AREA_LABELS = {"bugs": "Bugs and tests", "docs": "Docs", "design": "Design and e
                "security": "Security and disk/perf"}
 DEFAULTS = {"enabled": False, "days": [], "time": "09:00", "areas": list(AREAS), "projects": True, "floor": 5,
             "minutes": 90}
+MAX_TRIES = 3                 # runs of one audit day that stopped before their work
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -80,6 +81,27 @@ def from_form(form) -> tuple[dict, list[str]]:
     settings = normalize({"enabled": enabled, "days": days, "time": time_value, "areas": areas,
                           "projects": form.get("projects") == "on", "floor": floor, "minutes": minutes})
     return settings, errors
+
+
+def try_again(settings: dict, state: dict | None, now: datetime) -> bool:
+    """True when today's audit stopped before its work (a usage limit, a failed start) and may start again."""
+    state = state or {}
+    if not settings.get("enabled") or state.get("date") != now.date().isoformat() or not state.get("again_at"):
+        return False
+    return datetime.fromisoformat(state["again_at"]) <= now
+
+
+def after_run(state: dict | None, status: str, sleep_until: datetime | None, now: datetime) -> dict:
+    """What "audit_last" becomes when an audit run ends: a limit or a failure is tried again the
+    same day, at most MAX_TRIES runs; "busy" (the admin came back) does not count as one."""
+    state = {k: v for k, v in (state or {}).items() if k != "again_at"}
+    tries = int(state.get("tries") or 1)
+    if status == "busy":
+        return {**state, "tries": tries - 1, "again_at": now.isoformat()}
+    if status in ("limit", "failed") and tries < MAX_TRIES:
+        again = max(sleep_until or now, now + timedelta(minutes=30))
+        return {**state, "again_at": again.isoformat()}
+    return state
 
 
 def due(settings: dict, now: datetime, last_date: str | None) -> bool:

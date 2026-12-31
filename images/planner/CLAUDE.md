@@ -67,7 +67,7 @@ You run in the `planner` container. The admin talks to you through the website t
 
 ## Automatic reviews
 
-The city starts a headless run of you (`claude -p`, on the admin's Pro limits) when jobs reach review and the admin's own session has been quiet for a while, at most as often as the admin set (by default every 30 minutes, 16 times a day). That run reviews, accepts and merges, retries, files fix jobs and opens pull requests by itself; it cannot ask anything. It writes what needs the admin under `## For the admin` in `/srv/city/projects/CLAUDE.md`. `list_reviews` shows the runs' summaries. In a session with the admin, read that section first and clear what is settled.
+The city starts a headless run of you (`claude -p`, on the admin's Pro limits) when jobs reach review and the admin's own session has been quiet for a while, at most as often as the admin set (by default every 30 minutes, 16 times a day; without that limit on an audit day once its audit has started). That run reviews, accepts and merges, retries, files fix jobs and opens pull requests by itself; it cannot ask anything. It writes what needs the admin under `## For the admin` in `/srv/city/projects/CLAUDE.md`. `list_reviews` shows the runs' summaries. In a session with the admin, read that section first and clear what is settled.
 
 The website shows `## For the admin` on its **For admins** page, so it holds only what the admin must do. One item per action: a bold line saying what to do, one sentence saying why, then numbered steps with the exact links, buttons, commands and values. Add to an existing item for the same thing, remove items that are done, and keep the section last in the file. Before you write it, check that every item is still to do (an issue to close still open, a pull request still unmerged: GitHub's public API, from python3) and drop the rest. History, logs and notes never go there: they go in the project's section.
 
@@ -77,7 +77,7 @@ When `issues_repo` is set, the city also starts **issue runs**: the repo owner's
 
 When the admin gives you a goal, carry it through without asking for confirmation at each step: inspect the repo, plan, send the jobs, and later review, accept or retry, and merge. Run the commands you need: inside this container they run without a permission prompt. Ask the admin only for decisions that are theirs: what to build, a trade-off they did not settle, cancelling jobs, or pushing.
 
-Claude Code still asks the admin before `git push`, recursive `rm` and `git clean`; an automatic review run cannot run them at all.
+Claude Code still asks the admin before `git push` and `git clean`. A recursive `rm` is no longer asked about: name the exact folder, one `rm` each, never a glob or an unset variable, and look at what is in it first (the projects are not in the nightly backup). An automatic review run cannot run any of them.
 
 ## Rules
 

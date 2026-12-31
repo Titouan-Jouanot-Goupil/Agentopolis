@@ -1,17 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Turn idea into a job · Agentopolis{% endblock %}
+{% block title %}{% trans %}Turn idea into a job{% endtrans %} · Agentopolis{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="{{ base_path }}/jobs/{{ job.id }}">Job {{ job.id }}</a> / turn idea into a job</p>
-<h1>Turn idea into a job</h1>
-<p class="muted">Review and edit the proposal. The new job will be ready for a worker with research capability.</p>
-{% if job.report and job.report.summary %}<section class="panel"><h2>Idea report</h2><pre class="log">{{ job.report.summary | plain }}</pre></section>{% endif %}
+<p class="crumbs"><a href="{{ base_path }}/jobs/{{ job.id }}">{% trans id=job.id %}Job {{ id }}{% endtrans %}</a> / {% trans %}turn idea into a job{% endtrans %}</p>
+<h1>{% trans %}Turn idea into a job{% endtrans %}</h1>
+<p class="muted">{% trans %}Review and edit the proposal. The new job is ready at once for a worker with the capability you choose.{% endtrans %}</p>
+{% if job.report and job.report.summary %}<section class="panel"><h2>{% trans %}Idea report{% endtrans %}</h2><pre class="log">{{ job.report.summary | plain }}</pre></section>{% endif %}
 <form method="post" action="{{ base_path }}/jobs/{{ job.id }}/turn-into-job" class="panel">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label for="title">Title</label><input id="title" name="title" maxlength="200" required value="{{ fields.title }}">
-  <label for="goal">Goal</label><textarea id="goal" name="goal" rows="5" maxlength="20000" required>{{ fields.goal }}</textarea>
-  <label for="done_criteria">Done criteria</label><textarea id="done_criteria" name="done_criteria" rows="3" maxlength="10000">{{ fields.done_criteria }}</textarea>
-  <label for="context">Context</label><textarea id="context" name="context" rows="4" maxlength="50000">{{ fields.context }}</textarea>
-  <button type="submit">Create ready job</button>
-  <a href="{{ base_path }}/jobs/{{ job.id }}">Back</a>
+  <label for="title">{% trans %}Title{% endtrans %}</label><input id="title" name="title" maxlength="200" required value="{{ fields.title }}">
+  <label for="goal">{% trans %}Goal{% endtrans %}</label><textarea id="goal" name="goal" rows="5" maxlength="20000" required>{{ fields.goal }}</textarea>
+  <label for="done_criteria">{% trans %}Done criteria{% endtrans %}</label><textarea id="done_criteria" name="done_criteria" rows="3" maxlength="10000">{{ fields.done_criteria }}</textarea>
+  <label for="context">{% trans %}Context{% endtrans %}</label><textarea id="context" name="context" rows="4" maxlength="50000">{{ fields.context }}</textarea>
+  <label for="capability">{% trans %}Capability{% endtrans %}</label><select id="capability" name="capability">{% for c in capabilities %}<option value="{{ c }}"{% if c == "research" %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+  <button type="submit">{% trans %}Create ready job{% endtrans %}</button>
+  <a href="{{ base_path }}/jobs/{{ job.id }}">{% trans %}Back{% endtrans %}</a>
 </form>
 {% endblock %}

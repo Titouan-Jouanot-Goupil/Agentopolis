@@ -24,5 +24,5 @@ note  = "Copilot Free plan, monthly AI-credit allowance (size not published)"
 # equivalent_usd_per_million_tokens = 0.00   # USD per 1 M tokens, from the provider's pricing page
 
 [limits]
-reset       = "backoff"            # the CLI gives no reset time; back off and retry
+reset       = "monthly"            # the CLI gives no reset time; GitHub resets on the 1st, 00:00 UTC
 job_minutes = 45

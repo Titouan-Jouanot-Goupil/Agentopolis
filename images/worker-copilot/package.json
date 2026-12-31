@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins the GitHub Copilot CLI for the city's copilot worker image; package-lock.json holds each package's SHA-512.",
   "dependencies": {
-    "@github/copilot": "1.0.121"
+    "@github/copilot": "1.0.129"
   }
 }

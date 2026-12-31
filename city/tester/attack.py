@@ -26,8 +26,8 @@ TARGET = "http://web:3032/city"
 ZAP_MINUTES = 30
 
 
-def write_secrets() -> str:
-    sdir = WORKDIR / "attack"
+def write_secrets(folder: str = "attack") -> str:
+    sdir = WORKDIR / folder
     sdir.mkdir(parents=True, exist_ok=True)
     for name in ("db_password", "session_key"):
         path = sdir / name

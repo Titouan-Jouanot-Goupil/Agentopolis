@@ -1,15 +1,14 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>
 {% elif task %}
-<div class="task"{% if task.status in ("pending", "running") %} hx-get="{{ base_path }}/tasks/{{ task.id }}" hx-trigger="load delay:1s" hx-swap="outerHTML"{% endif %}>
+<div class="task"{% if task.status in ("pending", "running") %} hx-get="{{ base_path }}/tasks/{{ task.id }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
   {% if task.status in ("pending", "running") %}
-  <p><span class="dot amber"></span> {{ "Waiting for the dispatcher" if task.status == "pending" else "Working" }}…</p>
+  <p><span class="dot amber"></span> {{ _("Waiting for the dispatcher") if task.status == "pending" else _("Working") }}…</p>
   {% elif task.status == "failed" %}
   <p class="error">{{ task.error }}</p>
   {% elif task.kind == "check" %}
-  <p><span class="dot idle"></span> Reachable. Default branch: <strong>{{ task.result.default_branch or "unknown" }}</strong>,
-    {{ task.result.branch_count }} branch{{ "es" if task.result.branch_count != 1 }}{% if task.result.branches %}: {{ task.result.branches[:12] | join(", ") }}{% if task.result.branch_count > 12 %}, …{% endif %}{% endif %}.</p>
+  <p><span class="dot idle"></span> {% trans default_branch=task.result.default_branch or "unknown", branch_count=task.result.branch_count %}Reachable. Default branch: <strong>{{ default_branch }}</strong>, {{ branch_count }} branch{% pluralize branch_count %}Reachable. Default branch: <strong>{{ default_branch }}</strong>, {{ branch_count }} branches{% endtrans %}{% if task.result.branches %}: {{ task.result.branches[:12] | join(", ") }}{% if task.result.branch_count > 12 %}, …{% endif %}{% endif %}.</p>
   {% else %}
-  <p><span class="dot idle"></span> Done.</p>
+  <p><span class="dot idle"></span> {% trans %}Done.{% endtrans %}</p>
   {% endif %}
   {% if task.output %}<pre class="log short">{{ task.output | plain }}</pre>{% endif %}
 </div>

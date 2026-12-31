@@ -1,43 +1,43 @@
 <div class="worker-live" hx-get="{{ base_path }}/workers/{{ slug }}/live" hx-trigger="every 2s" hx-swap="outerHTML">
 {% if w %}
 <section class="panel worker-summary">
-  <p class="state">{% include "partials/worker_state.html" %}{% if waiting %} <span class="muted">· reloading its file…</span>{% endif %}</p>
+  <p class="state">{% include "partials/worker_state.html" %}{% if waiting %} <span class="muted">· {% trans %}reloading its file…{% endtrans %}</span>{% endif %}</p>
   {% if w.last_error %}<p class="{{ 'muted' if w.status in ('locked', 'sleeping') else 'error' }}">{{ w.last_error }}</p>{% endif %}
   {% if w.status == "error" and (w.last_error or "").startswith("image ") and rebuild %}
-    {% if rebuild.status == "failed" %}<p class="error small">Automatic rebuild failed: {{ rebuild.error or "unknown error" }}{% if rebuild.run_id %} (<a href="{{ base_path }}/security/runs/{{ rebuild.run_id }}">patch run #{{ rebuild.run_id }}</a>){% endif %}</p>
-    {% elif rebuild.status == "requested" %}<p class="muted small">Rebuilding image automatically…</p>
-    {% elif rebuild.status == "done" and "other adapter code" in w.last_error %}<p class="error small">Automatic rebuild finished, but the image still has other adapter code{% if rebuild.run_id %} (<a href="{{ base_path }}/security/runs/{{ rebuild.run_id }}">patch run #{{ rebuild.run_id }}</a>){% endif %}.</p>{% endif %}
+    {% if rebuild.status == "failed" %}<p class="error small">{% trans error=rebuild.error or _("unknown error") %}Automatic rebuild failed: {{ error }}{% endtrans %}{% if rebuild.run_id %} (<a href="{{ base_path }}/security/runs/{{ rebuild.run_id }}">{% trans run_id=rebuild.run_id %}patch run #{{ run_id }}{% endtrans %}</a>){% endif %}</p>
+    {% elif rebuild.status == "requested" %}<p class="muted small">{% trans %}Rebuilding image automatically…{% endtrans %}</p>
+    {% elif rebuild.status == "done" and "other adapter code" in w.last_error %}<p class="error small">{% trans %}Automatic rebuild finished, but the image still has other adapter code{% endtrans %}{% if rebuild.run_id %} (<a href="{{ base_path }}/security/runs/{{ rebuild.run_id }}">{% trans run_id=rebuild.run_id %}patch run #{{ run_id }}{% endtrans %}</a>){% endif %}.</p>{% endif %}
   {% endif %}
-  {% if w.status == "sleeping" %}<p class="muted small">It takes no job until then; its job went back to Ready for the other workers. A passing Test wakes it early.</p>{% endif %}
+  {% if w.status == "sleeping" %}<p class="muted small">{% trans %}It takes no job until then; its job went back to Ready for the other workers. A passing Test wakes it early.{% endtrans %}</p>{% endif %}
   <dl class="facts">
-    <dt>Cost</dt><dd>{% include "partials/cost.html" %} {% if w.config.cost.note %}<span class="muted">{{ w.config.cost.note }}</span>{% endif %}{% if w.cost_class == "paid" %} <span class="muted">cap {{ w.config.cost.monthly_cap_eur or "none" }} EUR a month</span>{% endif %}</dd>
-    <dt>Runs</dt><dd>{{ w.adapter }} in <code>{{ w.image }}</code>{% if w.config.model.name %}, model <code>{{ w.config.model.name }}</code>{% endif %}{% if w.config.options.sandbox %}, sandbox {{ w.config.options.sandbox }}{% endif %}</dd>
-    <dt>Capabilities</dt><dd>{{ w.capabilities | join(", ") }}</dd>
-    <dt>Rank</dt><dd>{{ w.config.rank | default(50) }}</dd>
-    <dt>Save for</dt><dd>{{ (w.config.save_for or []) | join(", ") or "none" }}</dd>
-    <dt>Jobs at once</dt><dd>{{ w.running }} running of {{ w.max_running }}</dd>
-    <dt>Network</dt><dd>{{ w.config.network }}</dd>
-    <dt>Time limit</dt><dd>{{ w.config.limits.job_minutes }} minutes a job</dd>
-    {% if w.resets_at %}<dt>Quota resets</dt><dd>{{ w.resets_at | dt }}</dd>{% endif %}
+    <dt>{% trans %}Cost{% endtrans %}</dt><dd>{% include "partials/cost.html" %} {% if w.config.cost.note %}<span class="muted">{{ w.config.cost.note }}</span>{% endif %}{% if w.cost_class == "paid" %} <span class="muted">{% trans monthly_cap_eur=w.config.cost.monthly_cap_eur or "none" %}cap {{ monthly_cap_eur }} EUR a month{% endtrans %}</span>{% endif %}</dd>
+    <dt>{% trans %}Runs{% endtrans %}</dt><dd>{% trans adapter=w.adapter, image=w.image %}{{ adapter }} in <code>{{ image }}</code>{% endtrans %}{% if w.config.model.name %}, {% trans name=w.config.model.name %}model <code>{{ name }}</code>{% endtrans %}{% endif %}{% if w.config.options.sandbox %}, {% trans sandbox=w.config.options.sandbox %}sandbox {{ sandbox }}{% endtrans %}{% endif %}</dd>
+    <dt>{% trans %}Capabilities{% endtrans %}</dt><dd>{{ w.capabilities | join(", ") }}</dd>
+    <dt>{% trans %}Rank{% endtrans %}</dt><dd>{{ w.config.rank | default(50) }}</dd>
+    <dt>{% trans %}Save for{% endtrans %}</dt><dd>{{ (w.config.save_for or []) | join(", ") or "none" }}</dd>
+    <dt>{% trans %}Jobs at once{% endtrans %}</dt><dd>{% trans running=w.running, max_running=w.max_running %}{{ running }} running of {{ max_running }}{% endtrans %}</dd>
+    <dt>{% trans %}Network{% endtrans %}</dt><dd>{{ w.config.network }}</dd>
+    <dt>{% trans %}Time limit{% endtrans %}</dt><dd>{% trans job_minutes=w.config.limits.job_minutes %}{{ job_minutes }} minutes a job{% endtrans %}</dd>
+    {% if w.resets_at %}<dt>{% trans %}Quota resets{% endtrans %}</dt><dd>{{ w.resets_at | dt }}</dd>{% endif %}
   </dl>
   <div class="row actions worker-actions">
     {% if not file_missing %}
-      {% if w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit"{% if test and test.status in ("pending", "running") %} disabled{% endif %}>Test</button></form>{% endif %}
-      {% if w.config.login and w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/login"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary"{% if login and login.status in ("pending", "running") %} disabled{% endif %}>Log in</button></form>{% endif %}
-      {% if w.config.enabled %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/disable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Disable</button></form>
-      {% else %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Enable</button></form>{% endif %}
-      <a class="button secondary" href="{{ base_path }}/workers/{{ slug }}/edit">Edit the file</a>
+      {% if w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/test"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit"{% if test and test.status in ("pending", "running") %} disabled{% endif %}>{% trans %}Test{% endtrans %}</button></form>{% endif %}
+      {% if w.config.login and w.status != "locked" %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/login"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary"{% if login and login.status in ("pending", "running") %} disabled{% endif %}>{% trans %}Log in{% endtrans %}</button></form>{% endif %}
+      {% if w.config.enabled %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/disable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">{% trans %}Disable{% endtrans %}</button></form>
+      {% else %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{% trans %}Enable{% endtrans %}</button></form>{% endif %}
+      <a class="button secondary" href="{{ base_path }}/workers/{{ slug }}/edit">{% trans %}Edit the file{% endtrans %}</a>
     {% endif %}
-    {% if w.config.login %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="link">Log out (delete the saved login)</button></form>{% endif %}
+    {% if w.config.login %}<form method="post" action="{{ base_path }}/workers/{{ slug }}/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="link">{% trans %}Log out (delete the saved login){% endtrans %}</button></form>{% endif %}
   </div>
-  {% if test or login %}<h2>Last checks</h2>{% endif %}
-  {% with t = test, label = "Test" %}{% include "partials/worker_task.html" %}{% endwith %}
-  {% with t = login, label = "Log in" if login and login.kind == "login" else "Log out" %}{% include "partials/worker_task.html" %}{% endwith %}
+  {% if test or login %}<h2>{% trans %}Last checks{% endtrans %}</h2>{% endif %}
+  {% with t = test, label = _("Test") %}{% include "partials/worker_task.html" %}{% endwith %}
+  {% with t = login, label = _("Log in") if login and login.kind == "login" else _("Log out") %}{% include "partials/worker_task.html" %}{% endwith %}
   {% if w.config.login and login and login.kind == "login" and login.status == "running" and not signin %}
-  <p class="note small">Open the link shown above on any device, sign in with the free ChatGPT account made for the city, and enter the code. Device code sign-in must be allowed in that account's security settings.</p>
+  <p class="note small">{% trans %}Open the link shown above on any device, sign in with the free ChatGPT account made for the city, and enter the code. Device code sign-in must be allowed in that account's security settings.{% endtrans %}</p>
   {% endif %}
 </section>
 {% else %}
-  <section class="panel worker-summary"><p class="muted"><span class="dot sleeping"></span> The dispatcher has not read this file yet: it does within seconds.</p></section>
+  <section class="panel worker-summary"><p class="muted"><span class="dot sleeping"></span> {% trans %}The dispatcher has not read this file yet: it does within seconds.{% endtrans %}</p></section>
 {% endif %}
 </div>

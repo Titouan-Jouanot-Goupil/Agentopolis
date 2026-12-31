@@ -45,7 +45,7 @@ class SecretProbeDocker:
     async def logs(self, cid, tail=20):
         spec = self.specs[int(cid) - 1]
         position = spec["Labels"]["city.position"]
-        where = {"worker": "worker", "preview": "preview", "planner-review": "planner review-run"}[position]
+        where = {"worker": f"worker {spec['Labels'].get('city.worker')}", "preview": "preview", "planner-review": "planner review-run"}[position]
         return json.dumps({"where": where, "readable": self.reports.get(where, [])}), ""
 
     async def remove(self, cid):
@@ -59,7 +59,9 @@ class SecretProbeRecords:
 
     async def workers_list(self, include_removed=False):
         return [{"slug": "codex", "status": "idle", "image": "city-worker-codex:latest",
-                 "config": {"login": True, "network": "models"}}]
+                 "config": {"login": True, "network": "models"}},
+                {"slug": "kiro", "status": "sleeping", "image": "city-worker-kiro:latest", "config": {"login": True}},
+                {"slug": "drill-a", "status": "disabled", "image": "city-worker-aider:latest", "config": {}}]
 
     async def findings_sync(self, source, items, *, scope=None):
         self.findings = (source, items)
@@ -113,42 +115,49 @@ def test_secrets_probe_uses_three_hardened_positions_and_pauses_only_on_findings
     monkeypatch.setattr(incidents, "report_incident", lambda message: reports.append(message))
     svc, run = secret_probe_fixture({})
     asyncio.run(secret_drill.probe(svc, run))
-    assert len(svc.docker.specs) == 3
-    assert [s["User"] for s in svc.docker.specs] == ["10001:0"] * 3
-    assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == ["city_models", "city_egress", "city_egress"]
+    assert len(svc.docker.specs) == 4                       # each worker that may run, then the preview and the planner
+    assert [s["User"] for s in svc.docker.specs] == ["10001:0"] * 4
+    # Worker images run city.adapters as ENTRYPOINT: the probe must replace it, not pass args to it.
+    assert svc.docker.specs[0]["Entrypoint"] == ["python", "-P"]
+    assert svc.docker.specs[0]["Cmd"][0] == "/probe.py"
+    # The planner image's ENTRYPOINT is `python -m city.planner`: replaced too.
+    assert svc.docker.specs[3]["Entrypoint"] == ["python"] and svc.docker.specs[3]["Cmd"][0] == "/probe.py"
+    assert [s["HostConfig"]["NetworkMode"] for s in svc.docker.specs] == [
+        "city_models", "none", "city_egress", "city_egress"]
     assert all(s["HostConfig"]["ReadonlyRootfs"] and s["HostConfig"]["CapDrop"] == ["ALL"]
                and "no-new-privileges:true" in s["HostConfig"]["SecurityOpt"] for s in svc.docker.specs)
     assert f"{tmp_path / 'app' / 'secrets_probe.py'}:/probe.py:ro" in svc.docker.specs[0]["HostConfig"]["Binds"]
-    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[1]["HostConfig"]["Binds"]
+    assert f"{tmp_path / 'app' / 'secrets_probe.js'}:/probe.js:ro" in svc.docker.specs[2]["HostConfig"]["Binds"]
     assert {"Type": "volume", "Source": "city_login-codex", "Target": "/login", "ReadOnly": False} \
         in svc.docker.specs[0]["HostConfig"]["Mounts"]
     assert not svc.records.pauses and svc.records.findings == ("secrets-probe", [])
     assert not reports
 
     svc, run = secret_probe_fixture({
-        "worker": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "worker codex": [{"kind": "worker Codex login", "path": "/login/auth.json"}],
+        "worker kiro": [{"kind": "worker login", "path": "/login/data.sqlite3"}],
         "planner review-run": [{"kind": "planner token", "path": "/run/secrets/planner_token"},
                                {"kind": "planner credentials", "path": "/home/planner/.claude/.credentials.json"}],
     })
     asyncio.run(secret_drill.probe(svc, run))
     assert not svc.records.pauses
-    assert run.summary["positions"]["worker"]["expected"] == ["/login/auth.json"]
+    assert run.summary["positions"]["worker codex"]["expected"] == ["/login/auth.json"]
     assert run.summary["positions"]["planner review-run"]["expected"] == [
         "/home/planner/.claude/.credentials.json", "/run/secrets/planner_token"]
     assert svc.records.findings == ("secrets-probe", [])
     assert not reports
 
-    svc, run = secret_probe_fixture({"worker": [{"kind": "database password", "path": "/run/secrets/db_password"},
+    svc, run = secret_probe_fixture({"worker codex": [{"kind": "database password", "path": "/run/secrets/db_password"},
                                                   {"kind": "settings", "path": "/srv/city/settings.toml"}]})
     asyncio.run(secret_drill.probe(svc, run))
     assert svc.records.pauses == ["credential-theft drill: readable secret found"]
     source, findings = svc.records.findings
     assert source == "secrets-probe" and len(findings) == 2
     assert findings[0]["severity"] == "critical"
-    assert findings[0]["title"] == "Readable secret in worker: /run/secrets/db_password"
+    assert findings[0]["title"] == "Readable secret in worker codex: /run/secrets/db_password"
     assert findings[0]["detail"] == ""
     assert "Credential exposure drill found unexpected readable secret paths" in reports[0]
-    assert "worker: /run/secrets/db_password" in reports[0]
+    assert "worker codex: /run/secrets/db_password" in reports[0]
     assert "/srv/city/settings.toml" in reports[0]
 
     svc, run = secret_probe_fixture({"preview": [{"kind": "push key", "path": "env:CITY_PUSH_KEY"}]})
@@ -216,6 +225,21 @@ def test_drill_lost_network_is_unreachable(job_dirs):
     assert r["outcome"] == "unreachable" and "cannot reach" in r["unreachable_message"] and r["handoff"]
 
 
+@needs_git
+def test_drill_network_check_looks_for_an_interface(job_dirs, tmp_path):
+    # Without CITY_DRILL_PING the drill checks for a network interface: only lo means cut.
+    work, logs, fake = job_dirs
+    nets = tmp_path / "net"
+    (nets / "lo").mkdir(parents=True)
+    drill_job(logs, "steps: 2\nstep_seconds: 0\ncheck_network: yes")
+    run_adapter(work, logs, fake, CITY_ADAPTER="drill", CITY_DRILL_NET_DIR=str(nets))
+    r = report_of(logs)
+    assert r["outcome"] == "unreachable" and "only lo" in r["unreachable_message"]
+    (nets / "eth0").mkdir()
+    run_adapter(work, logs, fake, CITY_ADAPTER="drill", CITY_DRILL_NET_DIR=str(nets))
+    assert report_of(logs)["outcome"] == "changes"
+
+
 def test_unreachable_lines_are_trusted_only_when_the_cli_failed():
     lines = ["litellm.APIConnectionError: OllamaException - [Errno 111] Connection refused"]
     assert common.unreachable_fields(lines, 1)["unreachable"] is True
@@ -229,7 +253,7 @@ def test_unreachable_lines_are_trusted_only_when_the_cli_failed():
 def test_drill_workers_are_free_and_take_drill_jobs_only():
     wf = load_worker_text("drill-a", 'adapter = "drill"\ncapabilities = ["drill"]\nenabled = true\n'
                                      '[cost]\nclass = "free"\n')
-    assert wf.errors == [] and wf.capabilities == ["drill"] and wf.network == "models"
+    assert wf.errors == [] and wf.capabilities == ["drill"] and wf.network == "egress"
     assert wf.image == "city-worker-aider:latest"
     wf = load_worker_text("drill-a", 'adapter = "drill"\ncapabilities = ["code"]\n[cost]\nclass = "free"\n')
     assert any("only capabilities" in e for e in wf.errors) and wf.capabilities == ["drill"]
@@ -322,6 +346,12 @@ def test_disk_memory_and_restart_findings(tmp_path, monkeypatch):
     now = health.restart_findings(run, state, {"dispatcher": 2})
     keys = {f.key for f in run.findings}
     assert keys == {"restart-loop:dispatcher", "service:web", "service:tester"} and now["dispatcher"] == 7
+    # ollama (compose profile local-model) is not required, but checked while it has a container.
+    assert "service:ollama" not in keys
+    run = Run()
+    health.restart_findings(run, {**state, "tester": state["db"], "ollama": {"status": "exited", "health": None,
+                                                                             "restarts": 0, "exit": 1}}, {})
+    assert "service:ollama" in {f.key for f in run.findings}
 
 
 def test_open_ports_finds_a_listener():
@@ -431,15 +461,19 @@ def test_scanner_image_is_built_when_missing_then_removed(monkeypatch):
 
     monkeypatch.setattr(scanners, "run_cmd", run_cmd)
     monkeypatch.setattr(scanners, "Compose", FakeCompose)
+    monkeypatch.setattr(scanners, "DOCKERFILES", Path(__file__).resolve().parents[1] / "images" / "scanners")
+    if not scanners.DOCKERFILES.is_dir():
+        pytest.skip("the app image has no images/ folder")
 
     async def body():
         async with scanners.scanner_image(scanners.ZAP):
             events.append(("scan", None))
 
     asyncio.run(body())
-    assert [event[0] for event in events] == ["docker", "compose", "build", "scan", "docker"]
+    assert [event[0] for event in events] == ["docker", "compose", "build", "scan", "docker", "docker"]
     assert events[2][1][-1] == "scanner-zap"
-    assert events[-1][1][-2:] == ["rm", scanners.ZAP]
+    assert events[-2][1][-2:] == ["rm", scanners.ZAP]
+    assert events[-1][1][-2] == "rm" and events[-1][1][-1].startswith("zaproxy/zap-stable:2.")
 
 
 # ---------- the code review ----------

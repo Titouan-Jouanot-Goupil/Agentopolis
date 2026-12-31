@@ -329,3 +329,13 @@ def test_password_reset_closes_sessions(client, store):
     login(client)
     asyncio.run(store.admin_set_password("alice", hash_password(PW + "2"), datetime.now(UTC)))
     assert "Signed in" not in client.get("/city/").text
+
+
+def test_cli_creates_a_member():
+    from city import cli
+    from .conftest import MemoryStore
+
+    store = MemoryStore()
+    args = type("A", (), {"name": "bob", "generate": True, "member": True})()
+    assert asyncio.run(cli.admin_create(store, args)) == 0
+    assert asyncio.run(store.admin_get("bob")).role == "member"

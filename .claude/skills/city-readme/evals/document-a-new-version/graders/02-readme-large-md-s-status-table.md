@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-README-LARGE.md's Status table has a row for 9.9
+CHANGELOG.md has a row for 9.9

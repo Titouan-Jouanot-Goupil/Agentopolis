@@ -20,6 +20,7 @@ KEEP_WEEKLY = 2
 KEEP_MONTHLY = 1
 PREFIX = "city-"
 SUFFIX = ".dump"
+DUMP_MAGIC = b"PGDMP"
 FILES = (
     ("settings.toml", "settings.toml"),
     ("projects/CLAUDE.md", "planner-notes/CLAUDE.md"),
@@ -111,7 +112,7 @@ async def backup(docker, records, project: str = "city", daily: int = KEEP_DAILY
         size = tmp.stat().st_size
         with tmp.open("rb") as f:
             magic = f.read(5)
-        if code != 0 or magic != b"PGDMP":
+        if code != 0 or magic != DUMP_MAGIC:
             raise RuntimeError(f"pg_dump exit {code}: {err.strip()[-500:] or 'not a dump'}")
         path = BACKUPS / name
         tmp.rename(path)
@@ -123,7 +124,7 @@ async def backup(docker, records, project: str = "city", daily: int = KEEP_DAILY
     await records.backup_record(name, size, True)
     log(f"backup: {name} ({size / 1e6:.1f} MB)")
     try:
-        files_archive(name.removesuffix(SUFFIX))
+        files_archive(name.removeprefix(PREFIX).removesuffix(SUFFIX))        # the same stamp as its dump
     except Exception as exc:  # noqa: BLE001 - a files archive must not invalidate the dump
         log(f"backup files archive failed: {exc}")
     for old in prune(daily, weekly, monthly):

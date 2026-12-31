@@ -11,7 +11,7 @@ import time
 import pytest
 
 from city.config import Settings
-from city.dispatcher import service
+from city.dispatcher import job_runs
 from city.dispatcher.service import Dispatcher
 
 from .conftest import needs_pg, open_records
@@ -42,7 +42,7 @@ def git(path, *args):
 
 
 def test_a_disabled_worker_hands_its_job_to_another(pg_dsn, tmp_path, monkeypatch):
-    monkeypatch.setattr(service, "WATCH_SECONDS", 0.3)
+    monkeypatch.setattr(job_runs, "WATCH_SECONDS", 0.3)
     settings, fake, good = setup(tmp_path, {"alpha": "Alpha", "beta": "Beta"})
 
     async def body():
@@ -120,14 +120,14 @@ def test_a_job_handed_off_too_often_waits_in_review(pg_dsn, tmp_path):
             pid = await start_city(records, d, tmp_path)
             alpha = next(w for w in await records.workers_list() if w["slug"] == "alpha")
             job_id = await records.job_create(pid, "Big", "Too much for one run", capability="cheap")
-            for n in range(1, service.MAX_HANDOFFS + 2):
+            for n in range(1, job_runs.MAX_HANDOFFS + 2):
                 job = await records.job_claim(alpha["id"], ["cheap"])
                 assert job and job["id"] == job_id and job["attempts"] == 1
                 assert job["resumed_from"] == (None if n == 1 else "handoff")
                 status = await records.job_handoff(job_id, "handoff", "alpha handed it off: 85% of its time budget",
                                                    report={"outcome": "handoff", "handoff": f"run {n}"},
-                                                   max_handoffs=service.MAX_HANDOFFS)
-                assert status == ("ready" if n <= service.MAX_HANDOFFS else "in_review")
+                                                   max_handoffs=job_runs.MAX_HANDOFFS)
+                assert status == ("ready" if n <= job_runs.MAX_HANDOFFS else "in_review")
             job = await records.job_get(job_id)
             assert (job["status"], job["pause_reason"], job["handoff_count"]) == ("in_review", None, 6)
             assert job["last_error"] == ("handed off 6 times: split it into smaller jobs (alpha handed it off:"

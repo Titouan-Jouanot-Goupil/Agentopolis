@@ -25,7 +25,7 @@ class Records:
         self.state[key] = value
 
 
-def test_push_all_sends_drops_expired_and_swallows(monkeypatch):
+def test_send_all_sends_drops_expired_and_swallows(monkeypatch):
     records = Records()
     sent = []
 
@@ -48,7 +48,7 @@ def test_push_all_sends_drops_expired_and_swallows(monkeypatch):
             raise RuntimeError("network down")
 
     monkeypatch.setitem(sys.modules, "pywebpush", SimpleNamespace(webpush=fake_webpush))
-    asyncio.run(notify_push.push_all(records, "title", "body", "/city/security"))
+    asyncio.run(notify_push.send_all(records, "title", "body", "/city/security"))
     assert sent == ["0", "1", "2"]
     assert records.deleted == ["1"]
     assert records.state["webpush_vapid"]["public"]

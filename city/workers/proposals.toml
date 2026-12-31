@@ -42,7 +42,7 @@ limits = "Monthly AI-credit allowance, size not published; the worker backs off 
 how_to_add = "Add it here, press Log in, open https://github.com/login/device and enter the code, then Test and Enable."
 source_url = "https://github.com/features/copilot/plans"
 paid = false
-prefill = { name = "Copilot (GitHub Free)", slug = "copilot", adapter = "copilot", capabilities = ["code", "research"], rank = "40", cost_class = "free", cost_note = "Copilot Free plan, monthly AI-credit allowance", network = "egress", job_minutes = "45" }
+prefill = { name = "Copilot (GitHub Free)", slug = "copilot", adapter = "copilot", capabilities = ["code", "research"], rank = "40", cost_class = "free", cost_note = "Copilot Free plan, monthly AI-credit allowance", reset = "monthly", network = "egress", job_minutes = "45" }
 
 [[proposal]]
 name = "Kiro (free Builder ID)"
@@ -53,7 +53,7 @@ limits = "50 credits a month; /usage shows the credits used and the reset date. 
 how_to_add = "Add it here, press Log in, open the view.awsapps.com link, check the code, approve, then Test and Enable."
 source_url = "https://kiro.dev/docs/cli/headless/"
 paid = false
-prefill = { name = "Kiro (free Builder ID)", slug = "kiro", adapter = "kiro", capabilities = ["cheap"], rank = "30", cost_class = "free", cost_note = "KIRO FREE plan, 50 credits a month", network = "egress", job_minutes = "45" }
+prefill = { name = "Kiro (free Builder ID)", slug = "kiro", adapter = "kiro", capabilities = ["cheap"], rank = "30", cost_class = "free", cost_note = "KIRO FREE plan, 50 credits a month", reset = "from_error", network = "egress", job_minutes = "45" }
 
 [[proposal]]
 name = "Grok (free)"
@@ -61,18 +61,18 @@ adapter = "grok"
 model = "Grok Build's default model for the free plan."
 tier = "Free Grok (Grok Build) account"
 limits = "Small monthly allowance; grok usage shows the percentage used and the next reset. Give it cheap jobs."
-how_to_add = "Add it here and press Log in; if the approval page only shows the install command, sign in with the Grok CLI on your own computer and give the planner ~/.grok/auth.json (README-LARGE.md, Log in (Grok))."
+how_to_add = "Add it here and press Log in; if the approval page only shows the install command, sign in with the Grok CLI on your own computer and give the planner ~/.grok/auth.json (docs/WORKERS.md, Log in (Grok))."
 source_url = "https://x.ai/cli/unified/install.sh"
 paid = false
-prefill = { name = "Grok (free)", slug = "grok", adapter = "grok", capabilities = ["cheap"], rank = "35", cost_class = "free", cost_note = "Grok Build free plan, monthly allowance", network = "egress", job_minutes = "45" }
+prefill = { name = "Grok (free)", slug = "grok", adapter = "grok", capabilities = ["cheap"], rank = "35", cost_class = "free", cost_note = "Grok Build free plan, monthly allowance", reset = "from_error", network = "egress", job_minutes = "45" }
 
 [[proposal]]
 name = "Claude (Pro) for audit days"
 adapter = "claude"
 model = "Claude Code's default model for your plan."
 tier = "Your own Claude subscription (Pro, Max); never an API key"
-limits = "Your plan's usage limits; Claude Code's limits assume ordinary, individual usage. Set only_during = \"audit\" so it only works on audit days."
-how_to_add = "Add it here, set only_during = \"audit\" in its file, press Log in, open the claude.ai link, paste the code back, then Test and Enable."
+limits = "Your plan's usage limits; Claude Code's limits assume ordinary, individual usage. It only works on audit days. Keep extra usage off on claude.ai (Settings, Usage): with it on, work past the limit is billed."
+how_to_add = "Add it here, press Log in, open the claude.ai link, paste the code back, then Test and Enable."
 source_url = "https://code.claude.com/docs/en/legal-and-compliance"
 paid = false
-prefill = { name = "Claude (Pro) for audit days", slug = "claude-pro", adapter = "claude", capabilities = ["code", "research", "hard", "long_context"], rank = "1", cost_class = "included", cost_note = "Your Claude subscription, audit days only", network = "egress", job_minutes = "60" }
+prefill = { name = "Claude (Pro) for audit days", slug = "claude-pro", adapter = "claude", capabilities = ["code", "research", "hard", "long_context"], rank = "1", cost_class = "included", cost_note = "Your Claude subscription, audit days only", only_during = "audit", reset = "from_error", network = "egress", job_minutes = "60" }

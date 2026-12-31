@@ -6,6 +6,7 @@ from pathlib import Path
 import jinja2
 import pytest
 
+from city.web import i18n
 from city.web.help import HELP
 
 from .conftest import needs_pg
@@ -42,6 +43,7 @@ def test_templates_that_call_help_import_it():
 
 def render(key, texts=HELP):
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True)
+    i18n.install(env)
     env.globals["help_text"] = texts.__getitem__
     return env.from_string('{% from "partials/help.html" import help %}<h1>T {{ help(k) }}</h1>').render(k=key)
 

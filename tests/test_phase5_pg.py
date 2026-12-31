@@ -20,7 +20,8 @@ import pytest
 
 from city.config import Settings
 from city.dispatcher import service
-from city.dispatcher.service import WAKE_CHECK, Dispatcher
+from city.dispatcher.service import Dispatcher
+from city.dispatcher.worker_care import WAKE_CHECK
 
 from .conftest import needs_pg, open_records
 from .test_dispatcher import FakeDocker

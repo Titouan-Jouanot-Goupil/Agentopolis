@@ -11,7 +11,7 @@ import threading
 import httpx
 import pytest
 
-from city.dispatcher import service
+from city.dispatcher import job_runs
 from city.dispatcher.service import Dispatcher
 from city.security.service import KINDS as SECURITY_KINDS
 from city.tester import drills, run as tester_run, website
@@ -123,7 +123,7 @@ class OOMDocker(Phase5Docker):
 
 @pytest.mark.skipif(not HAS_GIT, reason="no git")
 def test_drill_jobs_run_while_the_tester_holds_the_queue(pg_dsn, tmp_path, monkeypatch):
-    monkeypatch.setattr(service, "WATCH_SECONDS", 0.3)
+    monkeypatch.setattr(job_runs, "WATCH_SECONDS", 0.3)
     settings, fake = setup(tmp_path, {"alpha": "Alpha"})
     drill_workers(settings)
 
@@ -202,7 +202,7 @@ def model_server():
 
 @pytest.mark.skipif(not HAS_GIT, reason="no git")
 def test_a_worker_that_loses_its_network_sleeps_and_the_job_waits(pg_dsn, tmp_path, monkeypatch, model_server):
-    monkeypatch.setattr(service, "WATCH_SECONDS", 0.3)
+    monkeypatch.setattr(job_runs, "WATCH_SECONDS", 0.3)
     settings, fake = setup(tmp_path, {"alpha": "Alpha"})
     drill_workers(settings)
 
@@ -302,7 +302,7 @@ def test_phone_push_routes(city, monkeypatch):  # noqa: F811
     calls = []
     async def fake_push(records, title, body, url):
         calls.append((title, url))
-    monkeypatch.setattr(security, "push_all", fake_push)
+    monkeypatch.setattr(security, "send_all", fake_push)
     assert city.post("/city/push/test", data={"csrf": csrf}).status_code == 200
     assert calls == [("Agentopolis test", "/city/security")]
     assert city.post("/city/push/unsubscribe", data={"csrf": csrf, "endpoint": endpoint}).status_code == 200
@@ -347,7 +347,7 @@ class SlowDocker(Phase5Docker):
 
 @pytest.mark.skipif(not HAS_GIT, reason="no git")
 def test_a_docker_timeout_sends_the_job_back_to_ready(pg_dsn, tmp_path, monkeypatch):
-    monkeypatch.setattr(service, "WATCH_SECONDS", 0.3)
+    monkeypatch.setattr(job_runs, "WATCH_SECONDS", 0.3)
     settings, fake = setup(tmp_path, {"alpha": "Alpha"})
 
     async def body():

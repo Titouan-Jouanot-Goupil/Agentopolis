@@ -1,0 +1,13 @@
+# A systemd user unit of the city user (no root): installed by
+#   ops/status.py install-user-units
+# Every 5 minutes: starts the city again once a full stop's wake time has come.
+[Unit]
+Description=Agentopolis: wake the city after a full stop
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

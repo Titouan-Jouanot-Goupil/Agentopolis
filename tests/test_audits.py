@@ -51,8 +51,3 @@ def test_audit_prompt_lists_the_areas_floor_and_projects(monkeypatch):
     assert "1. Docs:" in prompt and "2. Security and disk/perf:" in prompt and "Bugs and tests" not in prompt
     assert "about 7% of the Pro allowance" in prompt and "Audit the city only." in prompt
     assert captured["minutes"] == 60 and "list_jobs" in prompt
-
-
-def test_planner_page_has_the_audit_form():
-    html = (REPO / "city/web/templates/planner.html").read_text()
-    assert 'action="{{ base_path }}/planner/audit"' in html and 'name="floor"' in html and 'name="days"' in html

@@ -330,7 +330,7 @@ def test_the_city_page_shows_the_live_state(city9):
     live = c.get("/city/live").text
     assert 'hx-get="/city/live"' in live and "<svg" in page and "Planner" in page
     assert live.count('class="project-building"') == 1
-    assert f'data-project-id="{pid}" data-count="2"' in live and "2 waiting jobs" in live
+    assert f'data-project-id="{pid}" data-count="2"' in live and "waiting jobs: 2" in live
     assert 'class="tower-window tower-window-main"' in live and 'class="robot-svg"' in live
     assert 'data-motion-toggle' in live
     assert "stopped (exit code 137)" in page and "transmitting" in page and "Local" in page
@@ -357,7 +357,7 @@ def test_banner_shows_deployments_and_open_security_tasks(city9):
     run = c.call(c.records.patch_running)
     b = c.get("/city/banner").text
     assert "Deploying city images" in b and "city-app" in b
-    assert f"/security/runs/{run['id']}" in b and 'role="status"' in b
+    assert f"/security/runs/{run['id']}" in b and 'class="activity"' in b
     c.call(c.records._exec,
            "UPDATE patch_runs SET result = 'ok', finished_at = now() WHERE id = %s",
            (run["id"],))

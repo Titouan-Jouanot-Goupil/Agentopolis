@@ -34,9 +34,18 @@ def test_update_writes_aggregate_without_transcript_text(tmp_path):
         '{"type":"assistant","timestamp":"2026-12-11T00:00:00Z","message":{"usage":{"input_tokens":12},"content":[{"text":"secret words"}]}}\n'
     )
     output = tmp_path / "run" / "usage.json"
-    update(tmp_path / "projects", output, date(2026, 12, 11))
+    update([tmp_path / "projects"], output, date(2026, 12, 11))
     text = output.read_text()
     assert "secret words" not in text
     assert json.loads(text) == {
         "2026-12-11": {"input": 12, "output": 0, "cache_read": 0, "cache_write": 0}
     }
+
+
+def test_the_automatic_runs_count_too_and_nothing_counts_twice(tmp_path):
+    line = '{"type":"assistant","timestamp":"2026-12-11T00:30:00Z","%s":"r1","message":{"id":"%s","usage":{"input_tokens":10}}}\n'
+    for folder, text in (("projects", line % ("requestId", "a")), ("reviews", line % ("request_id", "a") + line % ("request_id", "b"))):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "1.jsonl").write_text(text)
+    update([tmp_path / "projects", tmp_path / "missing", tmp_path / "reviews"], tmp_path / "usage.json", date(2026, 12, 11))
+    assert json.loads((tmp_path / "usage.json").read_text())["2026-12-11"]["input"] == 20

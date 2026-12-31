@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Chat") }} · Agentopolis{% endblock %}
+{% block content %}
+<section class="panel chat">
+  <h1>{{ _("Chat") }}</h1>
+  <p class="muted small">{{ _("Ask anything: a free worker answers, usually within minutes, sometimes later when every worker is asleep. It can search the web. Nothing you write here can change the city.") }}</p>
+  <div role="log" aria-live="polite">
+    {% include "partials/chat_messages.html" %}
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ base_path }}/chat" enctype="multipart/form-data" class="stack chat-form" id="latest">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="chat-message">{{ _("Your question") }}</label>
+    <textarea id="chat-message" name="message" rows="4" maxlength="{{ max_len }}" required></textarea>
+    <label for="chat-files">{% trans %}Files (optional){% endtrans %}</label>
+    <input id="chat-files" type="file" name="files" multiple aria-describedby="chat-files-help">
+    <p class="muted small" id="chat-files-help">{% trans n=max_files, mb=max_mb %}At most {{ n }} files, {{ mb }} MB in all. The worker that answers reads them, and can send you files back. Files are kept 30 days.{% endtrans %}</p>
+    <button type="submit">{{ _("Send") }}</button>
+  </form>
+  {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+  {% if workers %}
+  <details class="chat-workers"><summary>{% trans %}Who answers me{% endtrans %}</summary>
+    <form method="post" action="{{ base_path }}/chat/workers">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset><legend>{% trans %}Workers that may answer my questions{% endtrans %}</legend>
+        {% for w in workers %}<input type="hidden" name="shown" value="{{ w.slug }}"><label class="choice"><input type="checkbox" name="workers" value="{{ w.slug }}"{% if w.slug not in skipped %} checked{% endif %}> {{ w.name }}{% if w.status == "sleeping" %} <span class="muted small">({% trans at=w.available_at|dt %}asleep until {{ at }}{% endtrans %})</span>{% elif w.status not in ("idle", "working") %} <span class="muted small">({% trans %}not available now{% endtrans %})</span>{% endif %}</label>
+        {% endfor %}
+      </fieldset>
+      <p class="muted small">{% trans %}The first free one answers. If all the ones you tick are asleep, your question waits for them.{% endtrans %}</p>
+      <button type="submit">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}

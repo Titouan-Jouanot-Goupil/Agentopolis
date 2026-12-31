@@ -1,0 +1,39 @@
+/* Orbit: the city as a space station. Positions come from the server as SVG (city/web/maplayout.py). */
+.city-scene[data-design="orbit"] { --map-ink: #e8edf7; --map-line: #34405c; --map-link: #a9c8ff; border-color: #34405c; background: #0b1020; image-rendering: auto; container-type: inline-size; }
+.city-scene[data-design="orbit"] .map-layout-orbit { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; align-items: start; }
+.city-scene[data-design="orbit"] .map-legend { font-size: .85rem; color: var(--map-ink); }
+.city-scene[data-design="orbit"] .map-legend ul { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0 1rem; }
+.city-scene[data-design="orbit"] .map-legend li, .city-scene[data-design="orbit"] .map-legend-planner { margin: 0; padding: .3rem 0; border-top: 1px solid var(--map-line); overflow-wrap: anywhere; }
+.city-scene[data-design="orbit"] .map-legend a { color: var(--map-link); display: inline-block; padding: .15rem 0; }
+.city-scene[data-design="orbit"] .map-legend b { display: inline-block; min-width: 1.5rem; padding: 0 .25rem; border: 1px solid var(--map-ink); border-radius: 3px; text-align: center; }
+.city-scene[data-design="orbit"] .project-district, .city-scene[data-design="orbit"] .city-centre { display: none; }
+.city-scene[data-design="orbit"] .orbit-svg { display: block; width: 100%; max-width: 40rem; height: auto; margin: 0 auto; }
+.city-scene[data-design="orbit"] .orbit-svg text { fill: #e8edf7; font: 700 15px system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
+.city-scene[data-design="orbit"] .orbit-svg a:focus-visible { outline: 3px solid #ffd479; outline-offset: 2px; }
+.city-scene[data-design="orbit"] .orbit-path, .city-scene[data-design="orbit"] .orbit-station { fill: none; stroke: #2a3550; stroke-width: 1; }
+.city-scene[data-design="orbit"] .orbit-station { stroke: #45557a; stroke-width: 2; }
+.city-scene[data-design="orbit"] .orbit-star circle { fill: #5c4a1c; stroke: #ffd479; stroke-width: 3; }
+.city-scene[data-design="orbit"] .orbit-star text { font-size: 26px; fill: #ffd479; }
+.city-scene[data-design="orbit"] .orbit-star.red circle, .city-scene[data-design="orbit"] .orbit-star.grey circle { fill: #1a2136; stroke-dasharray: 5 4; }
+.city-scene[data-design="orbit"] .orbit-rays { display: none; stroke: #ffd479; stroke-width: 4; stroke-linecap: round; }
+.city-scene[data-design="orbit"] .orbit-star.active-run .orbit-rays { display: block; animation: orbit-pulse 1s ease-in-out infinite alternate; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="orbit"] .orbit-star.active-run circle { fill: #a87716; }
+.city-scene[data-design="orbit"] .orbit-planet .orbit-body { fill: #24508f; stroke: #8db8ff; stroke-width: 2; }
+.city-scene[data-design="orbit"] .orbit-moons { fill: #ffd479; animation: orbit-turn 12s linear infinite; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="orbit"] .orbit-count circle { fill: #ffd479; }
+.city-scene[data-design="orbit"] .orbit-count text { fill: #1c1503; font-size: 13px; }
+.city-scene[data-design="orbit"] .orbit-ship .orbit-body { fill: #1f6b4a; stroke: #8fe3bd; stroke-width: 2; }
+.city-scene[data-design="orbit"] .orbit-ship text { font-size: 13px; }
+.city-scene[data-design="orbit"] .orbit-ship.ship-sleeping .orbit-body, .city-scene[data-design="orbit"] .orbit-ship.ship-disabled .orbit-body, .city-scene[data-design="orbit"] .orbit-ship.ship-locked .orbit-body { fill: #161d30; stroke: #5b6a8f; }
+.city-scene[data-design="orbit"] .orbit-ship.ship-disabled .orbit-body, .city-scene[data-design="orbit"] .orbit-ship.ship-locked .orbit-body { stroke-dasharray: 3 3; }
+.city-scene[data-design="orbit"] .orbit-ship.ship-error .orbit-body { fill: #7c2a2a; stroke: #ffb3ab; }
+.city-scene[data-design="orbit"] .orbit-ring-track, .city-scene[data-design="orbit"] .orbit-ring { fill: none; stroke: #34405c; stroke-width: 3; }
+.city-scene[data-design="orbit"] .orbit-ring { stroke: #7fd3ff; }
+.city-scene[data-design="orbit"] .orbit-ring.is-check { stroke: #c3a5ff; stroke-dasharray: 5 5; }
+.city-scene[data-design="orbit"] .orbit-dock { fill: none; stroke: #45557a; stroke-width: 2; stroke-dasharray: 4 4; }
+.city-scene[data-design="orbit"] .orbit-trail { stroke: #8fe3bd; stroke-width: 2; stroke-dasharray: 5 5; fill: none; }
+.city-scene[data-design="orbit"] .orbit-trail.is-moving { stroke-width: 3; animation: orbit-flow 1s linear infinite; animation-delay: calc(-1 * var(--clock, 0s)); }
+.city-scene[data-design="orbit"] .orbit-key { margin: 0 0 .5rem; color: var(--map-ink); font-size: .85rem; }
+@keyframes orbit-turn { to { transform: rotate(360deg); } }
+@keyframes orbit-flow { to { stroke-dashoffset: -10; } }
+@keyframes orbit-pulse { from { opacity: .45; } to { opacity: 1; } }

@@ -1,0 +1,21 @@
+/* Compact: the same city in a few lines. No breakpoint: the grids fit themselves. */
+.city-scene[data-design="compact"] { background: var(--map-ground); }
+.city-scene[data-design="compact"] .project-district { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: .35rem; min-height: 0; padding: .1rem .1rem .45rem; border-bottom-width: 2px; }
+.city-scene[data-design="compact"] .project-building { min-height: 4.5rem; padding: 2.3rem .3rem .3rem; border-radius: 4px; box-shadow: none; }
+.city-scene[data-design="compact"] .project-building::before,
+.city-scene[data-design="compact"] .project-windows { display: none; }
+.city-scene[data-design="compact"] .project-building small { margin-top: 0; }
+.city-scene[data-design="compact"] .city-centre { gap: 0; padding: .35rem 0 0; border-bottom-width: 2px; }
+.city-scene[data-design="compact"] .planner-block { width: 100%; min-height: 0; padding: 0; }
+.city-scene[data-design="compact"] .planner-tower { flex-direction: row; justify-content: center; gap: .5rem; width: 100%; height: auto; min-height: 2.75rem; padding: .25rem .6rem; border-radius: 4px; box-shadow: none; }
+.city-scene[data-design="compact"] .planner-tower::before,
+.city-scene[data-design="compact"] .tower-spire,
+.city-scene[data-design="compact"] .tower-window-small { display: none; }
+.city-scene[data-design="compact"] .tower-window-main { width: 1.4rem; height: 1.4rem; margin: 0; border-width: 2px; }
+.city-scene[data-design="compact"] .planner-tower.green { border-color: #58b26e; }
+.city-scene[data-design="compact"] .planner-tower.amber { border-color: #e0a63a; }
+.city-scene[data-design="compact"] .planner-tower.red { border-color: #e0584d; }
+.city-scene[data-design="compact"] .planner-tower.active-run { box-shadow: 0 0 8px #ff8a45; }
+.city-scene[data-design="compact"] .worker-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.6rem), 1fr)); align-items: start; gap: .3rem; padding: .4rem 0 .2rem; }
+.city-scene[data-design="compact"] .worker-creature { width: 2.75rem; height: 2.75rem; }
+.city-scene[data-design="compact"] .robot-svg { width: 2.25rem; height: 2.25rem; }

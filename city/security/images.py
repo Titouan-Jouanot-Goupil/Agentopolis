@@ -21,7 +21,7 @@ SELF = "security"
 # city-app and city-db are checked on the throwaway stack (canary.yaml) instead.
 TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-planner": [["claude", "--version"], ["ttyd", "--version"],
-                     ["python", "-c", "import city.planner, city.mcp.server"]],
+                     ["python", "-c", "import city.planner.__main__, city.planner.review, city.planner.usage, city.audits, city.mcp.server"]],
     "city-ollama": [["ollama", "--version"]],
     "city-worker-aider": [["/opt/aider/bin/aider", "--version"], ["python3", "-c", "import city.adapters.aider"]],
     "city-worker-codex": [["codex", "--version"], ["python3", "-c", "import city.adapters.codex"]],
@@ -31,10 +31,12 @@ TOOL_CHECKS: dict[str, list[list[str]]] = {
     "city-worker-copilot": [["copilot", "--version"], ["python3", "-c", "import city.adapters.copilot"]],
     "city-worker-antigravity": [["antigravity", "--version"], ["python3", "-c", "import city.adapters.antigravity"]],
     "city-security": [["trivy", "--version"], ["docker", "--version"], ["docker", "compose", "version"],
-                      ["docker", "buildx", "version"], ["city-security", "--help"], ["city-tester", "--help"]],
+                      ["docker", "buildx", "version"], ["city-security", "--help"], ["city-tester", "--help"],
+                      ["python", "-c", "import city.security.service, city.tester.service, city.tester.drills"]],
     "city-preview": [["node", "--version"], ["npm", "--version"], ["corepack", "--version"]],
     "city-scanner-testssl": [["testssl.sh", "--version"]],
     "city-scanner-zap": [["java", "-version"], ["test", "-x", "/zap/zap-baseline.py"]],
+    "city-scanner-layout": [["python", "-c", "import playwright.sync_api"]],
     "city-scanner-nuclei": [["nuclei", "-version"], ["test", "-d", "/opt/nuclei-templates/http"]],
 }
 CANARY_IMAGES = ("city-app", "city-db")

@@ -1,0 +1,6 @@
+{# When a waiting job can start: f from city/forecast.py. A next check is never called a return. #}
+{% if f.state == "never" %}{% trans capability=f.capability %}No enabled worker can take <strong>{{ capability }}</strong> jobs: enable one, or change what a worker takes.{% endtrans %} <a href="{{ base_path }}/workers/capabilities">{% trans %}Capabilities{% endtrans %}</a>
+{% elif f.state == "later" %}{% trans at=f.at | dt, worker=f.worker %}Nobody can take this before <strong>{{ at }}</strong>: {{ worker }}.{% endtrans %}{% if f.check %} {% trans at=f.check.at | dt, worker=f.check.worker %}{{ worker }} checks its quota on {{ at }} and may take it sooner.{% endtrans %}{% endif %}
+{% elif f.state == "check" %}{% trans at=f.check.at | dt, worker=f.check.worker %}No worker has a known return time. Next check: {{ at }}, {{ worker }}.{% endtrans %}
+{% elif f.state == "busy" %}{% trans worker=f.worker %}{{ worker }} can take it once its current job ends.{% endtrans %}
+{% else %}{% trans worker=f.worker %}{{ worker }} can take it now.{% endtrans %}{% endif %}

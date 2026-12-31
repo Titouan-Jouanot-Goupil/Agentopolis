@@ -11,7 +11,7 @@ City work is long: code, tests, image rebuilds, deploys, live drills, and decisi
 
 - Use it for a change that touches several parts (website, dispatcher, planner, images, compose), takes several attempts, needs a deploy and a live check, or carries decisions of the admin.
 - Skip it for a one-file fix or a doc edit.
-- If a log for the area exists, read it and continue it: never start a second one. `FEATURE-PLANNER-AUTONOMY.md` is a good model.
+- If a log for the area exists, read it and continue it: never start a second one. `docs/history/FEATURE-PLANNER-AUTONOMY.md` is a good model.
 
 ## The file
 
@@ -72,6 +72,6 @@ Reread the log before anything else. Don't retry an approach listed under "What 
 
 ## Links and the end
 
-- Link the log from its row in README-LARGE's Status table.
+- Link the log from its row in CHANGELOG.md. Once the feature has shipped, move the log to `docs/history/` with a first line naming the version.
 - When the feature is done, rewrite "Goal" and "Current state" as the final result, with the commits and versions.
 - Never delete the file: it stays as the feature's archive. Commit it with the code.

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ _("What's new") }} · Agentopolis{% endblock %}
+{% block content %}
+{% from "partials/help.html" import help %}
+<h1>{{ _("What's new") }} {{ help("news") }}</h1>
+<p class="muted small">{{ _("What each version of the city changed, newest first. The entries are written in English.") }}</p>
+{% for e in entries %}
+<section class="panel news-version">
+  <h2>{{ e.version }}{% if e.date %} <span class="muted small">{{ e.date }}</span>{% endif %}</h2>
+  <ul class="plain" lang="en">
+    {% for item in e["items"] %}
+    <li>{% if item.title == item.text %}{{ item.title }}{% else %}<details><summary>{{ item.title }}</summary><p class="small">{{ item.text }}</p></details>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="muted">{{ _("No version to show.") }}</p>
+{% endfor %}
+{% endblock %}

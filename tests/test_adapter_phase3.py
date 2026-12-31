@@ -287,6 +287,6 @@ def test_strip_ansi():
 
 
 def test_dispatcher_log_tail_has_no_colors():
-    from city.dispatcher.service import tail_lines
+    from city.dispatcher.helpers import tail_lines
 
     assert tail_lines("\x1b[32mok\x1b[0m\r\nprogress 10%\rprogress 100%\n") == "ok\nprogress 10%\nprogress 100%"

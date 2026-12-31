@@ -16,6 +16,9 @@ from city.security.compose import APP, run
 
 STATE_KEY = "self_deploy"
 UPLOAD_PACK = "git -c safe.directory=* upload-pack"
+# The checkout belongs to another user than the security service: git refuses it as "dubious
+# ownership" unless told to trust it (the source repository is read through UPLOAD_PACK).
+GIT = ["git", "-c", "safe.directory=*"]
 
 
 @dataclass
@@ -39,20 +42,24 @@ async def fast_forward(project_repo: Path, branch: str, state: dict | None, *, w
     if patch_running:
         note("self-deploy: a patch run is already running; skipped")
         return result
-    code, out = await run(["git", "status", "--porcelain"], cwd=workdir, timeout=30)
-    if code or out.strip():
+    code, out = await run([*GIT, "status", "--porcelain"], cwd=workdir, timeout=30)
+    if code:
+        result.notice = f"Self-deploy: git cannot read /srv/city/app: {out.strip()[-200:]}"
+        note(result.notice)
+        return result
+    if out.strip():
         result.notice = "Self-deploy: /srv/city/app has uncommitted changes; deploy by hand"
         note(result.notice)
         return result
-    code, head = await run(["git", "rev-parse", "HEAD"], cwd=workdir, timeout=30)
+    code, head = await run([*GIT, "rev-parse", "HEAD"], cwd=workdir, timeout=30)
     result.previous = head.strip()
-    code, out = await run(["git", "fetch", "--no-tags", f"--upload-pack={UPLOAD_PACK}", str(project_repo), branch],
+    code, out = await run([*GIT, "fetch", "--no-tags", f"--upload-pack={UPLOAD_PACK}", str(project_repo), branch],
                           cwd=workdir, timeout=300)
     if code:
         result.notice = f"Self-deploy: could not read {project_repo} ({branch})"
         note(f"{result.notice}: {out[-300:]}")
         return result
-    code, target = await run(["git", "rev-parse", "FETCH_HEAD"], cwd=workdir, timeout=30)
+    code, target = await run([*GIT, "rev-parse", "FETCH_HEAD"], cwd=workdir, timeout=30)
     result.target = target.strip()
     if result.target == result.previous:
         note("self-deploy: the city already runs the project's latest commit")
@@ -60,13 +67,13 @@ async def fast_forward(project_repo: Path, branch: str, state: dict | None, *, w
     if result.target and result.target == state.get("failed"):
         note(f"self-deploy: {result.target[:10]} failed to deploy before; waiting for a newer commit")
         return result
-    code, _ = await run(["git", "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"], cwd=workdir, timeout=30)
+    code, _ = await run([*GIT, "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"], cwd=workdir, timeout=30)
     if code != 0:
         result.notice = ("Self-deploy: /srv/city/app has commits that the project's branch lacks; merge them into"
                          " the project (or deploy by hand)")
         note(result.notice)
         return result
-    code, out = await run(["git", "merge", "--ff-only", "FETCH_HEAD"], cwd=workdir, timeout=60)
+    code, out = await run([*GIT, "merge", "--ff-only", "FETCH_HEAD"], cwd=workdir, timeout=60)
     if code:
         result.notice = "Self-deploy: fast-forward failed; deploy by hand"
         note(f"{result.notice}: {out[-300:]}")
@@ -78,7 +85,7 @@ async def fast_forward(project_repo: Path, branch: str, state: dict | None, *, w
 
 async def revert(previous: str, *, workdir: Path = APP) -> tuple[bool, str]:
     """Put /srv/city/app back to the commit it ran before a failed deploy (the tree is clean)."""
-    code, out = await run(["git", "reset", "--keep", previous], cwd=workdir, timeout=60)
+    code, out = await run([*GIT, "reset", "--keep", previous], cwd=workdir, timeout=60)
     return code == 0, out
 
 

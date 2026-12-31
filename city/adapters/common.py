@@ -10,7 +10,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -193,6 +192,8 @@ def build_prompt(job: dict, *, commands: bool = True) -> str:
         parts += ["", "## Context", job["context"].strip()]
     if (job.get("done_criteria") or "").strip():
         parts += ["", "## Done when", job["done_criteria"].strip()]
+    if job.get("kind") == "chat":            # a person waits: the question, without a job's rules and report form
+        return "\n".join(parts + ["", "Reply with the answer only: no report, no heading, no commit."]) + "\n"
     parts += answers_section(job.get("answers"))
     if (job.get("planner_feedback") or "").strip():
         parts += ["", "## Feedback on the previous attempt", job["planner_feedback"].strip()]
@@ -437,6 +438,8 @@ def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path 
     The time limit is checked by a timer, so a silent CLI is stopped too.
     watch (a handoff.Watch) sees every line, and every few seconds may ask the CLI
     to stop early (the budget reserve, a stop request): watch.stop_reason says why."""
+    global _stopped_by_city
+    _stopped_by_city = False
     out: list[str] = []
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     try:
@@ -489,6 +492,7 @@ def run_streaming(cmd: list[str], env: dict, timeout: float, *, cwd: str | Path 
             if expired.is_set():
                 progress(f"stopped: over the {int(timeout)} s time limit")
                 return 124, out
+            _stopped_by_city = bool(getattr(watch, "stop_reason", None))
             return code, out
     finally:
         if stdin_path:
@@ -528,6 +532,31 @@ _AT_RE = re.compile(r"\b(?:try again|retry|resets?)\s+at\s+"
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
                                        "dec"), 1)}
 _SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+# Claude Code's own words, in its container's clock (UTC): "resets 3:45pm", "resets Mon 12:00am",
+# "resets Dec 24, 5pm (UTC)".
+_RESETS_RE = re.compile(r"\bresets\s+(?:at\s+)?(?:(?P<wd>mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?"
+                        r"(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2}),?\s+"
+                        r"(?:at\s+)?)?(?P<h>\d{1,2})(?::(?P<mi>\d{2}))?\s*(?P<ap>[ap])m\b", re.I)
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _resets_time(m: re.Match, now: datetime) -> datetime | None:
+    hour, minute = int(m["h"]), int(m["mi"] or 0)
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    at = now.replace(hour=hour % 12 + (12 if m["ap"].lower() == "p" else 0), minute=minute, second=0, microsecond=0)
+    if m["mon"]:
+        try:
+            at = at.replace(month=_MONTHS[m["mon"].lower()], day=int(m["day"]))
+        except ValueError:
+            return None
+        return at if at > now else at.replace(year=at.year + 1)
+    if m["wd"]:
+        at += timedelta(days=(_WEEKDAYS.index(m["wd"].lower()) - now.weekday()) % 7)
+        return at if at > now else at + timedelta(days=7)
+    return at if at > now else at + timedelta(days=1)
 
 
 def _span_seconds(text: str) -> float:
@@ -579,19 +608,34 @@ def quota_reset(lines: list[str], now: datetime | None = None) -> datetime | Non
             return now + timedelta(seconds=int(m[1]))
         if (m := _AT_RE.search(line)) and (at := _clock_time(m, now)):
             return at
+        if (m := _RESETS_RE.search(line)) and (at := _resets_time(m, now)):
+            return at
     return None
+
+
+_ERROR_LINE = re.compile(r"^\W*(?:error|fatal|failed)\b", re.I)
+_stopped_by_city = False            # the last run_streaming ended because the city asked it to
+
+
+def cli_says(line: str, pattern: re.Pattern) -> bool:
+    """True when the line is the CLI's own message, not a model's sentence about one: it starts
+    as an error, or with the message itself ("Fixed: the usage limit reached text" does not)."""
+    return bool(pattern.search(line) and (_ERROR_LINE.match(line) or pattern.match(line.lstrip(" \t■✗✘×•*>[]!⚠"))))
 
 
 def quota_fields(lines: list[str], hit: re.Pattern, generic: re.Pattern | None, code: int,
                  window: int = 60) -> dict:
     """The report fields of a quota stop, or {} when the output shows none.
-    hit: a message only a quota stop prints, trusted at any exit code; generic: a
-    looser pattern, trusted only when the CLI failed (a job's own output may
-    mention rate limits)."""
+    hit: a message only a quota stop prints; generic: a looser pattern. The output also holds
+    the model's own words, and jobs do write about limits: when the CLI succeeded, or the city
+    stopped it, only a line that is the CLI's own message counts."""
     tail = lines[-window:]
-    hits = [ln for ln in reversed(tail) if hit.search(ln)]
-    if not hits and generic is not None and code not in (0, 124):
-        hits = [ln for ln in reversed(tail) if generic.search(ln)]
+    if code == 0 or _stopped_by_city:
+        hits = [ln for ln in reversed(tail) if cli_says(ln, hit)]
+    else:
+        hits = [ln for ln in reversed(tail) if hit.search(ln)]
+        if not hits and generic is not None and code != 124:
+            hits = [ln for ln in reversed(tail[-20:]) if generic.search(ln)]
     if not hits:
         return {}
     line = next((ln for ln in hits if quota_reset([ln])), hits[0])      # the line that gives the time, if any

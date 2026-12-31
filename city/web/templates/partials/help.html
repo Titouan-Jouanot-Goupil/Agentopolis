@@ -4,6 +4,6 @@
     Only phrasing content inside (buttons and spans), so it stays valid inside <h1>/<h2>. -#}
 {% macro help(key) -%}
 {%- set h = help_text(key) -%}
-<button type="button" class="help" id="help-btn-{{ key }}" popovertarget="help-{{ key }}" aria-label="Help: {{ h[0] }}" title="What is this?">?</button>
-<span id="help-{{ key }}" class="help-pop" popover role="note" aria-label="{{ h[0] }}"><button type="button" class="help-close" popovertarget="help-{{ key }}" popovertargetaction="hide" aria-label="Close">&times;</button>{{ h[1] }}</span>
+<button type="button" class="help" id="help-btn-{{ key }}" popovertarget="help-{{ key }}" aria-label="{% trans title=_(h[0]) %}Help: {{ title }}{% endtrans %}" title="{% trans %}What is this?{% endtrans %}">?</button>
+<span id="help-{{ key }}" class="help-pop" popover role="note" aria-label="{{ _(h[0]) }}"><button type="button" class="help-close" popovertarget="help-{{ key }}" popovertargetaction="hide" aria-label="{% trans %}Close{% endtrans %}">&times;</button>{{ _(h[1]) }}</span>
 {%- endmacro %}

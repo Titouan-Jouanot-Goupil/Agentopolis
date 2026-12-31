@@ -44,7 +44,8 @@ def test_guest_does_not_make_non_guest_links(store):
             assert 'href="/city/planner' not in html
             import re
             for href in re.findall(r'href="([^"]+)"', html):
-                assert href.startswith("/city/guest") or href.startswith("/city/static/")
+                assert href.startswith("/city/guest") or href.startswith("/city/static/") \
+                    or href.startswith("/city/language/")
 
 
 def test_protected_html_routes_still_require_login(store):

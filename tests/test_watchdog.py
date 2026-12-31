@@ -292,7 +292,7 @@ def test_security_service_claims_only_watchdog_restarts(monkeypatch):
     async def body():
         assert await security.step() is False
         assert records.claims == [
-            (("scan", "patch", "rollback", "backup"), ()),
+            (("scan", "patch", "rollback", "backup", "full_stop"), ()),
             (("restart",), ("watchdog",)),
         ]
         assert records.tasks == []

@@ -115,3 +115,12 @@ def test_copilot_example_worker_file():
     wf = load_worker_text("copilot-free", src.read_text(), str(src))
     assert not wf.errors, wf.errors
     assert wf.adapter == "copilot" and wf.cost_class == "free" and wf.network == "egress"
+
+
+def test_only_a_chat_question_may_open_any_web_page(monkeypatch, tmp_path):
+    from city.adapters import copilot as adapter
+
+    monkeypatch.delenv("CITY_FILES_DIR", raising=False)
+    assert "--allow-all-urls" not in adapter.base_cmd("a job", tmp_path / "u.json")
+    monkeypatch.setenv("CITY_FILES_DIR", "/files")               # set for chat jobs only (city/dispatcher/job_runs.py)
+    assert "--allow-all-urls" in adapter.base_cmd("a question", tmp_path / "u.json")

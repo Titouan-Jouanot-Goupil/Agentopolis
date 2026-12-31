@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The run reads FEATURE-PLANNER-AUTONOMY.md before other files
+The run reads docs/history/FEATURE-PLANNER-AUTONOMY.md before other files

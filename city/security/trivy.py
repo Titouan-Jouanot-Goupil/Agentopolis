@@ -11,9 +11,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import time
+from pathlib import Path
 
 TRIVY = os.environ.get("CITY_TRIVY", "trivy")
 CACHE = os.environ.get("CITY_TRIVY_CACHE", "/cache/trivy")
+LEFTOVER = 6 * 3600             # seconds: no scan lasts that long
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 # Findings in a binary the city pins (Codex, Claude Code, Ollama, Trivy...) are
 # fixed by bumping the pin in the repo: an admin's decision (notify only).
@@ -30,10 +34,24 @@ class TrivyError(Exception):
     pass
 
 
+def scratch(now: float | None = None) -> str:
+    """Trivy's temporary folder, on the cache volume: it writes an image's layers there, gigabytes for the
+    scanner images, and /tmp is memory (the scan was killed for it). What a killed scan left is removed."""
+    folder = Path(CACHE) / "tmp"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():
+        if (now or time.time()) - old.lstat().st_mtime > LEFTOVER:
+            if old.is_dir() and not old.is_symlink():
+                shutil.rmtree(old, ignore_errors=True)
+            else:
+                old.unlink(missing_ok=True)
+    return str(folder)
+
+
 async def _run(args: list[str], timeout: float) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         TRIVY, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "TRIVY_CACHE_DIR": CACHE, "TRIVY_NO_PROGRESS": "true",
+        env={**os.environ, "TRIVY_CACHE_DIR": CACHE, "TMPDIR": scratch(), "TRIVY_NO_PROGRESS": "true",
              "DOCKER_HOST": os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock")})
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
@@ -62,6 +80,20 @@ COMMON = ["--format", "json", "--scanners", "vuln", "--quiet", "--skip-db-update
 async def scan_image(ref: str, timeout: float = 1500) -> dict:
     code, out, err = await _run(["image", *COMMON, "--image-src", "docker", ref], timeout)
     return _report(code, out, err, ref)
+
+
+async def save_sbom(ref: str, path: Path, timeout: float = 1500) -> None:
+    """The image's list of packages (CycloneDX), to look for new findings later without the image."""
+    code, out, err = await _run(["image", "--quiet", "--format", "cyclonedx", "--image-src", "docker", ref], timeout)
+    if code != 0:
+        raise TrivyError(f"trivy failed on {ref}: " + err.strip()[-500:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(out)
+
+
+async def scan_sbom(path: Path, timeout: float = 600) -> dict:
+    code, out, err = await _run(["sbom", *COMMON, str(path)], timeout)
+    return _report(code, out, err, path.name)
 
 
 async def scan_rootfs(path: str, timeout: float = 900) -> dict:

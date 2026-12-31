@@ -3,106 +3,106 @@
    Needs: billing (dict from _billing_ctx), base_path, slug #}
 {% if billing %}
 <section class="panel" id="worker-billing">
-<h2>Usage and billing</h2>
+<h2>{% trans %}Usage and billing{% endtrans %}</h2>
 
-<h3>Tokens used</h3>
-<table class="stack"><thead><tr><th>Window</th><th>Tokens</th></tr></thead><tbody>
-<tr><th scope="row">Last 24 h</th><td>{{ "{:,}".format(billing.tokens_24h) }}</td></tr>
-<tr><th scope="row">Last 7 days</th><td>{{ "{:,}".format(billing.tokens_7d) }}</td></tr>
-<tr><th scope="row">Last 30 days</th><td>{{ "{:,}".format(billing.tokens_30d) }}</td></tr>
-<tr><th scope="row">Since last quota reset</th><td>{% if billing.last_reset %}{{ "{:,}".format(billing.tokens_since_reset) }} <span class="muted">(reset {{ billing.last_reset | dt }})</span>{% else %}{{ "{:,}".format(billing.tokens_since_reset) }} <span class="muted">(no reset recorded yet; counts all jobs)</span>{% endif %}</td></tr>
+<h3>{% trans %}Tokens used{% endtrans %}</h3>
+<table class="stack"><thead><tr><th>{% trans %}Window{% endtrans %}</th><th>{% trans %}Tokens{% endtrans %}</th></tr></thead><tbody>
+<tr><th scope="row">{% trans %}Last 24 h{% endtrans %}</th><td>{{ "{:,}".format(billing.tokens_24h) }}</td></tr>
+<tr><th scope="row">{% trans %}Last 7 days{% endtrans %}</th><td>{{ "{:,}".format(billing.tokens_7d) }}</td></tr>
+<tr><th scope="row">{% trans %}Last 30 days{% endtrans %}</th><td>{{ "{:,}".format(billing.tokens_30d) }}</td></tr>
+<tr><th scope="row">{% trans %}Since last quota reset{% endtrans %}</th><td>{% if billing.last_reset %}{{ "{:,}".format(billing.tokens_since_reset) }} <span class="muted">({% trans last_reset=billing.last_reset | dt %}reset {{ last_reset }}{% endtrans %})</span>{% else %}{{ "{:,}".format(billing.tokens_since_reset) }} <span class="muted">({% trans %}no reset recorded yet; counts all jobs{% endtrans %})</span>{% endif %}</td></tr>
 </tbody></table>
-{% if billing.quota_stop_at %}<p class="muted small">Last quota stop: {{ billing.quota_stop_at | dt }}{% if billing.resets_at %} · quota resets: {{ billing.resets_at | dt }}{% endif %}</p>{% elif billing.resets_at %}<p class="muted small">Quota resets: {{ billing.resets_at | dt }}</p>{% endif %}
-<p class="small"><a href="{{ base_path }}/usage">Usage page</a> for all workers and daily breakdown.</p>
+{% if billing.quota_stop_at %}<p class="muted small">{% trans quota_stop_at=billing.quota_stop_at | dt %}Last quota stop: {{ quota_stop_at }}{% endtrans %}{% if billing.resets_at %} · {% trans resets_at=billing.resets_at | dt %}quota resets: {{ resets_at }}{% endtrans %}{% endif %}</p>{% elif billing.resets_at %}<p class="muted small">{% trans resets_at=billing.resets_at | dt %}Quota resets: {{ resets_at }}{% endtrans %}</p>{% endif %}
+<p class="small"><a href="{{ base_path }}/usage">{% trans %}Usage page{% endtrans %}</a> {% trans %}for all workers and daily breakdown.{% endtrans %}</p>
 
-<h3>Provider usage</h3>
+<h3>{% trans %}Provider usage{% endtrans %}</h3>
 {# --- Codex (ChatGPT / Codex CLI) ---
    Source: https://help.openai.com/en/articles/8432001-chatgpt-usage-and-quotas (OpenAI Help; read 2025-07-10) #}
 {% if billing.adapter == "codex" %}
 <ol class="steps">
-  <li>Sign in to ChatGPT with the account this worker uses.</li>
-  <li>Open <a href="https://chatgpt.com/usage" target="_blank" rel="noopener noreferrer">chatgpt.com/usage</a> to see token and request usage for the signed-in account.</li>
+  <li>{% trans %}Sign in to ChatGPT with the account this worker uses.{% endtrans %}</li>
+  <li>{% trans %}Open{% endtrans %} <a href="https://chatgpt.com/usage" target="_blank" rel="noopener noreferrer">{% trans %}chatgpt.com/usage{% endtrans %}</a> {% trans %}to see token and request usage for the signed-in account.{% endtrans %}</li>
 </ol>
 {# --- Antigravity (Google Gemini) ---
    Source: https://ai.google.dev/gemini-api/docs/rate-limits (Google AI; read 2025-07-10)
    Plans: https://ai.google.dev/gemini-api/docs/models#model-variations (Google AI; read 2025-07-10) #}
 {% elif billing.adapter == "antigravity" %}
-<p>Run <code>antigravity usage</code> in the worker's container to see the weekly limit remaining.{% if billing.weekly_left %} The last value the city saw (from the latest Test run): <strong>{{ billing.weekly_left }}</strong>.{% endif %}</p>
+<p>{% trans %}Run <code>antigravity usage</code> in the worker's container to see the weekly limit remaining.{% endtrans %}{% if billing.weekly_left %} {% trans weekly_left=billing.weekly_left %}The last value the city saw (from the latest Test run): <strong>{{ weekly_left }}</strong>{% endtrans %}.{% endif %}</p>
 <ol class="steps">
-  <li>Sign in to Google with the account this worker uses.</li>
-  <li>Open <a href="https://aistudio.google.com/plan_information" target="_blank" rel="noopener noreferrer">AI Studio quota page</a> to see rate limits for the signed-in account.</li>
-  <li>See <a href="https://ai.google.dev/gemini-api/docs/models#model-variations" target="_blank" rel="noopener noreferrer">Google's plans page</a> for plan details and limits.</li>
+  <li>{% trans %}Sign in to Google with the account this worker uses.{% endtrans %}</li>
+  <li>{% trans %}Open{% endtrans %} <a href="https://aistudio.google.com/plan_information" target="_blank" rel="noopener noreferrer">{% trans %}AI Studio quota page{% endtrans %}</a> {% trans %}to see rate limits for the signed-in account.{% endtrans %}</li>
+  <li>{% trans %}See{% endtrans %} <a href="https://ai.google.dev/gemini-api/docs/models#model-variations" target="_blank" rel="noopener noreferrer">{% trans %}Google's plans page{% endtrans %}</a> {% trans %}for plan details and limits.{% endtrans %}</li>
 </ol>
 {# --- Copilot (GitHub Copilot CLI) ---
    Source: https://docs.github.com/en/copilot/about-github-copilot/subscription-plans-for-github-copilot (GitHub Docs; read 2025-07-10)
    Billing: https://docs.github.com/en/billing/managing-the-plan-for-your-github-account/about-billing-for-github-copilot (GitHub Docs; read 2025-07-10) #}
 {% elif billing.adapter == "copilot" %}
 <ol class="steps">
-  <li>Sign in to GitHub with the account this worker uses.</li>
-  <li>Open <a href="https://github.com/settings/copilot" target="_blank" rel="noopener noreferrer">GitHub Copilot settings</a> to see the plan and remaining allowance.</li>
-  <li>Open <a href="https://github.com/settings/billing/summary" target="_blank" rel="noopener noreferrer">GitHub Billing</a> to check for any usage charges.</li>
+  <li>{% trans %}Sign in to GitHub with the account this worker uses.{% endtrans %}</li>
+  <li>{% trans %}Open{% endtrans %} <a href="https://github.com/settings/copilot" target="_blank" rel="noopener noreferrer">{% trans %}GitHub Copilot settings{% endtrans %}</a> {% trans %}to see the plan and remaining allowance.{% endtrans %}</li>
+  <li>{% trans %}Open{% endtrans %} <a href="https://github.com/settings/billing/summary" target="_blank" rel="noopener noreferrer">{% trans %}GitHub Billing{% endtrans %}</a> {% trans %}to check for any usage charges.{% endtrans %}</li>
 </ol>
 {# --- Aider / local model ---
    No provider account, no bill: runs entirely on the VM through Ollama. #}
 {% elif billing.adapter == "aider" %}
-<p class="muted">Runs on this VM through the ollama container: no provider account, no internet request, no bill.</p>
+<p class="muted">{% trans %}Runs on this VM through the ollama container: no provider account, no internet request, no bill.{% endtrans %}</p>
 {# --- Kiro: https://kiro.dev/docs/cli/headless/ (read 2026-12-15) #}
 {% elif billing.adapter == "kiro" %}
-<p>The Test shows the credits used of the monthly plan and the reset date (<code>kiro-cli chat --no-interactive /usage</code>, which prints "Credits (x of 50 covered in plan)"). Account usage: <a href="https://app.kiro.dev/account/usage" target="_blank" rel="noopener noreferrer">app.kiro.dev/account/usage</a>.</p>
+<p>{% trans %}The Test shows the credits used of the monthly plan and the reset date (<code>kiro-cli chat --no-interactive /usage</code>, which prints "Credits (x of 50 covered in plan)"). Account usage:{% endtrans %} <a href="https://app.kiro.dev/account/usage" target="_blank" rel="noopener noreferrer">{% trans %}app.kiro.dev/account/usage{% endtrans %}</a>.</p>
 {# --- Grok: grok usage (Grok Build CLI 2.0.15, checked 2026-12-15) #}
 {% elif billing.adapter == "grok" %}
-<p>The Test shows the plan, the percentage used and the next reset (<code>grok usage</code> prints "Plan: Free", "Usage: N%", "Next reset: ...").</p>
+<p>{% trans %}The Test shows the plan, the percentage used and the next reset (<code>grok usage</code> prints "Plan: Free", "Usage: N%", "Next reset: ...").{% endtrans %}</p>
 {% else %}
-<p class="muted">No provider usage page for this adapter.</p>
+<p class="muted">{% trans %}No provider usage page for this adapter.{% endtrans %}</p>
 {% endif %}
 
-<h3>Billing risk</h3>
+<h3>{% trans %}Billing risk{% endtrans %}</h3>
 {# --- Codex (free) ---
    Source: https://platform.openai.com/docs/api-reference/authentication (OpenAI; read 2025-07-10) #}
 {% if billing.adapter == "codex" and billing.cost_class == "free" %}
-<p>Free plan: the worker signs in with a ChatGPT account that usually has no payment method attached, and the adapter refuses API keys that could bill. When the free allowance runs out, the worker usually sleeps until OpenAI's reset time.</p>
+<p>{% trans %}Free plan: the worker signs in with a ChatGPT account that usually has no payment method attached, and the adapter refuses API keys that could bill. When the free allowance runs out, the worker usually sleeps until OpenAI's reset time.{% endtrans %}</p>
 {# --- Antigravity (free) ---
    Source: https://ai.google.dev/pricing (Google AI; read 2025-07-10) #}
 {% elif billing.adapter == "antigravity" and billing.cost_class == "free" %}
-<p>Free plan: the worker signs in with a free Google account; the Gemini API free tier usually requires no payment method. When the weekly allowance runs out, the worker usually sleeps until the reset time shown by <code>antigravity usage</code>.</p>
+<p>{% trans %}Free plan: the worker signs in with a free Google account; the Gemini API free tier usually requires no payment method. When the weekly allowance runs out, the worker usually sleeps until the reset time shown by <code>antigravity usage</code>{% endtrans %}.</p>
 {# --- Copilot (free) ---
    Source: https://docs.github.com/en/copilot/about-github-copilot/subscription-plans-for-github-copilot (GitHub; read 2025-07-10)
    Source: https://docs.github.com/en/copilot/managing-copilot/managing-copilot-as-an-individual-subscriber/setting-spending-limits-for-copilot (GitHub; read 2025-07-10) #}
 {% elif billing.adapter == "copilot" and billing.cost_class == "free" %}
-<p>Free plan: use a GitHub account on Copilot Free with no payment method (or a Copilot budget of $0 in Billing settings), so GitHub usually cannot bill above that limit. When the monthly AI-credit allowance runs out, the worker usually sleeps until the next reset.</p>
+<p>{% trans %}Free plan: use a GitHub account on Copilot Free with no payment method (or a Copilot budget of $0 in Billing settings), so GitHub usually cannot bill above that limit. When the monthly AI-credit allowance runs out, the worker usually sleeps until the next reset.{% endtrans %}</p>
 {# --- Kiro (free) #}
 {% elif billing.adapter == "kiro" and billing.cost_class == "free" %}
-<p>Free plan (KIRO FREE, AWS Builder ID, 50 credits a month): a Builder ID has no payment method, so it usually cannot be billed. The adapter refuses KIRO_API_KEY and AWS credentials. When the credits run out, the worker sleeps until the reset date.</p>
+<p>{% trans %}Free plan (KIRO FREE, AWS Builder ID, 50 credits a month): a Builder ID has no payment method, so it usually cannot be billed. The adapter refuses KIRO_API_KEY and AWS credentials. When the credits run out, the worker sleeps until the reset date.{% endtrans %}</p>
 {# --- Grok (free) #}
 {% elif billing.adapter == "grok" and billing.cost_class == "free" %}
-<p>Free plan with a small monthly allowance; keep the Grok account without a paid subscription. The adapter refuses XAI_API_KEY, CURSOR_API_KEY and AWS credentials (the CLI's bedrock mode). When the allowance runs out, the worker sleeps until the next reset.</p>
+<p>{% trans %}Free plan with a small monthly allowance; keep the Grok account without a paid subscription. The adapter refuses XAI_API_KEY, CURSOR_API_KEY and AWS credentials (the CLI's bedrock mode). When the allowance runs out, the worker sleeps until the next reset.{% endtrans %}</p>
 {# --- Aider / local model (free) #}
 {% elif billing.adapter == "aider" and billing.cost_class == "free" %}
-<p>Free: no provider, no network, no bill. The worker runs until you stop it or disable it.</p>
+<p>{% trans %}Free: no provider, no network, no bill. The worker runs until you stop it or disable it.{% endtrans %}</p>
 {# --- included #}
 {% elif billing.cost_class == "included" %}
-<p>Included in a subscription you already pay for: usage counts against your plan's allowance. When the allowance runs out, the worker usually sleeps until the next reset.</p>
+<p>{% trans %}Included in a subscription you already pay for: usage counts against your plan's allowance. When the allowance runs out, the worker usually sleeps until the next reset.{% endtrans %}</p>
 {# --- paid #}
 {% elif billing.cost_class == "paid" %}
-<p>Paid: each job may incur a cost at the provider. The city tracks spend and locks the worker when it reaches the monthly cap in its file.</p>
+<p>{% trans %}Paid: each job may incur a cost at the provider. The city tracks spend and locks the worker when it reaches the monthly cap in its file.{% endtrans %}</p>
 {# --- fallback #}
 {% else %}
-<p class="muted">No billing risk information for this adapter and cost class.</p>
+<p class="muted">{% trans %}No billing risk information for this adapter and cost class.{% endtrans %}</p>
 {% endif %}
-<p class="small muted">Sources and details: <code>docs/WORKER-BILLING.md</code> in the repository.</p>
+<p class="small muted">{% trans %}Sources and details: <code>docs/WORKER-BILLING.md</code> in the repository.{% endtrans %}</p>
 
-<h3>Potential cost</h3>
+<h3>{% trans %}Potential cost{% endtrans %}</h3>
 {# The equivalent price is entered by the admin; never presented as a bill. #}
 {% if billing.equiv_usd is not none %}
   {% if billing.potential_cost_30d is not none %}
-  <p>At ${{ "%.4g"|format(billing.equiv_usd) }}&nbsp;/ 1&nbsp;M tokens (from the worker file), {{ "{:,}".format(billing.tokens_30d) }}&nbsp;tokens in the last 30&nbsp;days would cost roughly <strong>${{ "%.2f"|format(billing.potential_cost_30d) }}</strong> at the provider's public API price. This is an estimate, not a bill; this worker uses a free login, not an API key.</p>
+  <p>{% trans v="%.4g"|format(billing.equiv_usd), tokens_30d="{:,}".format(billing.tokens_30d), v2="%.2f"|format(billing.potential_cost_30d) %}At ${{ v }}&nbsp;/ 1&nbsp;M tokens (from the worker file), {{ tokens_30d }}&nbsp;tokens in the last 30&nbsp;days would cost roughly <strong>${{ v2 }}</strong> at the provider's public API price. This is an estimate, not a bill; this worker uses a free login, not an API key.{% endtrans %}</p>
   {% else %}
-  <p class="muted">No token usage recorded in the last 30 days. Rate: ${{ "%.4g"|format(billing.equiv_usd) }}&nbsp;/ 1&nbsp;M tokens (from the worker file).</p>
+  <p class="muted">{% trans v="%.4g"|format(billing.equiv_usd) %}No token usage recorded in the last 30 days. Rate: ${{ v }}&nbsp;/ 1&nbsp;M tokens (from the worker file).{% endtrans %}</p>
   {% endif %}
 {% else %}
-<p class="muted">Not set. To show a potential cost, add this key to the worker's <code>[cost]</code> block:</p>
+<p class="muted">{% trans %}Not set. To show a potential cost, add this key to the worker's <code>[cost]</code> block:{% endtrans %}</p>
 <pre class="log toml">equivalent_usd_per_million_tokens = 0.00   # USD per 1 M tokens, from the provider's pricing page</pre>
-<p class="small muted">The city never connects to a pricing API; you supply the value. Set it to 0 to disable potential-cost display explicitly.</p>
+<p class="small muted">{% trans %}The city never connects to a pricing API; you supply the value. Set it to 0 to disable potential-cost display explicitly.{% endtrans %}</p>
 {% endif %}
 
 </section>

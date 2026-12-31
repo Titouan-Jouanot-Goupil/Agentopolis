@@ -1,0 +1,1 @@
+<span class="languages">{% for code, name in languages() %}<a class="language" href="{{ base_path }}/language/{{ code }}?next={{ (request.url.path ~ ("?" ~ request.url.query if request.url.query else ""))|urlencode }}" lang="{{ code }}" hreflang="{{ code }}" rel="nofollow">{{ name }}</a>{% endfor %}</span>

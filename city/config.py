@@ -12,6 +12,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
+from zoneinfo import ZoneInfo
 
 DEFAULT_SETTINGS_PATH = "/srv/city/settings.toml"
 DEFAULT_SECRETS_DIR = "/run/secrets"
@@ -32,6 +33,25 @@ def normalize_base_path(value: str) -> str:
     if any(c in path for c in " ?#"):
         raise ConfigError(f"invalid base_path: {value!r}")
     return path
+
+
+# Whole numbers and their limits. RANGES_SAID: the message gives the limits too.
+RANGES = (("port", 1, 65535), ("max_running", 0, 32), ("security_keep_backups", 1, 365),
+          ("security_keep_weekly_backups", 0, 52), ("security_keep_monthly_backups", 0, 24),
+          ("tester_health_minutes", 5, 1440), ("tester_website_hours", 1, 168), ("preview_memory_mb", 512, 8192),
+          ("preview_minutes", 1, 120), ("incident_minutes", 1, 60))
+RANGES_SAID = (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650), ("previews_keep_days", 0, 3650),
+               ("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440), ("planner_reviews_per_day", 1, 200),
+               ("planner_idle_minutes", 0, 240), ("planner_review_timeout_minutes", 5, 180),
+               ("issues_check_minutes", 15, 1440), ("issues_per_run", 1, 20), ("ideas_max_open", 1, 50),
+               ("docker_build_cache_gb", 1, 100), ("patch_min_free_gb", 1, 200))
+TIMES = ("security_nightly_utc", "tester_passive_utc", "tester_attack_utc", "tester_drills_utc",
+         "tester_restore_utc", "tester_review_utc")
+
+
+def is_time(value) -> bool:
+    hh, _, mm = str(value).partition(":")
+    return hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60
 
 
 @dataclass
@@ -73,7 +93,8 @@ class Settings:
     city_update_repo: str = ""
     city_update_mode: str = "notify"
     city_self_project: str = ""          # the city's own project: its main is deployed nightly (self-deploy)
-    city_publish_after_hours: int = 24   # then pushed to its remote's default branch after this long without problems
+    city_publish_after_hours: int = 24   # then offered as a release pull request after this long without problems
+    display_timezone: str = "UTC"        # zone of the dates shown on the website; schedules stay in UTC
     # Phase 8: the tester. public_url is the city's address on the internet
     # (https://example.com/city/); empty, the checks of the public site are skipped.
     public_url: str = ""
@@ -113,21 +134,39 @@ class Settings:
     issues_project: str = ""                 # the city project the jobs go to
     issues_check_minutes: int = 60           # how often the dispatcher asks GitHub
     issues_per_run: int = 5                  # at most this many issues in one planner run
+    ideas_max_open: int = 7                  # no new daily idea while this many ideas wait, city-wide
     # Disk management: Docker build cache cap and minimum free space before a patch run builds.
     docker_build_cache_gb: int = 4           # GB of build cache kept after a patch run or watchdog cleanup
     patch_min_free_gb: int = 10              # GB of free disk required before building; cleanup first if below
 
     def __post_init__(self) -> None:
         self.base_path = normalize_base_path(self.base_path)
-        if not 1 <= int(self.port) <= 65535:
-            raise ConfigError(f"invalid port: {self.port}")
-        if not 0 <= int(self.max_running) <= 32:
-            raise ConfigError(f"invalid max_running: {self.max_running}")
-        for key, low, high in (("jobs_cleanup_days", 0, 3650), ("jobs_archive_days", 1, 3650),
-                               ("previews_keep_days", 0, 3650)):
+        for key, low, high in RANGES:
+            if not low <= int(getattr(self, key)) <= high:
+                raise ConfigError(f"invalid {key}: {getattr(self, key)}")
+        for key, low, high in RANGES_SAID:
             if not low <= int(getattr(self, key)) <= high:
                 raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
+        for key in TIMES:
+            if not is_time(getattr(self, key)):
+                raise ConfigError(f"invalid {key} (HH:MM): {getattr(self, key)!r}")
         self.git_hosts = [str(h).strip().lower() for h in self.git_hosts if str(h).strip()]
+        self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
+        self._check_dates()
+        self._check_updates()
+        self._check_addresses()
+
+    def _check_dates(self) -> None:
+        try:
+            ZoneInfo(self.display_timezone)
+        except (KeyError, ValueError, OSError, TypeError):         # ZoneInfoNotFoundError is a KeyError
+            raise ConfigError(f"unknown display_timezone (like Europe/Paris): {self.display_timezone!r}") from None
+        self.tester_weekly_day = str(self.tester_weekly_day).strip().lower()[:3]
+        if self.tester_weekly_day not in WEEKDAYS:
+            raise ConfigError(f"invalid tester_weekly_day (mon..sun): {self.tester_weekly_day!r}")
+
+    def _check_updates(self) -> None:
+        """The city's own updates: where they come from and when they leave."""
         if not 1 <= int(self.city_publish_after_hours) <= 168:
             raise ConfigError("invalid city_publish_after_hours (1-168): " + repr(self.city_publish_after_hours))
         if self.city_self_project and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.city_self_project):
@@ -136,52 +175,19 @@ class Settings:
             raise ConfigError("invalid city_update_mode (notify or auto): " + repr(self.city_update_mode))
         if self.city_update_repo != "" and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.city_update_repo):
             raise ConfigError("invalid city_update_repo (owner/repo): " + repr(self.city_update_repo))
-        hh, _, mm = str(self.security_nightly_utc).partition(":")
-        if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
-            raise ConfigError(f"invalid security_nightly_utc (HH:MM): {self.security_nightly_utc!r}")
-        if not 1 <= int(self.security_keep_backups) <= 365:
-            raise ConfigError(f"invalid security_keep_backups: {self.security_keep_backups}")
-        if not 0 <= int(self.security_keep_weekly_backups) <= 52:
-            raise ConfigError(f"invalid security_keep_weekly_backups: {self.security_keep_weekly_backups}")
-        if not 0 <= int(self.security_keep_monthly_backups) <= 24:
-            raise ConfigError(f"invalid security_keep_monthly_backups: {self.security_keep_monthly_backups}")
-        for key in ("tester_passive_utc", "tester_attack_utc", "tester_drills_utc", "tester_restore_utc",
-                    "tester_review_utc"):
-            hh, _, mm = str(getattr(self, key)).partition(":")
-            if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
-                raise ConfigError(f"invalid {key} (HH:MM): {getattr(self, key)!r}")
-        self.tester_weekly_day = str(self.tester_weekly_day).strip().lower()[:3]
-        if self.tester_weekly_day not in WEEKDAYS:
-            raise ConfigError(f"invalid tester_weekly_day (mon..sun): {self.tester_weekly_day!r}")
-        if not 5 <= int(self.tester_health_minutes) <= 1440:
-            raise ConfigError(f"invalid tester_health_minutes: {self.tester_health_minutes}")
-        if not 1 <= int(self.tester_website_hours) <= 168:
-            raise ConfigError(f"invalid tester_website_hours: {self.tester_website_hours}")
+
+    def _check_addresses(self) -> None:
         self.public_url = str(self.public_url).strip()
         if self.public_url:
             if not self.public_url.startswith("https://") or any(c in self.public_url for c in " ?#"):
                 raise ConfigError(f"invalid public_url (https://example.com/city/): {self.public_url!r}")
             if not self.public_url.endswith("/"):
                 self.public_url += "/"
-        if not 512 <= int(self.preview_memory_mb) <= 8192:
-            raise ConfigError(f"invalid preview_memory_mb: {self.preview_memory_mb}")
-        if not 1 <= int(self.preview_minutes) <= 120:
-            raise ConfigError(f"invalid preview_minutes: {self.preview_minutes}")
-        if not 1 <= int(self.incident_minutes) <= 60:
-            raise ConfigError(f"invalid incident_minutes: {self.incident_minutes}")
-        for key, low, high in (("deps_keep", 1, 20), ("planner_review_minutes", 5, 1440),
-                               ("planner_reviews_per_day", 1, 200), ("planner_idle_minutes", 0, 240),
-                               ("planner_review_timeout_minutes", 5, 180), ("issues_check_minutes", 15, 1440),
-                               ("issues_per_run", 1, 20), ("docker_build_cache_gb", 1, 100),
-                               ("patch_min_free_gb", 1, 200)):
-            if not low <= int(getattr(self, key)) <= high:
-                raise ConfigError(f"invalid {key} ({low} to {high}): {getattr(self, key)!r}")
         self.issues_repo, self.issues_project = str(self.issues_repo).strip(), str(self.issues_project).strip()
         if self.issues_repo:
             from city.issues import valid_repo
             if not valid_repo(self.issues_repo):
                 raise ConfigError(f"invalid issues_repo (owner/name on github.com): {self.issues_repo!r}")
-        self.expected_ports = sorted({int(p) for p in self.expected_ports if 0 < int(p) < 65536})
 
     def secret(self, name: str) -> str:
         return read_secret(name, self.secrets_dir)
@@ -223,7 +229,8 @@ EDITABLE = frozenset({
     "preview_memory_mb", "preview_minutes",
     "incident_minutes", "deps_keep", "build_on_review", "planner_auto_review",
     "planner_review_minutes", "planner_reviews_per_day", "planner_idle_minutes",
-    "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run",
+    "planner_review_timeout_minutes", "issues_project", "issues_check_minutes", "issues_per_run", "ideas_max_open",
+    "display_timezone",
 })
 
 SETTING_HELP: dict[str, str] = {
@@ -246,6 +253,8 @@ SETTING_HELP: dict[str, str] = {
     "issues_project": "City project where issue runs file their jobs.",
     "issues_check_minutes": "How often the dispatcher reads issues, in minutes (15 to 1440).",
     "issues_per_run": "Maximum issues in one issue run (1 to 20).",
+    "display_timezone": "Time zone of the dates shown on the website, for example Europe/Paris. Schedules stay in UTC.",
+    "ideas_max_open": "No new daily idea while this many ideas are waiting, all projects together (1 to 50).",
 }
 
 

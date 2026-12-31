@@ -23,7 +23,7 @@ import signal
 import sys
 import time
 
-TESTS = ("health", "website", "passive", "attack", "restore", "review")
+TESTS = ("health", "website", "passive", "attack", "restore", "review", "layout")
 
 
 def _settings():

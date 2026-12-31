@@ -11,18 +11,18 @@ The repository is public, and the docs are how the admin, the planner and strang
 
 **README.md** is the front page: someone should understand the city and start it within a minute. It holds exactly, in this order:
 1. the title;
-2. a description of 1 to 3 sentences, ending with the status and a link to README-LARGE's Status table;
+2. a description of 1 to 3 sentences, ending with the status and a link to CHANGELOG.md;
 3. the Technologies table (main technologies only);
 4. "How to run": Prod (start your own city), Dev, Test, with commands that exist;
 5. one closing line of links: README-LARGE.md, CONTRIBUTING.md, PLAN.md, the license.
 
 Feature lists, architecture, configuration and troubleshooting stay out. They go stale fast on a front page, and README-LARGE already holds them.
 
-**README-LARGE.md** is the complete manual. Each kind of fact has one home:
+**README-LARGE.md** is the complete manual; its longest parts have a page of their own in `docs/` (PLANNER, WORKERS, SECURITY, TESTER, TESTING), and only a summary and a link in it. A test keeps it under 90 KB. Each kind of fact has one home:
 
 | Fact | Section |
 |---|---|
-| What each phase or version built | Status (one table row per phase or version, linking its `FEATURE-*.md` when there is one) |
+| What each phase or version built | CHANGELOG.md (one table row per phase or version, linking its `FEATURE-*.md` when there is one; the What's new page reads it) |
 | Every module and folder of the repo | Repository layout |
 | Every folder under `/srv/city`, its owner and mode | The `/srv/city` folder |
 | Installation, in order | Starting your own city |
@@ -35,7 +35,7 @@ Feature lists, architecture, configuration and troubleshooting stay out. They go
 
 1. **List what changed** for a reader: `git diff --stat` (or the feature's commits), then the names a reader would search for: settings keys, commands, services, images, files, routes, pages, buttons, planner tools, versions.
 2. **Grep every doc for each name** and fix or delete each stale mention:
-   `grep -n "<name>" README.md README-LARGE.md CONTRIBUTING.md CLAUDE.md images/planner/CLAUDE.md`
+   `grep -n "<name>" README.md README-LARGE.md docs/*.md CONTRIBUTING.md CLAUDE.md images/planner/CLAUDE.md`
    Delete text that is no longer true. Don't keep it "just in case" and don't comment it out: a reader can't tell a kept sentence from a true one.
 3. **Add what is missing** in the section that owns it (the table above, and "What to update when you change something" in CONTRIBUTING.md).
 4. **Check every command, path and default you wrote** against the code: `compose.yaml`, the console scripts in `pyproject.toml`, `city/cli.py`, `ops/`, `city/config.py`. Never write a command you have not found.
@@ -53,7 +53,7 @@ Feature lists, architecture, configuration and troubleshooting stay out. They go
 
 ## Examples
 
-A Status row: `| 9.7 | The planner has full access to the city (...) | Built |`
+A CHANGELOG row: `| 9.7 | The planner has full access to the city (...) | Built |`
 
 A Configuration row: ``| `deps_keep` | 2 | Installs kept per project (1 to 20) |``
 

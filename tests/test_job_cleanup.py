@@ -57,7 +57,7 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
 
 
-def test_remove_job_files_and_only_merged_matching_branches(tmp_path):
+def test_remove_job_files_and_only_merged_matching_branches(tmp_path, monkeypatch):
     root = tmp_path / "projects"
     repo = root / "demo" / "repo"
     repo.mkdir(parents=True)
@@ -81,26 +81,54 @@ def test_remove_job_files_and_only_merged_matching_branches(tmp_path):
     for folder in (root / "demo" / "logs" / "12", root / "demo" / "work" / "12"):
         folder.mkdir(parents=True)
         (folder / "data").write_text("x")
-    removed = remove_job_files(root, job(12, branch="job/12-merged", default_branch="main"))
-    assert not (root / "demo" / "logs" / "12").exists()
-    assert not (root / "demo" / "work" / "12").exists()
+    from city.projects import gittask
+    removed = remove_job_files(root, job(12))
+    assert len(removed) == 2 and not any(Path(p).exists() for p in removed)
+    monkeypatch.setattr(gittask, "PROJECTS_ROOT", str(root))
+    gone = gittask.op_forget({"project_dir": str(root / "demo"), "jobs": [12], "default_branch": "main"})
+    assert gone == {"removed": ["job/12-merged"]}
     branches = git(repo, "branch", "--list").stdout
     assert "job/12-merged" not in branches
     assert "job/12-unmerged" in branches
     assert "job/120-other" in branches
-    assert any("job/12-merged" in item for item in removed)
 
 
-def test_remove_job_files_continues_when_git_fails(tmp_path):
-    root = tmp_path / "projects"
-    repo = root / "demo" / "repo"
-    (repo / ".git").mkdir(parents=True)
-    for folder in (root / "demo" / "logs" / "13", root / "demo" / "work" / "13"):
-        folder.mkdir(parents=True)
-        (folder / "data").write_text("x")
+def test_the_dispatcher_never_runs_git_itself():
+    """It holds the Docker socket: git (with a repository's hooks and settings) runs in its own container."""
+    import city.dispatcher
+    for path in Path(city.dispatcher.__file__).parent.glob("*.py"):
+        assert "subprocess" not in path.read_text(), path.name
 
-    removed = remove_job_files(root, job(13, default_branch="main"))
 
-    assert not (root / "demo" / "logs" / "13").exists()
-    assert not (root / "demo" / "work" / "13").exists()
-    assert len(removed) == 2
+def test_dependencies_of_a_job_that_can_be_tried_again_stay():
+    recent = NOW - timedelta(days=2)
+    rows = [job(1), job(2, depends_on=[1]), job(3, "failed", depends_on=[2], finished_at=recent), job(4)]
+    assert {r["id"] for r in select_jobs(rows, 30, NOW)} == {4}          # 3 needs 2, which needs 1
+
+
+def test_workspaces_of_closed_jobs_go_and_the_others_stay(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from city.dispatcher.service import Dispatcher
+
+    for name in ("1", "2", "3", "notes"):
+        (tmp_path / "demo" / "work" / name).mkdir(parents=True)
+    (tmp_path / "demo" / "logs" / "1").mkdir(parents=True)
+
+    class Records:
+        async def jobs_closed(self, ids):
+            return [{"id": i, "branch": f"job/{i}-x"} for i in ids if i in (1, 4)]            # 2 is in review
+
+    calls = []
+
+    async def git(op, spec, pdir, *, network):
+        calls.append((op, [j["id"] for j in spec["jobs"]], pdir, network))
+        return True, {"removed": [1], "kept": {"4": "its branch is not in the repository"}}, ""
+
+    (tmp_path / "demo" / "work" / "4").mkdir()
+    d = SimpleNamespace(settings=SimpleNamespace(projects_dir=str(tmp_path)), records=Records(), git=git,
+                        jobs={3: None}, _workspaces_pruned=float("-inf"), _workspaces_kept=set())
+    asyncio.run(Dispatcher.prune_workspaces(d))              # 3 is running, whatever its status says
+    assert [(c[0], sorted(c[1]), c[2], c[3]) for c in calls] == [("release", [1, 4], tmp_path / "demo", False)]
+    assert d._workspaces_kept == {4}
